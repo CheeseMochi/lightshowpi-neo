@@ -56,6 +56,23 @@ Pi-to-Pi sACN (`py/networking_sacn.py`) and the LED sACN driver (`py/driver_sacn
 - Validate on the Pi 3 / Zero 2 W class hardware before switching production
 - LED strips: `driver_sacn.SacnSender.send()` is the one seam to swap. Use `manual_flush=True` and call `flush()` once per frame so show timing, not the library's own 30 fps thread, decides when packets go out. Set its universe size to match `universe_boundary` (it caps universes at 512 channels)
 
+### Server-managed client Pis
+
+The `[client]` block (`client_id`, `client_key`) was added so the server could register and manage client Pis, but it was never plumbed through. `api/core/config.py` loads both keys and nothing reads them. Clients are found only through the server's `ip_clients`/`sacn_address` list or added by hand on the Devices page. With broadcast (the default, address list blank), a client that is online and playing never shows up. Pieces that already exist but are unused or only half used:
+
+- `clients` table in `api/core/database.py`, and `list_clients()` in `api/routers/lightshow.py`, which nothing writes to
+- `AuthManager.generate_client_key()` in `api/core/auth.py`, with no endpoint or UI that issues keys
+- `POST /api/devices/heartbeat` (creates and marks a `pi` device), which nothing calls and which needs an admin login rather than a client key
+
+To finish it:
+
+- Server web UI: generate a client ID and key (store a hash, show the key once) and revoke them
+- Client auth: let `/api/devices/heartbeat` accept a client key instead of admin credentials, and link the device row to its `clients` record
+- Client side: a small heartbeat sender on the client Pi (when it runs in client mode with `client_id` set), with its version, role, show state and last-frame-received time, so the Devices page shows "receiving show", not just "ssh answers"
+- Merge `clients` and the `devices` table, or drop one, so there is a single registry
+- Later ("web portal drives configuration of new nodes"): push the network settings (`networking`, ports, universe, `channels`) from the server to a registered client
+- Keep it optional: broadcast server/client with no API must keep working as it does today
+
 ### Finish removing BiblioPixel
 
 LED strips and matrices over sACN no longer need BiblioPixel (Nov 2026: `py/led_module.py`, `py/led_matrix.py`, `py/led_colors.py`, `py/led_font.py`). Only the SPI/SERIAL connections still go through `py/led_bibliopixel.py`, which can't run on Neo's Python. Decide whether SPI/SERIAL are worth keeping; if not, delete `led_bibliopixel.py` (keep `tests/fixtures/make_led_matrix_goldens.py` working, as it reads the legacy `write_matrix` from it, or freeze the goldens).
