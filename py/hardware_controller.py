@@ -114,6 +114,8 @@ class Hardware(object):
         # instances for user scripts that use hc.led.
         self.outputs = list()
         self.led = None
+        # Nanoleaf hosts driven by NANOLEAF LED configs ([output:*] dedupe)
+        self._led_nanoleaf_hosts = set()
         if self.cm.configs.led:
             if not LED_MODULE_AVAILABLE:
                 logging.error("LED configuration found but led_module failed to import; "
@@ -148,9 +150,15 @@ class Hardware(object):
         A bad section is logged and skipped: an optional output must never stop
         the show from starting.
         """
+        led_hosts = getattr(self, '_led_nanoleaf_hosts', set())
         for section in getattr(self.cm, 'outputs', None) or []:
             name = section.get("name", "?")
             kind = section.get("type", "").strip().lower()
+            host = str(section.get("host", "")).split(" #", 1)[0].strip()
+            if kind == "nanoleaf" and host and host in led_hosts:
+                logging.error("output %s not started: Nanoleaf %s is already driven by a "
+                              "NANOLEAF LED config (two streams would fight)", name, host)
+                continue
             factory = self.OUTPUT_TYPES.get(kind)
             if factory is None:
                 logging.error("output %s: unknown type %r (known: %s)", name, kind,
@@ -198,8 +206,14 @@ class Hardware(object):
             name="led:%s" % config_file,
             start=getattr(self.cm.led, 'channel_start', None),
             end=getattr(self.cm.led, 'channel_end', None))
-        if getattr(self.cm.led, 'threaded', False):
+        # Nanoleaf talks HTTP and Wi-Fi: always keep it off the audio loop
+        nanoleaf = getattr(self.cm.led, 'led_connection', None) == "NANOLEAF"
+        if nanoleaf or getattr(self.cm.led, 'threaded', False):
             output = ThreadedOutput(output, max_fps=getattr(self.cm.led, 'max_fps', 0) or None)
+        if nanoleaf:
+            host = (getattr(self.cm.led, 'nanoleaf', None) or {}).get("host")
+            if host:
+                self.__dict__.setdefault('_led_nanoleaf_hosts', set()).add(host)
         self.outputs.append(output)
 
     def write_outputs(self, levels):

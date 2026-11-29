@@ -272,7 +272,13 @@ class TestValidation:
                 (d / name).write_text(f.read())
         contrib = os.path.join(repo_config, "contrib")
         for name in sorted(os.listdir(contrib)):
-            if name.endswith(".cfg"):
+            if name.endswith(".led.cfg"):
+                # Example LED configs: checked against led1.defaults.cfg
+                (d / "overrides.cfg").write_text("[configs]\nled_config = %s\n" % name)
+                with open(os.path.join(contrib, name)) as f:
+                    assert cf.validate(str(d), name, f.read()) == [], name
+                (d / "overrides.cfg").unlink()
+            elif name.endswith(".cfg"):
                 with open(os.path.join(contrib, name)) as f:
                     assert cf.validate(str(d), "overrides.cfg", f.read()) == [], name
         # Read from [lightshow] but documented under [ambient] in defaults.cfg

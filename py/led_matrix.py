@@ -8,7 +8,9 @@ LED matrices over sACN, natively (no BiblioPixel).
 A MATRIX config is a pixel strip folded into ``matrix_height`` rows of
 ``matrix_width`` pixels (zigzag/serpentine), e.g. 83 x 6 on an ESPixelStick.
 ``SacnMatrixLed`` draws the matrix patterns (SBARS, MBARS, CBARS, PINWHEEL,
-CIRCLES, BANNER, IMAGE) and sends the frame with ``driver_sacn.SacnSender``.
+CIRCLES, BANNER, IMAGE) and sends the frame with ``led_module.make_sender``
+(``driver_sacn.SacnSender`` for SACN, ``driver_nanoleaf.NanoleafSender`` for
+NANOLEAF).
 
 Output matches the BiblioPixel version pixel for pixel
 (``tests/test_led_matrix.py`` checks frames recorded from the legacy code):
@@ -31,8 +33,7 @@ import numpy
 
 import led_colors as colors
 import led_font
-from driver_sacn import SacnSender
-from led_module import PixelStrip, color_map, scale
+from led_module import PixelStrip, color_map, describe_sender, make_sender, scale
 
 log = logging.getLogger(__name__)
 
@@ -218,11 +219,9 @@ class SacnMatrixLed(object):
         self.led_count = self.w * self.h
         self.patterns = self._check_patterns(list(self.led_config.matrix_pattern_type))
 
-        self.sender = SacnSender(self.led_config.sacn_address,
-                                 port=self.led_config.sacn_port,
-                                 universe=self.led_config.universe_start,
-                                 universe_boundary=self.led_config.universe_boundary,
-                                 broadcast=self.led_config.sacn_broadcast)
+        # Matrices map 1:1 onto a Nanoleaf strip: stretching would put pixels
+        # in the wrong rows.
+        self.sender = make_sender(self.led_config, fit="exact")
         self.led = PixelMatrix(self.w, self.h, self.sender.send)
 
         # pattern state (legacy matrix_setup)
@@ -247,8 +246,8 @@ class SacnMatrixLed(object):
             self.color_map[0] = self.pattern_color
 
         self.led.set_brightness(int(self.max_brightness * 255))
-        log.info(f"LED matrix: {self.w}x{self.h} ({self.led_count} pixels) over sACN to "
-                 f"{self.led_config.sacn_address}, universe {self.led_config.universe_start}+, "
+        log.info(f"LED matrix: {self.w}x{self.h} ({self.led_count} pixels) "
+                 f"{describe_sender(self.led_config, self.sender)}, "
                  f"patterns {','.join(self.patterns)}")
 
     @staticmethod
@@ -285,6 +284,10 @@ class SacnMatrixLed(object):
     def exit_function(self):
         if not self.all_set_on:
             self.all_leds_off()
+
+    def close(self):
+        """Close the transport (sACN socket, Nanoleaf stream). Safe to repeat."""
+        self.sender.close()
 
     def all_leds_off(self):
         self.leds = numpy.zeros(self.led_config.led_count)

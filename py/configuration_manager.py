@@ -33,6 +33,11 @@ import virtual_channels
 
 log = logging.getLogger(__name__)
 
+# Keys of an LED config's [nanoleaf] section (led_connection = NANOLEAF).
+# Documented in config/led1.defaults.cfg; read by driver_nanoleaf.
+NANOLEAF_KEYS = ("host", "token", "token_file", "port", "brightness", "reverse",
+                 "transition", "restore", "leds")
+
 # The home directory and configuration directory for the application.
 HOME_DIR = os.getenv("SYNCHRONIZED_LIGHTS_HOME")
 
@@ -409,6 +414,19 @@ class Configuration(object):
         scs["brightness_range"] = self.config.getint('custom_sequences', 'brightness_range')
         self.custom_sequences = Section(scs)
 
+    def _led_section_values(self, section, keys):
+        """``{key: value}`` from an LED config section, '' when missing.
+
+        LED files are read on their own (not layered on led1.defaults.cfg),
+        so older files without the section still load. Inline ``# comments``
+        are dropped, since the parser keeps them in the value.
+        """
+        values = {}
+        for key in keys:
+            raw = self.led_config.get(section, key, fallback="") or ""
+            values[key] = raw.split("#", 1)[0].strip()
+        return values
+
     def set_led(self, config_file):
         """
         Retrieves the led configuration parsing it from the Config Parser as necessary.
@@ -427,12 +445,17 @@ class Configuration(object):
                "TM1803", "TM1804", "TM1809", "UCS1903", "SM16716",
                "LPD1886", "P9813"]
 
-        if lconn in ["SERIAL", "SPI", "SACN"]:
+        if lconn in ["SERIAL", "SPI", "SACN", "NANOLEAF"]:
             led["led_configuration"] = lc
             led["led_connection"] = lconn
         else:
             led["led_configuration"] = None
             led["led_connection"] = None
+
+        # [nanoleaf] connection settings (led_connection = NANOLEAF), kept as
+        # cleaned strings; driver_nanoleaf converts and validates them when
+        # the LED starts, so a bad value disables this LED config only.
+        led["nanoleaf"] = self._led_section_values('nanoleaf', NANOLEAF_KEYS)
 
         if st in sst[0:5] and lconn == "SPI":
             led["strip_type"] = st

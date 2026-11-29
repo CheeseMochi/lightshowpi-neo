@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Nanoleaf as an LED config**: `led_connection = NANOLEAF` in an LED config
+  file, with the device in a new `[nanoleaf]` section (`host`, `token`,
+  `token_file`, `port`, `brightness`, `reverse`, `transition`, `restore`,
+  `leds`; documented in `led1.defaults.cfg`, example in
+  `config/contrib/nanoleaf.led.cfg`). Nanoleaf lights get every LED pattern
+  and colour map, STRIP or MATRIX, and MIRROR/EXTEND/LEDONLY like any strip,
+  so EXTEND gives them their own CSV columns without virtual channels.
+  Several sets are several LED config files. STRIP stretches the pattern
+  over the device's LED count; MATRIX maps it 1:1. NANOLEAF configs always
+  run on their own thread, reconnect by themselves, and show up in the
+  device monitor. An `[output:*]` on the same host is skipped. The
+  `[output:nanoleaf]` path is unchanged.
 - **Variant CSV upload, delete and audition** on the Songs page (Settings →
   Variants) and in the API: `GET /api/songs/{index}/variants`,
   `PUT /api/songs/{index}/variants/{name}` (multipart `file`, up to 5 MB, every
@@ -294,6 +306,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- Several LED configs with `led_channel_configuration = EXTEND` now work
+  together: each gets its own block of show channels, in `led_config`
+  order. Before, the second one turned the first one's channels into GPIO
+  channels and the first strip also received the second one's columns.
 - **A root-owned show log no longer stops the show.** If
   `logs/music_and_lights.play.dbg` can't be opened (e.g. a `sudo` run created
   it and the API runs the show as a normal user), the show warns and logs to
