@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+- `[output:<name>] type = nanoleaf` and `[hardware] virtual_channels`: use an
+  LED config with `led_connection = NANOLEAF` instead (EXTEND gives it its own
+  channels). Both still work, log a warning at startup and are flagged by the
+  web config editor; removal is planned after the 2026 season. Migration
+  steps: `docs/nanoleaf.md`.
+
 ### Added
 - **Nanoleaf as an LED config**: `led_connection = NANOLEAF` in an LED config
   file, with the device in a new `[nanoleaf]` section (`host`, `token`,
@@ -313,6 +320,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An LED config with `led_channel_configuration = EXTEND` and no
   `[hardware] virtual_channels` no longer crashes the show at start
   (IndexError in `create_lights`).
+- `[configs] led_config` accepts spaces after the commas and an inline
+  `# comment` (`led2.cfg, nanoleaf_front.cfg`). Before, a space made the show
+  look for `" nanoleaf_front.cfg"` and crash at start. A missing LED config
+  file is now logged and skipped instead of stopping the show.
 - `hardware_controller.py --state on/off` (and the lights-off at exit) waits
   up to 5 s for threaded LED and Nanoleaf outputs to send, instead of
   exiting before the worker thread reached the lights.

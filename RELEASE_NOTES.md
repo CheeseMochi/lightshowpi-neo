@@ -27,7 +27,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   lights like any LED strip (patterns, colour maps, MIRROR/EXTEND, STRIP or
   MATRIX), one LED config file per set. Start from
   `config/contrib/nanoleaf.led.cfg`. Several EXTEND LED configs now stack
-  correctly, each with its own channels.
+  correctly, each with its own channels. The old `[output:nanoleaf]` +
+  `virtual_channels` setup is deprecated (startup warning); see
+  `docs/nanoleaf.md` to move over.
 - **Virtual channels**: give Nanoleaf (or any output) its own pattern with
   `[hardware] virtual_channels`; extra CSV columns drive it while the relays
   keep theirs. Off (0) by default.
