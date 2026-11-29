@@ -72,7 +72,10 @@ _FALSE = ("0", "false", "no", "off")
 _lock = threading.Lock()
 _settings = {"configured": False, "enabled": True, "db_path": None}
 _ready_paths = set()
-_last_warning = {"t": 0.0}
+# -inf, not 0.0: time.monotonic() counts from boot, so 0.0 would hide the
+# first warning for WARN_INTERVAL_S after the Pi (or a CI VM) starts.
+_INITIAL_LAST_WARNING = float("-inf")
+_last_warning = {"t": _INITIAL_LAST_WARNING}
 
 
 def _warn(message, *args):
