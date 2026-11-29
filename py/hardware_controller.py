@@ -28,6 +28,7 @@ import sys
 import Platform
 import random
 import atexit
+import configparser
 import signal
 import threading
 import os
@@ -191,7 +192,13 @@ class Hardware(object):
         missing sacn_address) is logged and skipped, so the rest of the show
         (GPIO, other outputs) still runs.
         """
-        self.cm.set_led(config_file=config_file)
+        try:
+            self.cm.set_led(config_file=config_file)
+        except (OSError, configparser.ParsingError, configparser.NoSectionError) as e:
+            # Missing or unreadable file, or no [led] section: these fail
+            # before set_led changes any channels, so skipping is safe
+            logging.error("LED config %s not loaded: %s", config_file, e)
+            return
         multiprocess = bool(self.cm.configs.led_multiprocess)
         self.cm.led.multiprocess = multiprocess
         try:

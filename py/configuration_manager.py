@@ -270,10 +270,10 @@ class Configuration(object):
 
         configs = dict()
 
-        if self.config.get('configs', 'led_config') == "":
-            configs["led"] = list()
-        else:
-            configs["led"] = self.config.get('configs', 'led_config').split(",")
+        # Comma-separated, loaded in order; spaces and an inline # comment are
+        # fine ("led2.cfg, nanoleaf_front.cfg  # porch").
+        text = (self.config.get('configs', 'led_config') or "").split("#", 1)[0]
+        configs["led"] = [name.strip() for name in text.split(",") if name.strip()]
 
         configs["led_multiprocess"] = self.config.getboolean('configs','led_multiprocess')
 

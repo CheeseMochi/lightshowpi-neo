@@ -210,3 +210,39 @@ class TestPatternsReachLeds:
         hc, out = self._hc(monkeypatch)
         hc.set_light(3, False, 1.0)
         out.write_frame.assert_not_called()
+
+
+class TestLedConfigList:
+    @pytest.mark.parametrize("text, expected", [
+        ("led2.cfg,nanoleaf.cfg", ["led2.cfg", "nanoleaf.cfg"]),
+        ("led2.cfg, nanoleaf.cfg", ["led2.cfg", "nanoleaf.cfg"]),
+        (" led2.cfg ,nanoleaf.cfg,  # porch", ["led2.cfg", "nanoleaf.cfg"]),
+        ("", []),
+        ("   # none yet", []),
+    ])
+    def test_list_parsing(self, config_dir, text, expected):
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0\n[configs]\nled_config = %s\n" % text)
+        cm, _, _ = configuration_manager.load_channel_config(str(config_dir), load_leds=False)
+        assert cm.configs.led == expected
+
+    def test_spaces_load_both_configs_in_order(self, config_dir):
+        write_led(config_dir, "led2.cfg", led_channel_configuration="EXTEND", led_channel_count="4")
+        write_led(config_dir, "nanoleaf.cfg", led_channel_configuration="EXTEND",
+                  led_channel_count="6")
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0,1,2,3,4,5,6\n[configs]\nled_config = led2.cfg, nanoleaf.cfg\n")
+        cm, leds, errors = configuration_manager.load_channel_config(str(config_dir))
+        assert errors == []
+        assert [(e["name"], e["channel_start"], e["channel_end"]) for e in leds] == \
+            [("led2.cfg", 7, 11), ("nanoleaf.cfg", 11, 17)]
+
+    def test_missing_file_is_skipped_not_fatal(self, config_dir, caplog):
+        import logging
+        write_led(config_dir, "led2.cfg", led_channel_configuration="EXTEND", led_channel_count="4")
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0,1,2,3,4,5,6\n[configs]\nled_config = typo.cfg,led2.cfg\n")
+        with caplog.at_level(logging.ERROR):
+            hc, drivers = TestHardware()._hardware(config_dir)
+        assert "LED config typo.cfg not loaded" in caplog.text
+        assert hc.cm.hardware.gpio_len == 11 and len(drivers) == 1
