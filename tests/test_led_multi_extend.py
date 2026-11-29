@@ -1,0 +1,140 @@
+"""Several LED configs with led_channel_configuration = EXTEND.
+
+Each EXTEND config gets its own block of show channels after the relays, in
+``[configs] led_config`` order. The relay count (``physical_gpio_len``) never
+grows, and each LED output sees only its own columns.
+"""
+import configparser
+import os
+import shutil
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+import pytest
+
+import configuration_manager
+import hardware_controller
+from outputs.led import LedOutput
+
+pytestmark = pytest.mark.unit
+
+REPO_CONFIG = os.path.join(os.path.dirname(__file__), "..", "config")
+
+
+@pytest.fixture
+def config_dir(tmp_path):
+    d = tmp_path / "config"
+    d.mkdir()
+    shutil.copy(os.path.join(REPO_CONFIG, "defaults.cfg"), d / "defaults.cfg")
+    shutil.copy(os.path.join(REPO_CONFIG, "led1.defaults.cfg"), d / "led1.defaults.cfg")
+    return d
+
+
+def write_led(config_dir, name, **values):
+    led = configparser.RawConfigParser(allow_no_value=True)
+    led.read(config_dir / "led1.defaults.cfg")
+    for key, value in values.items():
+        led.set("led", key, value)
+    with open(config_dir / name, "w") as f:
+        led.write(f)
+
+
+def setup_two_extend(config_dir, extra=""):
+    write_led(config_dir, "front.cfg", led_channel_configuration="EXTEND",
+              led_channel_count="6")
+    write_led(config_dir, "back.cfg", led_channel_configuration="EXTEND",
+              led_channel_count="6")
+    (config_dir / "overrides.cfg").write_text(
+        "[hardware]\ngpio_pins = 0,1,2,3,4,5,6\n" + extra +
+        "[configs]\nled_config = front.cfg,back.cfg\n")
+
+
+class TestConfiguration:
+    def test_channels_and_relays(self, config_dir):
+        setup_two_extend(config_dir)
+        cm, leds, errors = configuration_manager.load_channel_config(str(config_dir))
+        hw = cm.hardware
+        assert errors == []
+        assert (hw.gpio_len, hw.physical_gpio_len) == (19, 7)
+        assert [(e["channel_start"], e["channel_end"]) for e in leds] == [(7, 13), (13, 19)]
+        # Placeholder pins are unique across configs
+        assert hw.gpio_pins[7:] == list(range(1000, 1012))
+        assert cm.channel_layout() == {"gpio_len": 19, "physical": [0, 7],
+                                       "led_extend": [7, 19], "virtual": None}
+
+    def test_mirror_then_extend(self, config_dir):
+        write_led(config_dir, "mirror.cfg", led_channel_configuration="MIRROR")
+        write_led(config_dir, "ext.cfg", led_channel_configuration="EXTEND",
+                  led_channel_count="4")
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0,1,2\n[configs]\nled_config = mirror.cfg,ext.cfg\n")
+        cm, leds, _ = configuration_manager.load_channel_config(str(config_dir))
+        assert (cm.hardware.gpio_len, cm.hardware.physical_gpio_len) == (7, 3)
+        assert [(e["channel_start"], e["channel_end"]) for e in leds] == [(0, 3), (3, 7)]
+
+    def test_with_virtual_channels_after(self, config_dir):
+        setup_two_extend(config_dir, "virtual_channels = 2\n")
+        cm, leds, _ = configuration_manager.load_channel_config(str(config_dir))
+        assert (cm.hardware.gpio_len, cm.hardware.base_channel_count) == (21, 19)
+        assert leds[1]["channel_end"] == 19
+
+
+class TestLayoutApi:
+    def test_layout_lists_each_range(self, config_dir):
+        from api.services import layout
+        setup_two_extend(config_dir)
+        with patch.object(layout, "led_module_available", return_value=True):
+            body = layout.channel_layout(str(config_dir))
+        outputs = {o["name"]: o["channels"] for o in body["outputs"]}
+        assert outputs["led:front.cfg"] == list(range(7, 13))
+        assert outputs["led:back.cfg"] == list(range(13, 19))
+
+
+class TestHardware:
+    """Hardware._add_led wiring with the LED driver mocked out."""
+
+    def _hardware(self, config_dir):
+        # Hold back the virtual channels until the LEDs are loaded, as
+        # Hardware.__init__ does.
+        with patch.object(configuration_manager.Configuration, "add_virtual_channels"):
+            cm, _, _ = configuration_manager.load_channel_config(str(config_dir),
+                                                                 load_leds=False)
+        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        hc.cm = cm
+        cm.configs.led_multiprocess = False
+        hc.network = SimpleNamespace(networking="off")
+        hc.outputs, hc.led = [], []
+        drivers = []
+
+        def fake_led(led_config):
+            drivers.append(Mock(name=led_config.led_channel_configuration))
+            return drivers[-1]
+
+        with patch.object(hardware_controller.led_module, "Led", side_effect=fake_led):
+            for name in cm.configs.led:
+                hc._add_led(name)
+        cm.add_virtual_channels()
+        return hc, drivers
+
+    def test_each_output_gets_its_own_columns(self, config_dir):
+        setup_two_extend(config_dir, "virtual_channels = 2\n")
+        hc, drivers = self._hardware(config_dir)
+        frame = np.arange(21, dtype="float32") / 100
+        for output in hc.outputs:
+            inner = getattr(output, "inner", output)
+            assert isinstance(inner, LedOutput)
+            inner.write_frame(frame)
+        front = drivers[0].write_all.call_args[0][0]
+        back = drivers[1].write_all.call_args[0][0]
+        np.testing.assert_allclose(front, frame[7:13])
+        np.testing.assert_allclose(back, frame[13:19])
+
+    def test_gpio_loops_cover_relays_only(self, config_dir, monkeypatch):
+        setup_two_extend(config_dir)
+        hc, _ = self._hardware(config_dir)
+        monkeypatch.setattr(hardware_controller, "cm", hc.cm)
+        hc.outputs = []
+        hc.set_light = Mock()
+        hc.turn_on_lights()
+        assert sorted(c.args[0] for c in hc.set_light.call_args_list) == list(range(7))

@@ -25,7 +25,6 @@ import nanoleaf_protocol as nl
 import virtual_channels as vc
 from outputs.led import LedOutput
 from outputs.nanoleaf import NanoleafOutput
-from outputs.threaded import ThreadedOutput
 
 pytestmark = pytest.mark.unit
 
@@ -147,7 +146,8 @@ class TestConfiguration:
         assert hw.gpio_pins == [0, 1, 2, 3, 4, 5, 6, 1000, 1001, 1002, 1003]
         assert len(hw.active_low_mode) == 7   # EXTEND never padded it; still untouched
         assert leds == [{"name": "led2.cfg", "channel_configuration": "EXTEND",
-                         "physical_gpio_len": 7, "gpio_len": 11}]
+                         "physical_gpio_len": 7, "gpio_len": 11,
+                         "channel_start": 7, "channel_end": 11}]
 
     def test_virtual_channels_appended(self, config_dir):
         write_overrides(config_dir, "virtual_channels = 6\n")
@@ -261,14 +261,13 @@ class TestHardware:
         hc.set_pins_as_outputs()
         assert all(c.set_as_output.called for c in hc.channels)
 
-    def test_bound_led_extend_reaches_threaded_and_plain(self):
-        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
-        plain = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=7)
-        wrapped = ThreadedOutput(LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=7))
-        other = Mock(spec=["write_frame"])
-        hc.outputs = [plain, wrapped, other]
-        hc._bound_led_extend(7)
-        assert plain.extend_end == 7 and wrapped.inner.extend_end == 7
+    def test_led_extend_range_excludes_virtual(self, config_dir):
+        """The LED range recorded by set_led ends before the virtual channels."""
+        write_led(config_dir, "led2.cfg", **LED_EXTEND)
+        write_overrides(config_dir, "virtual_channels = 2\n[configs]\nled_config = led2.cfg\n")
+        cm, leds, _ = configuration_manager.load_channel_config(str(config_dir))
+        assert cm.hardware.gpio_len == 13
+        assert (leds[0]["channel_start"], leds[0]["channel_end"]) == (7, 11)
 
     def test_full_hardware_with_virtual_channels(self, tmp_path, monkeypatch):
         monkeypatch.setattr(hardware_controller, "cm", hardware_controller.cm)  # restored after
@@ -303,12 +302,11 @@ FRAME = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], dtype="float32")
 class TestLedOutputSlice:
     def test_extend_unbounded_by_default(self):
         out = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=6)
-        assert out.extend_end is None
+        assert (out.start, out.end) == (3, None)
         np.testing.assert_allclose(out.select(FRAME), FRAME[3:])
 
     def test_extend_stops_before_virtual(self):
-        out = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=6)
-        out.extend_end = 6
+        out = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=6, start=3, end=6)
         np.testing.assert_allclose(out.select(FRAME), [0.4, 0.5, 0.6])
 
     def test_mirror_ignores_virtual_columns(self):
@@ -316,8 +314,8 @@ class TestLedOutputSlice:
         np.testing.assert_allclose(out.select(FRAME), FRAME[:6])
 
     def test_client_still_unsliced(self):
-        out = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=6, slice_levels=False)
-        out.extend_end = 6
+        out = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=6, slice_levels=False,
+                        start=3, end=6)
         np.testing.assert_allclose(out.select(FRAME), FRAME)
 
 

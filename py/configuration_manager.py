@@ -477,6 +477,11 @@ class Configuration(object):
 
         led_count = self.led_config.getint('led', 'led_channel_count')
         led["led_channel_count"] = led_count
+        # Show channels this config displays, as a half-open [start, end)
+        # range (LedOutput slices the frame with it). Several EXTEND configs
+        # each get their own block of columns, in led_config order.
+        led["channel_start"] = 0
+        led["channel_end"] = self.hardware.get("gpio_len")
         if led["led_configuration"]:
 
             led["led_count"] = led_count
@@ -488,6 +493,7 @@ class Configuration(object):
             elif led["led_channel_configuration"] == "LEDONLY":
                 self.hardware.set_value("gpio_len", led_count)
                 self.hardware.set_value("physical_gpio_len", 0)
+                led["channel_end"] = led_count
 
                 if led_count > gpio_len:
                     gpio_pins = self.hardware.get("gpio_pins")
@@ -503,11 +509,17 @@ class Configuration(object):
                     self.hardware.set_value("is_pin_pwm", is_pin_pwm)
 
             elif led["led_channel_configuration"] == "EXTEND":
+                # physical_gpio_len stays the relay count: a second EXTEND
+                # config must not turn the first one's columns into GPIO pins.
                 self.hardware.set_value("gpio_len", gpio_len + led_count)
-                self.hardware.set_value("physical_gpio_len", gpio_len)
+                led["channel_start"] = gpio_len
+                led["channel_end"] = gpio_len + led_count
 
+                # Placeholder pins 1000+ continue across EXTEND configs so
+                # each LED channel has its own number.
+                first = 1000 + gpio_len - self.hardware.get("physical_gpio_len")
                 gpio_pins = self.hardware.get("gpio_pins")
-                gpio_pins.extend([_ + 1000 for _ in range(led_count)])
+                gpio_pins.extend([first + _ for _ in range(led_count)])
                 self.hardware.set_value("gpio_pins", gpio_pins)
 
                 pin_modes = self.hardware.get("pin_modes")
@@ -849,7 +861,8 @@ def load_channel_config(config_dir, load_leds=True):
     :param config_dir: directory holding defaults.cfg
     :param load_leds: whether the LED configs extend the channels
     :return: (Configuration, LED entries, LED config error strings). Each LED
-        entry is {name, channel_configuration, physical_gpio_len, gpio_len}
+        entry is {name, channel_configuration, physical_gpio_len, gpio_len,
+        channel_start, channel_end}
         as they stood right after that config loaded (what LedOutput gets).
     """
     c = Configuration.__new__(Configuration)
@@ -875,7 +888,9 @@ def load_channel_config(config_dir, load_leds=True):
             leds.append({"name": lc,
                          "channel_configuration": c.led.led_channel_configuration,
                          "physical_gpio_len": c.hardware.physical_gpio_len,
-                         "gpio_len": c.hardware.gpio_len})
+                         "gpio_len": c.hardware.gpio_len,
+                         "channel_start": c.led.channel_start,
+                         "channel_end": c.led.channel_end})
     c.add_virtual_channels()
     return c, leds, errors
 

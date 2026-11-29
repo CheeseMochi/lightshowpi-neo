@@ -126,9 +126,10 @@ class Hardware(object):
                     self._add_led(lc)
 
         # Virtual show channels go after every GPIO and LED EXTEND channel
-        # ([hardware] virtual_channels, default 0 = nothing changes)
-        if self.cm.add_virtual_channels():
-            self._bound_led_extend(self.cm.hardware.base_channel_count)
+        # ([hardware] virtual_channels, default 0 = nothing changes). LED
+        # outputs already know their own [start, end) range, so they never
+        # see them.
+        self.cm.add_virtual_channels()
 
         self._add_configured_outputs()
 
@@ -194,17 +195,12 @@ class Hardware(object):
             physical_gpio_len=self.cm.hardware.physical_gpio_len,
             gpio_len=self.cm.hardware.gpio_len,
             slice_levels=not networking.is_client_mode(self.network.networking),
-            name="led:%s" % config_file)
+            name="led:%s" % config_file,
+            start=getattr(self.cm.led, 'channel_start', None),
+            end=getattr(self.cm.led, 'channel_end', None))
         if getattr(self.cm.led, 'threaded', False):
             output = ThreadedOutput(output, max_fps=getattr(self.cm.led, 'max_fps', 0) or None)
         self.outputs.append(output)
-
-    def _bound_led_extend(self, end):
-        """Keep LED EXTEND strips off the virtual channels that follow them."""
-        for output in self.outputs:
-            inner = getattr(output, 'inner', output)
-            if isinstance(inner, LedOutput):
-                inner.extend_end = end
 
     def write_outputs(self, levels):
         """Send one frame of channel levels to every output.
