@@ -28,6 +28,23 @@ def events(types=None):
     return event_log.fetch_events(types=types, newest_first=False)[0]
 
 
+def wait_for_loop_error(mgr, timeout=10):
+    """Wait for the playlist loop to give up; return its error events.
+
+    The supervisor sets ERROR before it writes the event row, so a read
+    straight after the state flip can come back empty on a slow runner.
+    Wait for both.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        errors = [e for e in events(["error"]) if e["details"].get("action") == "playlist_loop"]
+        if mgr.state == LightshowState.ERROR and errors:
+            return errors
+        time.sleep(0.05)
+    assert mgr.state == LightshowState.ERROR
+    return []
+
+
 class FakeConfig:
     def __init__(self, playlist):
         self.lightshow = SimpleNamespace(playlist_path=str(playlist))
@@ -100,17 +117,8 @@ class TestLightshowManagerEvents:
         # 0.2s threshold, so a 0.1s song would never count as a fast failure.
         mgr.min_run_seconds = 5.0
         mgr.start()
-        deadline = time.time() + 10
-        while mgr.state != LightshowState.ERROR and time.time() < deadline:
-            time.sleep(0.05)
-        assert mgr.state == LightshowState.ERROR
-        # The supervisor sets ERROR before it writes the event row; on a slow
-        # Pi (Zero 2 W) a read straight after the state flip can beat it.
-        errors = events(["error"])
-        while not errors and time.time() < deadline:
-            time.sleep(0.05)
-            errors = events(["error"])
-        assert errors and errors[-1]["details"]["action"] == "playlist_loop"
+        errors = wait_for_loop_error(mgr)
+        assert errors, "no playlist_loop error event was recorded"
         assert errors[-1]["details"]["exit_code"] == 1
         assert "exit code 1" in errors[-1]["details"]["message"]
 
@@ -121,10 +129,7 @@ class TestLightshowManagerEvents:
         mgr.startup_check_seconds = 0.0
         mgr.min_run_seconds = 5.0
         mgr.start()
-        deadline = time.time() + 10
-        while mgr.state != LightshowState.ERROR and time.time() < deadline:
-            time.sleep(0.05)
-        (err,) = [e for e in events(["error"]) if e["details"]["action"] == "playlist_loop"]
+        (err,) = wait_for_loop_error(mgr)
         assert err["details"]["output"][-1] == "RuntimeError: audio device busy"
         assert "RuntimeError: audio device busy" in err["details"]["message"]
 
