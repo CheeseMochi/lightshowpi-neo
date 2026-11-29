@@ -138,3 +138,31 @@ class TestHardware:
         hc.set_light = Mock()
         hc.turn_on_lights()
         assert sorted(c.args[0] for c in hc.set_light.call_args_list) == list(range(7))
+
+
+class TestRegressions:
+    def test_led_output_start_is_still_callable(self):
+        """The [start, end) range must not shadow Output.start() (TypeError on the Pi)."""
+        out = LedOutput(Mock(), "EXTEND", physical_gpio_len=7, gpio_len=13, start=7, end=13)
+        out.start()   # base no-op; an int attribute here raised 'int' object is not callable
+
+    def test_threaded_led_starts_without_failure(self):
+        from outputs.threaded import ThreadedOutput
+        led = Mock()
+        out = ThreadedOutput(LedOutput(led, "EXTEND", 7, 13, start=7, end=13))
+        out.all_off()
+        assert out.flush(timeout=2.0) is True
+        assert out.failures == 0
+        out.close()
+
+    def test_only_relay_pins_are_set_up(self, config_dir, monkeypatch):
+        """EXTEND placeholder pins (1000+) are never set up as GPIO (PWM warnings on the Pi)."""
+        setup_two_extend(config_dir, "virtual_channels = 1\n")
+        cm, _, _ = configuration_manager.load_channel_config(str(config_dir))
+        monkeypatch.setattr(hardware_controller, "cm", cm)
+        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        hc.channels = [Mock() for _ in range(cm.hardware.gpio_len)]
+        hc.set_pins_as_outputs()
+        hc.set_pins_as_inputs()
+        assert [c.set_as_output.called for c in hc.channels] == [True] * 7 + [False] * 13
+        assert [c.set_as_input.called for c in hc.channels] == [True] * 7 + [False] * 13

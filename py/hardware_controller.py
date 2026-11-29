@@ -328,14 +328,21 @@ class Hardware(object):
             self.channels[channel].set_inverted(
                 channel + 1 in cm.lightshow.invert_channels)
 
+    @staticmethod
+    def _relay_count():
+        """Channels with a real GPIO pin: the relays. LED EXTEND channels
+        (placeholder pins 1000+) and virtual channels (2000+) have none."""
+        hw = cm.hardware
+        return getattr(hw, "physical_gpio_len", virtual_channels.base_channel_count(hw))
+
     def set_pins_as_outputs(self):
-        """Set all the configured pins as outputs (virtual channels have no pin)."""
-        for pin in range(virtual_channels.base_channel_count(cm.hardware)):
+        """Set the relay pins as outputs (LED and virtual channels have no pin)."""
+        for pin in range(self._relay_count()):
             self.set_pin_as_output(pin)
 
     def set_pins_as_inputs(self):
-        """Set all the configured pins as inputs (virtual channels have no pin)."""
-        for pin in range(virtual_channels.base_channel_count(cm.hardware)):
+        """Set the relay pins as inputs (LED and virtual channels have no pin)."""
+        for pin in range(self._relay_count()):
             self.set_pin_as_input(pin)
 
     def set_pin_as_output(self, pin):

@@ -253,11 +253,19 @@ class TestHardware:
         assert [c.set_as_output.called for c in hc.channels] == [True] * 3 + [False] * 2
         assert [c.set_as_input.called for c in hc.channels] == [True] * 3 + [False] * 2
 
-    def test_pins_without_base_count_use_gpio_len(self, monkeypatch):
-        hw = SimpleNamespace(physical_gpio_len=2, gpio_len=4)   # older stub shape
+    def test_pins_cover_relays_only(self, monkeypatch):
+        hw = SimpleNamespace(physical_gpio_len=2, gpio_len=4)   # 2 relays + 2 LED channels
         monkeypatch.setattr(hardware_controller, "cm", SimpleNamespace(hardware=hw))
         hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
         hc.channels = [Mock() for _ in range(4)]
+        hc.set_pins_as_outputs()
+        assert [c.set_as_output.called for c in hc.channels] == [True, True, False, False]
+
+    def test_pins_without_physical_count_use_gpio_len(self, monkeypatch):
+        hw = SimpleNamespace(gpio_len=3)   # older stub shape
+        monkeypatch.setattr(hardware_controller, "cm", SimpleNamespace(hardware=hw))
+        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        hc.channels = [Mock() for _ in range(3)]
         hc.set_pins_as_outputs()
         assert all(c.set_as_output.called for c in hc.channels)
 
@@ -302,7 +310,7 @@ FRAME = np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8], dtype="float32")
 class TestLedOutputSlice:
     def test_extend_unbounded_by_default(self):
         out = LedOutput(Mock(), "EXTEND", physical_gpio_len=3, gpio_len=6)
-        assert (out.start, out.end) == (3, None)
+        assert (out.channel_start, out.channel_end) == (3, None)
         np.testing.assert_allclose(out.select(FRAME), FRAME[3:])
 
     def test_extend_stops_before_virtual(self):

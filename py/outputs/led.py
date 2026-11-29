@@ -27,15 +27,17 @@ class LedOutput(Output):
         self.gpio_len = gpio_len
         self.slice_levels = slice_levels
         self.name = name
-        self.start = physical_gpio_len if start is None else start
-        self.end = end
+        # Not "start": that would shadow Output.start(), which
+        # ThreadedOutput and Hardware.start_outputs call.
+        self.channel_start = physical_gpio_len if start is None else start
+        self.channel_end = end
 
     def select(self, levels):
         """Return the part of a show frame this LED config displays."""
         if not self.slice_levels:
             return levels
         if self.channel_configuration == "EXTEND":
-            return levels[self.start:self.end]
+            return levels[self.channel_start:self.channel_end]
         return levels[:self.gpio_len]
 
     def write_frame(self, levels):
