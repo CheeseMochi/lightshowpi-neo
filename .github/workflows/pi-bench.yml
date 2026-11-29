@@ -86,4 +86,6 @@ jobs:
           if command -v gpioinfo >/dev/null; then
             gpioinfo 2>/dev/null | grep -E "GPIO(17|18|22|23|27|4|24|25)\b" || true
           fi
+
+      - name: GPIO loopback tests (tests/bench.yaml)
         run: '"$PY" -m pytest -p no:cacheprovider -m gpio -rs'

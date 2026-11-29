@@ -378,6 +378,29 @@ class TestPiClient:
 # The GUI's API (research/lab/server.py)
 # ---------------------------------------------------------------------------
 
+def wait_job(c, job_id, timeout=10):
+    """Poll a lab build job until it ends; return its final JSON.
+
+    Builds run on a thread, so the runner's argv and output only exist after
+    the job ends. Waiting also stops a job's redirect_stdout from outliving
+    the test and swallowing the next test's capsys output.
+    """
+    import time
+    deadline = time.time() + timeout
+    while True:
+        j = c.get(f"/api/jobs/{job_id}").json()
+        if j["state"] != "running":
+            return j
+        assert time.time() < deadline, f"build job {job_id} still running after {timeout}s"
+        time.sleep(0.02)
+
+
+def build_and_wait(c, payload):
+    r = c.post("/api/build", json=payload)
+    assert r.status_code == 200, r.text
+    return wait_job(c, r.json()["job"])
+
+
 @pytest.fixture
 def lab(tmp_path):
     app_pi = fake_pi()
@@ -450,15 +473,8 @@ class TestLabServer:
 
     def test_build_runs_the_bundler_with_the_right_args(self, lab):
         c, _pi, runs, tmp = lab
-        r = c.post("/api/build", json={"songs": ["WizardsInWinter.mp3"], "variants": ["onset_dynamic"],
-                                       "relays": "ssr", "clip_start": 62})
-        job = r.json()["job"]
-        import time
-        for _ in range(100):
-            j = c.get(f"/api/jobs/{job}").json()
-            if j["state"] != "running":
-                break
-            time.sleep(0.02)
+        j = build_and_wait(c, {"songs": ["WizardsInWinter.mp3"], "variants": ["onset_dynamic"],
+                               "relays": "ssr", "clip_start": 62})
         assert j["state"] == "done" and "built" in j["log"]
         argv = runs[0]
         assert argv[0].endswith("WizardsInWinter.mp3")
@@ -487,7 +503,7 @@ class TestLabServer:
         assert app_pi.state.calls[-1] == ("play", 0, "research_fft")
         assert c.post("/api/pi/set", json={"song": "WizardsInWinter", "sequence": "rotate:a,b"}).status_code == 200
         # with a saved layout, builds use it instead of a channel count
-        c.post("/api/build", json={"songs": ["WizardsInWinter.mp3"]})
+        build_and_wait(c, {"songs": ["WizardsInWinter.mp3"]})
         assert "--layout" in _runs[-1]
 
 
@@ -602,7 +618,7 @@ class TestMusicFolder:
         s = c.get("/api/state").json()
         assert s["music_dir"] == str(mine) and s["songs"] == [os.path.join("TSO", "Wizards In Winter.flac")]
         assert s["recent_music_dirs"][0] == str(mine)
-        c.post("/api/build", json={"songs": [os.path.join("TSO", "Wizards In Winter.flac")]})
+        build_and_wait(c, {"songs": [os.path.join("TSO", "Wizards In Winter.flac")]})
         assert runs[-1][0] == str(mine / "TSO" / "Wizards In Winter.flac")
         settings = json.loads((tmp / "lab.local.json").read_text())
         assert settings["music_dir"] == str(mine)

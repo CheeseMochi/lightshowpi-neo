@@ -108,8 +108,13 @@ def test_restart_replaces_the_previous_loop(home):
     subprocess.run(start, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
     second = (home / "logs" / "show_loop.pid").read_text().strip()
     assert first != second
-    assert subprocess.run(["kill", "-0", first], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0, \
-        "old playlist loop still running"
+
+    def old_loop_gone():
+        return subprocess.run(["kill", "-0", first], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode != 0
+
+    # SIGTERM is asynchronous: give the old loop a moment to exit
+    assert wait_for(old_loop_gone, timeout=5), "old playlist loop still running"
 
 
 def test_stop_kills_loop_without_pid_file(home):

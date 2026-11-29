@@ -74,7 +74,9 @@ def test_write_frame_never_blocks_on_slow_output():
         start = time.monotonic()
         for i in range(50):
             out.write_frame(frame(i))
-        assert time.monotonic() - start < 0.05
+        # Blocking would take >= 0.2 s (one inner write); leave room for a
+        # preemption or GC pause on a loaded runner
+        assert time.monotonic() - start < 0.15
     finally:
         out.close()
 
@@ -106,9 +108,11 @@ def test_fps_cap():
             time.sleep(0.001)
     finally:
         out.close()
-    gaps = np.diff(inner.times)
+    # close() flushes the pending frame without waiting out the cap, so the
+    # last gap can be short; check the capped gaps before it
+    gaps = np.diff(inner.times)[:-1]
     assert len(inner.times) <= 0.5 * 20 + 2
-    assert gaps.min() >= 1 / 20 - 0.01
+    assert len(gaps) >= 5 and gaps.min() >= 1 / 20 - 0.01
 
 
 def test_max_fps_defaults_to_inner():

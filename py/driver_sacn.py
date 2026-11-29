@@ -62,7 +62,8 @@ class SacnSender(object):
         self.sequence = 0
         self._sock = None
         self._last = None
-        self._last_error_log = 0.0
+        # Never logged yet (monotonic counts from boot, so 0.0 would hide early errors)
+        self._last_error_log = float("-inf")
         self.errors = 0
 
         if not host:

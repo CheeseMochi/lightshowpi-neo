@@ -101,6 +101,8 @@ def test_single_song_plays_once(mgr, tmp_path):
 def test_ambient_mode_is_not_looped(mgr, monkeypatch):
     monkeypatch.setenv("SONG_SECONDS", "0.3")
     assert mgr.start(mode="ambient") is True
+    # The run logs only after Python starts, which can take ~1 s on a Zero 2 W
+    assert wait_for(lambda: len(mgr.runs()) >= 1)
     time.sleep(1.0)
     assert len(mgr.runs()) == 1
 
@@ -138,7 +140,8 @@ def test_immediate_exit_names_exit_code_and_last_output(mgr, monkeypatch):
     monkeypatch.setenv("SONG_SECONDS", "0")
     monkeypatch.setenv("SONG_EXIT", "2")
     monkeypatch.setenv("SONG_PRINT", "ModuleNotFoundError: No module named 'alsaaudio'")
-    mgr.startup_check_seconds = 1.0
+    # Generous window for a slow Pi; start() returns as soon as the run exits
+    mgr.startup_check_seconds = 10.0
     assert mgr.start() is False
     assert mgr.state == LightshowState.ERROR
     assert "exit code 2" in mgr.error_message
