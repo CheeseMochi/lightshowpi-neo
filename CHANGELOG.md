@@ -306,6 +306,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- `bin/stop_lightshow_client` now stops a client started by
+  `start_lightshow_client` or the `@reboot` cron job. It matched only
+  command lines that hold `$SYNCHRONIZED_LIGHTS_HOME`, which the relative
+  `py/synchronized_lights.py` lacks, so the old client kept running, held the
+  GPIO lines (`GPIO busy` in the new client) and shared the sACN port.
 - Several LED configs with `led_channel_configuration = EXTEND` now work
   together: each gets its own block of show channels, in `led_config`
   order. Before, the second one turned the first one's channels into GPIO

@@ -1,0 +1,76 @@
+"""bin/stop_lightshow_client, run for real with fake `python` and `sudo` on PATH.
+
+Regression: the stop script only matched processes whose command line holds
+$SYNCHRONIZED_LIGHTS_HOME. start_lightshow_client (and the @reboot cron job)
+runs `python py/synchronized_lights.py` with a relative path under the conda
+python, so the old client survived every stop, kept the GPIO lines claimed
+('GPIO busy') and shared the sACN port with the new client.
+"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _pgrep_works():
+    """pgrep can list processes (some sandboxes refuse: exit status 3)."""
+    if sys.platform.startswith("win") or not shutil.which("pgrep"):
+        return False
+    rc = subprocess.run(["pgrep", "-f", "."], stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL).returncode
+    return rc in (0, 1)
+
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.skipif(not _pgrep_works(), reason="needs bash and a working pgrep"),
+]
+
+FAKE_SUDO = """#!/bin/bash
+[ "$1" = "-E" ] && shift
+exec "$@"
+"""
+
+
+@pytest.fixture
+def home(tmp_path):
+    home = tmp_path / "lsphome"
+    (home / "bin").mkdir(parents=True)
+    (home / "py").mkdir()
+    for script in ("stop_lightshow_client", "env_error_msg"):
+        shutil.copy(REPO / "bin" / script, home / "bin" / script)
+    (home / "py" / "synchronized_lights.py").write_text("# placeholder\n")
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    # The stop script's GPIO cleanup runs `python hardware_controller.py`: no-op
+    (fake / "python").write_text("#!/bin/bash\nexit 0\n")
+    (fake / "sudo").write_text(FAKE_SUDO)
+    for name in ("python", "sudo"):
+        (fake / name).chmod(0o755)
+    env = dict(os.environ, SYNCHRONIZED_LIGHTS_HOME=str(home),
+               PATH=f"{fake}:{os.environ['PATH']}")
+    return home, env
+
+
+def test_stop_kills_client_started_with_relative_path(home):
+    home, env = home
+    # As start_lightshow_client runs it: cwd = home and a relative script
+    # path, so $SYNCHRONIZED_LIGHTS_HOME is not in the command line
+    client = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "py/synchronized_lights.py"],
+        cwd=home, env=env)
+    try:
+        subprocess.run(["bash", str(home / "bin" / "stop_lightshow_client")], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=30, check=True)
+        client.wait(timeout=10)
+    finally:
+        if client.poll() is None:
+            client.kill()
+            client.wait()
+            pytest.fail("stop_lightshow_client left the client running")
