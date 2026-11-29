@@ -8,6 +8,7 @@ import base64
 import gzip
 import json
 import os
+import platform
 import time
 
 import numpy as np
@@ -159,4 +160,7 @@ class TestSacnMatrixLed:
         for _ in range(50):
             led.write_all(levels)
         per_frame = (time.perf_counter() - start) / 50
-        assert per_frame < 0.01, f"{per_frame * 1000:.1f} ms per frame"
+        # 10 ms on a dev machine or CI; ARM Pis are several times slower, so
+        # hold them to a 40 ms budget (still under one 25 fps frame)
+        budget = 0.04 if platform.machine() in ("aarch64", "armv7l", "armv6l") else 0.01
+        assert per_frame < budget, f"{per_frame * 1000:.1f} ms per frame (budget {budget * 1000:.0f} ms)"

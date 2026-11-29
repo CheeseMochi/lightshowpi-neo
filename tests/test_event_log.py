@@ -93,11 +93,23 @@ class TestRecord:
         blocker = tmp_path / "file"
         blocker.write_text("x")
         event_log.configure(enabled=True, db_path=str(blocker / "events.db"))
-        monkeypatch.setitem(event_log._last_warning, "t", 0.0)
+        monkeypatch.setitem(event_log._last_warning, "t", float("-inf"))
         with caplog.at_level(logging.WARNING, logger="event_log"):
             for _ in range(5):
                 event_log.record("show_start")
         assert len([r for r in caplog.records if "event log" in r.getMessage()]) == 1
+
+    def test_first_warning_is_logged_right_after_boot(self, tmp_path, caplog, monkeypatch):
+        # time.monotonic() counts from boot; a fresh Pi or CI VM is only seconds in.
+        # Uses the module's real initial value, not a test-set one.
+        monkeypatch.setitem(event_log._last_warning, "t", event_log._INITIAL_LAST_WARNING)
+        monkeypatch.setattr(event_log.time, "monotonic", lambda: 5.0)
+        blocker = tmp_path / "file"
+        blocker.write_text("x")
+        event_log.configure(enabled=True, db_path=str(blocker / "events.db"))
+        with caplog.at_level(logging.WARNING, logger="event_log"):
+            event_log.record("show_start")
+        assert any("event log" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.unit

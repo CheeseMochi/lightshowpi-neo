@@ -137,6 +137,11 @@ class TestRefreshState:
     def test_same_size_same_tick_write_caught_by_max_age(self, make_config, monkeypatch):
         import configuration_manager as cm_mod
 
+        # Freeze the clock before load_state() stamps it: slow file I/O between
+        # the load and the first refresh must not age the state out early
+        clock = [cm_mod.time.monotonic()]
+        monkeypatch.setattr(cm_mod.time, 'monotonic', lambda: clock[0])
+
         writer = make_config()
         writer.update_states({'play_now': '0'})
         reader = make_config()
@@ -146,8 +151,6 @@ class TestRefreshState:
         writer.update_states({'play_now': '1'})
         monkeypatch.setattr(reader, '_stat_state_file', lambda: reader._state_signature)
 
-        clock = [cm_mod.time.monotonic()]
-        monkeypatch.setattr(cm_mod.time, 'monotonic', lambda: clock[0])
         assert reader.refresh_state() is False
         assert reader.get_state('play_now') == '0'
 

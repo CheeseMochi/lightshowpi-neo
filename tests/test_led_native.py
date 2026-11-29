@@ -152,6 +152,14 @@ class TestSacnSender:
         assert s.send(b"\x01\x02\x03") is True  # reopens and recovers
         assert len(fake_socket.instances) == 3
 
+    def test_first_error_is_logged_right_after_boot(self, fake_socket, caplog, monkeypatch):
+        # time.monotonic() counts from boot; a fresh Pi or CI VM is only seconds in
+        monkeypatch.setattr(driver_sacn.time, "monotonic", lambda: 5.0)
+        s = SacnSender("10.0.0.2")
+        fake_socket.fail = True
+        assert s.send(b"\x01") is False
+        assert "sACN send to 10.0.0.2:5568 failed" in caplog.text
+
     def test_needs_host(self):
         with pytest.raises(ValueError, match="sacn_address"):
             SacnSender("")

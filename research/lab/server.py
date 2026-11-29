@@ -111,20 +111,22 @@ class Jobs:
 
         def run():
             buf = io.StringIO()
+            state = "failed"
             try:
                 with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
                     code = runner(argv)
                 job["code"] = code
-                job["state"] = "done" if code == 0 else "failed"
+                state = "done" if code == 0 else "failed"
             except SystemExit as e:
                 job["code"] = e.code
-                job["state"] = "failed" if e.code else "done"
+                state = "failed" if e.code else "done"
             except Exception:
                 buf.write(traceback.format_exc())
-                job["state"] = "failed"
             finally:
                 job["log"] = buf.getvalue()
                 job["finished"] = time.time()
+                # Last, so a poller that sees the job end also sees its log
+                job["state"] = state
 
         threading.Thread(target=run, daemon=True).start()
         return job_id
