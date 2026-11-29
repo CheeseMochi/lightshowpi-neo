@@ -73,5 +73,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: GPIO loopback tests (tests/bench.yaml)
+      # A claimed GPIO line can only be released by the process holding it, so
+      # this doesn't reset anything: it names the holder when the tests would
+      # otherwise just fail with 'GPIO busy'.
+      - name: Who holds the GPIO chip
+        run: |
+          ps -eo pid,user,etime,args | grep -E "synchronized_lights|hardware_controller|buttonmanager|api\.main|uvicorn" | grep -v grep || echo "no LightShowPi processes"
+          for chip in /dev/gpiochip*; do
+            holders=$(fuser "$chip" 2>/dev/null || true)
+            [ -n "$holders" ] && echo "$chip open by PIDs:$holders"
+          done
+          if command -v gpioinfo >/dev/null; then
+            gpioinfo 2>/dev/null | grep -E "GPIO(17|18|22|23|27|4|24|25)\b" || true
+          fi
         run: '"$PY" -m pytest -p no:cacheprovider -m gpio -rs'

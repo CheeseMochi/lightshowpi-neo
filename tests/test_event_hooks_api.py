@@ -104,7 +104,12 @@ class TestLightshowManagerEvents:
         while mgr.state != LightshowState.ERROR and time.time() < deadline:
             time.sleep(0.05)
         assert mgr.state == LightshowState.ERROR
+        # The supervisor sets ERROR before it writes the event row; on a slow
+        # Pi (Zero 2 W) a read straight after the state flip can beat it.
         errors = events(["error"])
+        while not errors and time.time() < deadline:
+            time.sleep(0.05)
+            errors = events(["error"])
         assert errors and errors[-1]["details"]["action"] == "playlist_loop"
         assert errors[-1]["details"]["exit_code"] == 1
         assert "exit code 1" in errors[-1]["details"]["message"]
