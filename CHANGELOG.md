@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+- `[output:<name>] type = nanoleaf` and `[hardware] virtual_channels`: use an
+  LED config with `led_connection = NANOLEAF` instead (EXTEND gives it its own
+  channels). Both still work, log a warning at startup and are flagged by the
+  web config editor; removal is planned after the 2026 season. Migration
+  steps: `docs/nanoleaf.md`.
+
 ### Added
 - **Nanoleaf as an LED config**: `led_connection = NANOLEAF` in an LED config
   file, with the device in a new `[nanoleaf]` section (`host`, `token`,

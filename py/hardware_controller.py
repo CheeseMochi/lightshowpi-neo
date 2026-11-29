@@ -44,6 +44,10 @@ from outputs.led import LedOutput
 from outputs.threaded import ThreadedOutput
 from outputs.nanoleaf import NanoleafOutput
 
+# Where the deprecation warnings for [output:nanoleaf] and virtual_channels point
+NANOLEAF_MIGRATION = ("Use an LED config with led_connection = NANOLEAF instead "
+                      "(config/contrib/nanoleaf.led.cfg; migration steps in docs/nanoleaf.md).")
+
 # LED module is optional (only needed for RGB LED strips/matrices)
 try:
     import led_module
@@ -134,7 +138,9 @@ class Hardware(object):
         # ([hardware] virtual_channels, default 0 = nothing changes). LED
         # outputs already know their own [start, end) range, so they never
         # see them.
-        self.cm.add_virtual_channels()
+        if self.cm.add_virtual_channels():
+            logging.warning("[hardware] virtual_channels is deprecated and will be removed "
+                            "after the 2026 season. %s", NANOLEAF_MIGRATION)
 
         self._add_configured_outputs()
 
@@ -174,6 +180,9 @@ class Hardware(object):
                 continue
             self.outputs.append(ThreadedOutput(output))
             logging.info("output %s (%s) added", name, kind)
+            if kind == "nanoleaf":
+                logging.warning("[output:%s] type = nanoleaf is deprecated and will be removed "
+                                "after the 2026 season. %s", name, NANOLEAF_MIGRATION)
 
     def _add_led(self, config_file):
         """Load one LED config and add its Led and output.

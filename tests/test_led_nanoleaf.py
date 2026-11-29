@@ -513,3 +513,49 @@ class TestApi:
         (config_dir / "overrides.cfg").write_text("[configs]\nled_config = nl.cfg\n")
         text = "[led]\nled_connection = NANOLEAF\n[nanoleaf]\nhost = h\nbogus = 1\n"
         assert cf.validate(str(config_dir), "nl.cfg", text) == ["Unknown key 'bogus' in [nanoleaf]"]
+
+
+class TestDeprecation:
+    def test_validator_flags_old_nanoleaf_and_virtual_channels(self, config_dir):
+        from api.services import config_files as cf
+        text = ("[hardware]\nvirtual_channels = 6  # nanoleaf\n"
+                "[output:nl]\ntype = nanoleaf\nhost = h\n")
+        warnings = cf.validate(str(config_dir), "overrides.cfg", text)
+        assert any("[output:nl] type = nanoleaf is deprecated" in w for w in warnings)
+        assert any("[hardware] virtual_channels is deprecated" in w for w in warnings)
+        assert all("docs/nanoleaf.md" in w for w in warnings)
+
+    def test_validator_quiet_when_off(self, config_dir):
+        from api.services import config_files as cf
+        assert cf.validate(str(config_dir), "overrides.cfg", "[hardware]\nvirtual_channels = 0\n") == []
+
+    def test_startup_warns_for_old_output(self, config_dir, caplog):
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0\n[output:nl]\ntype = nanoleaf\nhost = h\ntoken = t\n")
+        cm, _, _ = configuration_manager.load_channel_config(str(config_dir), load_leds=False)
+        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        hc.cm, hc.outputs = cm, []
+        with caplog.at_level(logging.WARNING):
+            hc._add_configured_outputs()
+        assert len(hc.outputs) == 1   # still works
+        assert "type = nanoleaf is deprecated" in caplog.text
+        hc.close_outputs()
+
+    def test_startup_warns_for_virtual_channels(self, tmp_path, monkeypatch, caplog):
+        overrides = tmp_path / "virtual.cfg"
+        overrides.write_text("[hardware]\ngpio_pins = 0,1,2\nvirtual_channels = 2\n"
+                             "[configs]\nled_config =\n[network]\nnetworking = off\n")
+        monkeypatch.setattr(hardware_controller, "cm", hardware_controller.cm)  # restored after
+        with caplog.at_level(logging.WARNING):
+            hc = hardware_controller.Hardware(param_config=str(overrides))
+        assert hc.cm.hardware.gpio_len == 5   # still works
+        assert "virtual_channels is deprecated" in caplog.text
+
+    def test_no_warning_for_the_new_path(self, tmp_path, monkeypatch, caplog):
+        overrides = tmp_path / "plain.cfg"
+        overrides.write_text("[hardware]\ngpio_pins = 0,1,2\n"
+                             "[configs]\nled_config =\n[network]\nnetworking = off\n")
+        monkeypatch.setattr(hardware_controller, "cm", hardware_controller.cm)
+        with caplog.at_level(logging.WARNING):
+            hardware_controller.Hardware(param_config=str(overrides))
+        assert "deprecated" not in caplog.text
