@@ -555,7 +555,17 @@ class Configuration(object):
         else:
             led["led_count"] = 0
 
-        led["max_brightness"] = self.led_config.getint('led', 'max_brightness')
+        # LED channels have no relay, so they are never active low. Pad the
+        # list to the new channel count: Hardware.create_lights indexes it for
+        # every show channel (without this an EXTEND config only started when
+        # virtual channels padded it later).
+        active_low = self.hardware.get("active_low_mode")
+        gpio_len = self.hardware.get("gpio_len")
+        if isinstance(active_low, list) and len(active_low) < gpio_len:
+            self.hardware.set_value("active_low_mode",
+                                    active_low + [False] * (gpio_len - len(active_low)))
+
+        led["max_brightness"] =self.led_config.getint('led', 'max_brightness')
         led["per_channel"] = self.led_config.getint('led', 'per_channel')
 
         led["pattern_color_map"] = self.led_config.get('led', 'pattern_color_map').upper()

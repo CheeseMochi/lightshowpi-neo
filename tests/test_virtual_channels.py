@@ -144,7 +144,7 @@ class TestConfiguration:
         hw = cm.hardware
         assert (hw.gpio_len, hw.physical_gpio_len, hw.base_channel_count) == (11, 7, 11)
         assert hw.gpio_pins == [0, 1, 2, 3, 4, 5, 6, 1000, 1001, 1002, 1003]
-        assert len(hw.active_low_mode) == 7   # EXTEND never padded it; still untouched
+        assert hw.active_low_mode == [False] * 11   # padded so create_lights can index it
         assert leds == [{"name": "led2.cfg", "channel_configuration": "EXTEND",
                          "physical_gpio_len": 7, "gpio_len": 11,
                          "channel_start": 7, "channel_end": 11}]
