@@ -398,7 +398,7 @@ def expected_channels(cm) -> Optional[int]:
 
     The show starts from ``[hardware] gpio_pins`` and, when it loads each LED
     config in ``[configs] led_config`` (Hardware._add_led -> set_led), an
-    SPI/SERIAL/SACN LED config with ``led_channel_configuration`` EXTEND adds
+    SPI/SERIAL/SACN/NANOLEAF LED config with ``led_channel_configuration`` EXTEND adds
     ``led_channel_count`` channels and LEDONLY replaces the count with it
     (MIRROR keeps it). This mirrors that arithmetic read-only; set_led itself
     mutates the Configuration, so it is never called here. Virtual channels
@@ -420,7 +420,7 @@ def expected_channels(cm) -> Optional[int]:
             led = configparser.RawConfigParser(allow_no_value=True)
             with open(os.path.join(cm.config_dir, name)) as f:
                 led.read_file(f)
-            if led.get('led', 'led_connection').strip().upper() not in ('SERIAL', 'SPI', 'SACN') \
+            if led.get('led', 'led_connection').strip().upper() not in ('SERIAL', 'SPI', 'SACN', 'NANOLEAF') \
                     or not (led.get('led', 'led_configuration') or '').strip():
                 continue
             mode = led.get('led', 'led_channel_configuration').strip().upper()

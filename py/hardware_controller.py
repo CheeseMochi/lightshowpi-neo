@@ -71,6 +71,9 @@ def exit_function():
             hc.turn_off_lights()
         elif not args.state == "on" and not args.state == "off":
             hc.turn_off_lights()
+        # Threaded outputs (LED strips, Nanoleaf) send on daemon threads;
+        # give them a moment so the last command reaches the lights.
+        hc.flush_outputs()
 
 
 atexit.register(exit_function)
@@ -114,6 +117,8 @@ class Hardware(object):
         # instances for user scripts that use hc.led.
         self.outputs = list()
         self.led = None
+        # Nanoleaf hosts driven by NANOLEAF LED configs ([output:*] dedupe)
+        self._led_nanoleaf_hosts = set()
         if self.cm.configs.led:
             if not LED_MODULE_AVAILABLE:
                 logging.error("LED configuration found but led_module failed to import; "
@@ -126,9 +131,10 @@ class Hardware(object):
                     self._add_led(lc)
 
         # Virtual show channels go after every GPIO and LED EXTEND channel
-        # ([hardware] virtual_channels, default 0 = nothing changes)
-        if self.cm.add_virtual_channels():
-            self._bound_led_extend(self.cm.hardware.base_channel_count)
+        # ([hardware] virtual_channels, default 0 = nothing changes). LED
+        # outputs already know their own [start, end) range, so they never
+        # see them.
+        self.cm.add_virtual_channels()
 
         self._add_configured_outputs()
 
@@ -147,9 +153,15 @@ class Hardware(object):
         A bad section is logged and skipped: an optional output must never stop
         the show from starting.
         """
+        led_hosts = getattr(self, '_led_nanoleaf_hosts', set())
         for section in getattr(self.cm, 'outputs', None) or []:
             name = section.get("name", "?")
             kind = section.get("type", "").strip().lower()
+            host = str(section.get("host", "")).split(" #", 1)[0].strip()
+            if kind == "nanoleaf" and host and host in led_hosts:
+                logging.error("output %s not started: Nanoleaf %s is already driven by a "
+                              "NANOLEAF LED config (two streams would fight)", name, host)
+                continue
             factory = self.OUTPUT_TYPES.get(kind)
             if factory is None:
                 logging.error("output %s: unknown type %r (known: %s)", name, kind,
@@ -194,17 +206,18 @@ class Hardware(object):
             physical_gpio_len=self.cm.hardware.physical_gpio_len,
             gpio_len=self.cm.hardware.gpio_len,
             slice_levels=not networking.is_client_mode(self.network.networking),
-            name="led:%s" % config_file)
-        if getattr(self.cm.led, 'threaded', False):
+            name="led:%s" % config_file,
+            start=getattr(self.cm.led, 'channel_start', None),
+            end=getattr(self.cm.led, 'channel_end', None))
+        # Nanoleaf talks HTTP and Wi-Fi: always keep it off the audio loop
+        nanoleaf = getattr(self.cm.led, 'led_connection', None) == "NANOLEAF"
+        if nanoleaf or getattr(self.cm.led, 'threaded', False):
             output = ThreadedOutput(output, max_fps=getattr(self.cm.led, 'max_fps', 0) or None)
+        if nanoleaf:
+            host = (getattr(self.cm.led, 'nanoleaf', None) or {}).get("host")
+            if host:
+                self.__dict__.setdefault('_led_nanoleaf_hosts', set()).add(host)
         self.outputs.append(output)
-
-    def _bound_led_extend(self, end):
-        """Keep LED EXTEND strips off the virtual channels that follow them."""
-        for output in self.outputs:
-            inner = getattr(output, 'inner', output)
-            if isinstance(inner, LedOutput):
-                inner.extend_end = end
 
     def write_outputs(self, levels):
         """Send one frame of channel levels to every output.
@@ -315,14 +328,21 @@ class Hardware(object):
             self.channels[channel].set_inverted(
                 channel + 1 in cm.lightshow.invert_channels)
 
+    @staticmethod
+    def _relay_count():
+        """Channels with a real GPIO pin: the relays. LED EXTEND channels
+        (placeholder pins 1000+) and virtual channels (2000+) have none."""
+        hw = cm.hardware
+        return getattr(hw, "physical_gpio_len", virtual_channels.base_channel_count(hw))
+
     def set_pins_as_outputs(self):
-        """Set all the configured pins as outputs (virtual channels have no pin)."""
-        for pin in range(virtual_channels.base_channel_count(cm.hardware)):
+        """Set the relay pins as outputs (LED and virtual channels have no pin)."""
+        for pin in range(self._relay_count()):
             self.set_pin_as_output(pin)
 
     def set_pins_as_inputs(self):
-        """Set all the configured pins as inputs (virtual channels have no pin)."""
-        for pin in range(virtual_channels.base_channel_count(cm.hardware)):
+        """Set the relay pins as inputs (LED and virtual channels have no pin)."""
+        for pin in range(self._relay_count()):
             self.set_pin_as_input(pin)
 
     def set_pin_as_output(self, pin):
@@ -352,6 +372,7 @@ class Hardware(object):
         for pin in range(cm.hardware.physical_gpio_len):
             self.set_light(pin, use_always_onoff, 1.0)
 
+        self._test_frame(fill=1.0)
         for output in getattr(self, 'outputs', ()):
             output.all_on()
 
@@ -366,6 +387,7 @@ class Hardware(object):
         for pin in range(cm.hardware.physical_gpio_len):
             self.set_light(pin, use_always_onoff, 0)
 
+        self._test_frame(fill=0.0)
         for output in getattr(self, 'outputs', ()):
             output.all_off()
 
@@ -425,6 +447,33 @@ class Hardware(object):
             self.broadcast(data)
 
         self.channels[pin].set_action(use_overrides, brightness)
+
+    def set_test_light(self, pin, use_overrides=False, brightness=1.0):
+        """Set one channel for a test pattern or the web test mode.
+
+        Like set_light, and the LED/Nanoleaf outputs get a frame too, so
+        patterns reach LED EXTEND channels (which have no relay) and MIRROR
+        strips. The show and network clients keep using set_light, which
+        never writes outputs (they send whole frames with write_outputs).
+        """
+        self.set_light(pin, use_overrides, brightness)
+        if not getattr(self, 'outputs', None):
+            return
+        frame = self._test_frame()
+        if 0 <= pin < len(frame):
+            frame[pin] = brightness
+        self.write_outputs(frame)
+
+    def _test_frame(self, fill=None):
+        """The frame test patterns build up, one level per show channel."""
+        size = cm.hardware.gpio_len
+        frame = self.__dict__.get('_test_levels')
+        if frame is None or len(frame) != size:
+            frame = np.zeros(size, dtype='float32')
+            self._test_levels = frame
+        if fill is not None:
+            frame[:] = fill
+        return frame
 
     def set_array(self, brightnesses, use_overrides=False):
         """Set the brightness of all lights based on an array
@@ -596,6 +645,20 @@ class Hardware(object):
             except Exception:
                 logging.exception("could not start output %s; continuing without it", output)
 
+    def flush_outputs(self, timeout=5.0):
+        """Wait (up to ``timeout`` s each) until threaded outputs have sent
+        their newest command. For short CLI runs (``--state on``) that exit
+        right after posting it; the show loop never calls this.
+        """
+        for output in getattr(self, 'outputs', ()):
+            flush = getattr(output, 'flush', None)
+            if callable(flush):
+                try:
+                    if not flush(timeout):
+                        logging.warning("output %s: last command not confirmed sent", output)
+                except Exception:
+                    logging.exception("error flushing output %s", output)
+
     def close_outputs(self):
         """Close every output. One failing output never blocks GPIO cleanup."""
         for output in getattr(self, 'outputs', ()):
@@ -765,7 +828,7 @@ class Patterns(object):
             if not self.cm.hardware.is_pin_pwm[pin]:
                 level = 1
 
-            self.hc.set_light(pin, use_overrides=override, brightness=level)
+            self.hc.set_test_light(pin, use_overrides=override, brightness=level)
 
     def light_off(self, pins, override=False, brightness=0.0):
         """work around to make custom channel mapping work with hardware tests"""
@@ -775,7 +838,7 @@ class Patterns(object):
             pins = [pins]
 
         for pin in pins:
-            self.hc.set_light(pin, use_overrides=override, brightness=brightness)
+            self.hc.set_test_light(pin, use_overrides=override, brightness=brightness)
 
     def _announce(self, light):
         if self.ccm:
@@ -1171,7 +1234,7 @@ def serve(hardware, stdin=None, stdout=None, patterns=None):
                     level = brightness if on else 0.0
                     if level > 0 and not hw.is_pin_pwm[channel]:
                         level = 1.0
-                    hardware.set_light(channel, False, level)
+                    hardware.set_test_light(channel, False, level)
                     levels[channel] = level
                     _serve_reply(stdout, True, levels)
 

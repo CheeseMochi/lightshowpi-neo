@@ -126,15 +126,22 @@ def config_devices(config_dir: str, hostname: Optional[str] = None) -> List[dict
                   os.path.join(config_dir, led_name)], encoding="utf-8")
         conn = _clean(led.get("led", "led_connection", fallback="")).upper()
         address = None
+        port = None
         role = conn.lower() or "led"
-        if conn == "SACN":
+        if conn == "NANOLEAF":
+            # Probed like an [output:nanoleaf]: TCP to the API port
+            role = "nanoleaf"
+            address = _clean(led.get("nanoleaf", "host", fallback="")) or None
+            led_port = _clean(led.get("nanoleaf", "port", fallback=""))
+            port = int(led_port) if led_port.isdigit() else NANOLEAF_PORT
+        elif conn == "SACN":
             role = "sacn_led"
             multicast = _truthy(led.get("led", "enable_multicast", fallback="false"), False)
             target = _clean(led.get("led", "sacn_address", fallback=""))
             address = None if multicast else (target or None)
         items.append({"config_key": f"led:{led_name}", "kind": "output",
                       "name": os.path.splitext(led_name)[0], "address": address,
-                      "port": None, "role": role, "channel": None})
+                      "port": port, "role": role, "channel": None})
 
     pins = cf.split_csv(merged.get("hardware", "gpio_pins", fallback=""))
     for i, pin in enumerate(pins):

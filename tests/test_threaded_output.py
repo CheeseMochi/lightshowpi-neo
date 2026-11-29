@@ -200,3 +200,46 @@ def test_frame_is_copied_before_queueing():
     buf[0] = 0.99  # caller reuses its buffer
     out.close()
     assert inner.calls[-1] == 0.25
+
+
+def test_flush_waits_for_the_last_command():
+    inner = Recorder(delay=0.2)
+    out = ThreadedOutput(inner)
+    out.all_on()
+    assert out.flush(timeout=2.0) is True
+    assert inner.calls == ["on"]
+    out.close()
+
+
+def test_flush_reports_failure():
+    inner = Recorder(fail=lambda n: True)
+    out = ThreadedOutput(inner)
+    out.all_on()
+    assert out.flush(timeout=2.0) is False
+    out.close()
+
+
+def test_flush_times_out():
+    inner = Recorder(delay=0.5)
+    out = ThreadedOutput(inner)
+    out.all_on()
+    assert out.flush(timeout=0.05) is False
+    out.close()
+
+
+def test_flush_without_worker_is_immediate():
+    out = ThreadedOutput(Recorder())
+    assert out.flush(timeout=0.01) is True
+
+
+def test_flush_does_not_steal_the_workers_wakeup():
+    """A command posted while flush() waits still reaches the device."""
+    inner = Recorder(delay=0.05)
+    out = ThreadedOutput(inner)
+    out.all_on()
+    waiter = threading.Thread(target=out.flush, args=(2.0,))
+    waiter.start()
+    out.all_off()
+    waiter.join(3)
+    assert wait_for(lambda: inner.calls and inner.calls[-1] == "off")
+    out.close()

@@ -16,6 +16,10 @@ LED strips for LightShowPi: show channel levels drawn as pixel patterns.
   No BiblioPixel needed.
 * ``led_connection = SACN`` with ``led_configuration = MATRIX`` (a strip
   folded zigzag into rows) runs natively in ``led_matrix.py``.
+* ``led_connection = NANOLEAF`` (STRIP or MATRIX) draws the same way and
+  streams the pixels to Nanoleaf Essentials lights with
+  ``driver_nanoleaf.NanoleafSender`` (settings in the LED file's
+  ``[nanoleaf]`` section). ``make_sender`` picks the transport.
 * SPI and SERIAL connections still use the BiblioPixel code in
   ``led_bibliopixel.py``. BiblioPixel is unmaintained and
   isn't installable on the Python versions Neo runs, so those configs raise
@@ -44,13 +48,49 @@ int_map = [colors.Green for _ in range(0, 80)] + \
           [colors.Red for _ in range(160, 256)]
 
 
+# Connections drawn natively here: the pixel buffer is the same, only the
+# transport built by make_sender() differs.
+NATIVE_CONNECTIONS = ("SACN", "NANOLEAF")
+
+
+def make_sender(led_config, fit="stretch"):
+    """The transport for an LED config: ``send(rgb_bytes)`` and ``close()``.
+
+    :param led_config: the ``cm.led`` section
+    :param fit: how a Nanoleaf device maps the buffer onto its LEDs:
+        ``stretch`` (strips) or ``exact`` (matrices); ignored by sACN
+    """
+    if led_config.led_connection == "NANOLEAF":
+        import driver_nanoleaf
+        return driver_nanoleaf.NanoleafSender.from_config(
+            getattr(led_config, "nanoleaf", None), channel_order=led_config.channel_order,
+            fit=fit)
+    return SacnSender(led_config.sacn_address,
+                      port=led_config.sacn_port,
+                      universe=led_config.universe_start,
+                      universe_boundary=led_config.universe_boundary,
+                      broadcast=led_config.sacn_broadcast)
+
+
+def describe_sender(led_config, sender):
+    """Where the pixels go, for the startup log."""
+    describe = getattr(sender, "describe", None)
+    if callable(describe):
+        return "to " + describe()
+    return (f"over sACN to {led_config.sacn_address}, "
+            f"universe {led_config.universe_start}+")
+
+
 def Led(led_config):
     """Create the LED driver for ``led_config`` (see the module docstring)."""
-    if led_config.led_connection == "SACN" and led_config.led_configuration == "STRIP":
+    native = led_config.led_connection in NATIVE_CONNECTIONS
+    if native and led_config.led_configuration == "STRIP":
         return SacnStripLed(led_config)
-    if led_config.led_connection == "SACN" and led_config.led_configuration == "MATRIX":
+    if native and led_config.led_configuration == "MATRIX":
         import led_matrix
         return led_matrix.SacnMatrixLed(led_config)
+    if led_config.led_connection == "NANOLEAF":
+        raise ValueError("led_connection = NANOLEAF needs led_configuration = STRIP or MATRIX")
     try:
         import led_bibliopixel
     except ImportError as e:
@@ -135,11 +175,7 @@ class SacnStripLed(object):
         else:
             self.led_count = channels * self.led_config.per_channel
 
-        self.sender = SacnSender(self.led_config.sacn_address,
-                                 port=self.led_config.sacn_port,
-                                 universe=self.led_config.universe_start,
-                                 universe_boundary=self.led_config.universe_boundary,
-                                 broadcast=self.led_config.sacn_broadcast)
+        self.sender = make_sender(self.led_config, fit="stretch")
         self.led = PixelStrip(self.led_count, self.sender.send)
 
         if self.pattern_color_map == 'MAP1A':
@@ -150,12 +186,15 @@ class SacnStripLed(object):
             self.pattern_color_map = 'MAP2'
 
         self.led.set_brightness(int(self.max_brightness * 255))
-        log.info(f"LED strip: {self.led_count} pixels over sACN to "
-                 f"{self.led_config.sacn_address}, universe {self.led_config.universe_start}+")
+        log.info(f"LED strip: {self.led_count} pixels {describe_sender(self.led_config, self.sender)}")
 
     def exit_function(self):
         if not self.all_set_on:
             self.all_leds_off()
+
+    def close(self):
+        """Close the transport (sACN socket, Nanoleaf stream). Safe to repeat."""
+        self.sender.close()
 
     def all_leds_off(self):
         self.leds = numpy.zeros(self.led_config.led_count)

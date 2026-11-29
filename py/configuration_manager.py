@@ -33,6 +33,11 @@ import virtual_channels
 
 log = logging.getLogger(__name__)
 
+# Keys of an LED config's [nanoleaf] section (led_connection = NANOLEAF).
+# Documented in config/led1.defaults.cfg; read by driver_nanoleaf.
+NANOLEAF_KEYS = ("host", "token", "token_file", "port", "brightness", "reverse",
+                 "transition", "restore", "leds")
+
 # The home directory and configuration directory for the application.
 HOME_DIR = os.getenv("SYNCHRONIZED_LIGHTS_HOME")
 
@@ -409,6 +414,19 @@ class Configuration(object):
         scs["brightness_range"] = self.config.getint('custom_sequences', 'brightness_range')
         self.custom_sequences = Section(scs)
 
+    def _led_section_values(self, section, keys):
+        """``{key: value}`` from an LED config section, '' when missing.
+
+        LED files are read on their own (not layered on led1.defaults.cfg),
+        so older files without the section still load. Inline ``# comments``
+        are dropped, since the parser keeps them in the value.
+        """
+        values = {}
+        for key in keys:
+            raw = self.led_config.get(section, key, fallback="") or ""
+            values[key] = raw.split("#", 1)[0].strip()
+        return values
+
     def set_led(self, config_file):
         """
         Retrieves the led configuration parsing it from the Config Parser as necessary.
@@ -427,12 +445,17 @@ class Configuration(object):
                "TM1803", "TM1804", "TM1809", "UCS1903", "SM16716",
                "LPD1886", "P9813"]
 
-        if lconn in ["SERIAL", "SPI", "SACN"]:
+        if lconn in ["SERIAL", "SPI", "SACN", "NANOLEAF"]:
             led["led_configuration"] = lc
             led["led_connection"] = lconn
         else:
             led["led_configuration"] = None
             led["led_connection"] = None
+
+        # [nanoleaf] connection settings (led_connection = NANOLEAF), kept as
+        # cleaned strings; driver_nanoleaf converts and validates them when
+        # the LED starts, so a bad value disables this LED config only.
+        led["nanoleaf"] = self._led_section_values('nanoleaf', NANOLEAF_KEYS)
 
         if st in sst[0:5] and lconn == "SPI":
             led["strip_type"] = st
@@ -477,6 +500,11 @@ class Configuration(object):
 
         led_count = self.led_config.getint('led', 'led_channel_count')
         led["led_channel_count"] = led_count
+        # Show channels this config displays, as a half-open [start, end)
+        # range (LedOutput slices the frame with it). Several EXTEND configs
+        # each get their own block of columns, in led_config order.
+        led["channel_start"] = 0
+        led["channel_end"] = self.hardware.get("gpio_len")
         if led["led_configuration"]:
 
             led["led_count"] = led_count
@@ -488,6 +516,7 @@ class Configuration(object):
             elif led["led_channel_configuration"] == "LEDONLY":
                 self.hardware.set_value("gpio_len", led_count)
                 self.hardware.set_value("physical_gpio_len", 0)
+                led["channel_end"] = led_count
 
                 if led_count > gpio_len:
                     gpio_pins = self.hardware.get("gpio_pins")
@@ -503,11 +532,17 @@ class Configuration(object):
                     self.hardware.set_value("is_pin_pwm", is_pin_pwm)
 
             elif led["led_channel_configuration"] == "EXTEND":
+                # physical_gpio_len stays the relay count: a second EXTEND
+                # config must not turn the first one's columns into GPIO pins.
                 self.hardware.set_value("gpio_len", gpio_len + led_count)
-                self.hardware.set_value("physical_gpio_len", gpio_len)
+                led["channel_start"] = gpio_len
+                led["channel_end"] = gpio_len + led_count
 
+                # Placeholder pins 1000+ continue across EXTEND configs so
+                # each LED channel has its own number.
+                first = 1000 + gpio_len - self.hardware.get("physical_gpio_len")
                 gpio_pins = self.hardware.get("gpio_pins")
-                gpio_pins.extend([_ + 1000 for _ in range(led_count)])
+                gpio_pins.extend([first + _ for _ in range(led_count)])
                 self.hardware.set_value("gpio_pins", gpio_pins)
 
                 pin_modes = self.hardware.get("pin_modes")
@@ -520,7 +555,17 @@ class Configuration(object):
         else:
             led["led_count"] = 0
 
-        led["max_brightness"] = self.led_config.getint('led', 'max_brightness')
+        # LED channels have no relay, so they are never active low. Pad the
+        # list to the new channel count: Hardware.create_lights indexes it for
+        # every show channel (without this an EXTEND config only started when
+        # virtual channels padded it later).
+        active_low = self.hardware.get("active_low_mode")
+        gpio_len = self.hardware.get("gpio_len")
+        if isinstance(active_low, list) and len(active_low) < gpio_len:
+            self.hardware.set_value("active_low_mode",
+                                    active_low + [False] * (gpio_len - len(active_low)))
+
+        led["max_brightness"] =self.led_config.getint('led', 'max_brightness')
         led["per_channel"] = self.led_config.getint('led', 'per_channel')
 
         led["pattern_color_map"] = self.led_config.get('led', 'pattern_color_map').upper()
@@ -849,7 +894,8 @@ def load_channel_config(config_dir, load_leds=True):
     :param config_dir: directory holding defaults.cfg
     :param load_leds: whether the LED configs extend the channels
     :return: (Configuration, LED entries, LED config error strings). Each LED
-        entry is {name, channel_configuration, physical_gpio_len, gpio_len}
+        entry is {name, channel_configuration, physical_gpio_len, gpio_len,
+        channel_start, channel_end}
         as they stood right after that config loaded (what LedOutput gets).
     """
     c = Configuration.__new__(Configuration)
@@ -875,7 +921,9 @@ def load_channel_config(config_dir, load_leds=True):
             leds.append({"name": lc,
                          "channel_configuration": c.led.led_channel_configuration,
                          "physical_gpio_len": c.hardware.physical_gpio_len,
-                         "gpio_len": c.hardware.gpio_len})
+                         "gpio_len": c.hardware.gpio_len,
+                         "channel_start": c.led.channel_start,
+                         "channel_end": c.led.channel_end})
     c.add_virtual_channels()
     return c, leds, errors
 

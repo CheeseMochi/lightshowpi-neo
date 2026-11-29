@@ -8,10 +8,11 @@ class LedOutput(Output):
     Which slice of the show's channels the LEDs follow depends on the LED
     config's ``led_channel_configuration``:
 
-    * ``EXTEND``: LEDs take the channels after the physical GPIO channels, up
-      to ``extend_end`` when set (Hardware sets it to the first virtual
-      channel when ``[hardware] virtual_channels`` > 0, so strips never see
-      virtual columns; None = to the end of the frame, as before)
+    * ``EXTEND``: the config's own block of columns, ``[start, end)``.
+      ``set_led`` records it per config (``channel_start``/``channel_end``),
+      so several EXTEND configs each see only their own channels and never
+      the virtual channels that follow. Without an explicit range it falls
+      back to ``physical_gpio_len`` to the end of the frame (v0.9.x).
     * anything else (``MIRROR``, ``LEDONLY``): the first ``gpio_len`` channels
 
     Network clients receive the server's whole array and pass it through
@@ -19,21 +20,24 @@ class LedOutput(Output):
     """
 
     def __init__(self, led, channel_configuration, physical_gpio_len, gpio_len,
-                 slice_levels=True, name="led"):
+                 slice_levels=True, name="led", start=None, end=None):
         self.led = led
         self.channel_configuration = (channel_configuration or "").upper()
         self.physical_gpio_len = physical_gpio_len
         self.gpio_len = gpio_len
         self.slice_levels = slice_levels
         self.name = name
-        self.extend_end = None
+        # Not "start": that would shadow Output.start(), which
+        # ThreadedOutput and Hardware.start_outputs call.
+        self.channel_start = physical_gpio_len if start is None else start
+        self.channel_end = end
 
     def select(self, levels):
         """Return the part of a show frame this LED config displays."""
         if not self.slice_levels:
             return levels
         if self.channel_configuration == "EXTEND":
-            return levels[self.physical_gpio_len:self.extend_end]
+            return levels[self.channel_start:self.channel_end]
         return levels[:self.gpio_len]
 
     def write_frame(self, levels):
@@ -46,3 +50,9 @@ class LedOutput(Output):
     def all_off(self):
         self.led.all_set_on = False
         self.led.all_leds_off()
+
+    def close(self):
+        """Close the LED driver's connection when it has one (e.g. Nanoleaf)."""
+        close = getattr(self.led, "close", None)
+        if callable(close):
+            close()

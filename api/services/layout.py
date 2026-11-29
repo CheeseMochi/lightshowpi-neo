@@ -49,7 +49,9 @@ def _output_channels(section: dict, gpio_len: int) -> List[int]:
 def _led_channels(led: dict, extend_end: int) -> List[int]:
     """Channels an LED config displays (as LedOutput.select on the server)."""
     if (led.get("channel_configuration") or "").upper() == "EXTEND":
-        return list(range(led["physical_gpio_len"], extend_end))
+        start = led.get("channel_start", led["physical_gpio_len"])
+        end = led.get("channel_end", extend_end)
+        return list(range(start, min(end, extend_end)))
     return list(range(led["gpio_len"]))
 
 

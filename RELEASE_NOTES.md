@@ -23,6 +23,11 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   with a chosen variant, leaving its saved sequence alone. To turn auditions
   off, set `allow_sequence_audition = False` under `[lightshow]` in
   `overrides.cfg`.
+- **Nanoleaf as an LED config**: `led_connection = NANOLEAF` treats Nanoleaf
+  lights like any LED strip (patterns, colour maps, MIRROR/EXTEND, STRIP or
+  MATRIX), one LED config file per set. Start from
+  `config/contrib/nanoleaf.led.cfg`. Several EXTEND LED configs now stack
+  correctly, each with its own channels.
 - **Virtual channels**: give Nanoleaf (or any output) its own pattern with
   `[hardware] virtual_channels`; extra CSV columns drive it while the relays
   keep theirs. Off (0) by default.
