@@ -56,22 +56,37 @@ Pi-to-Pi sACN (`py/networking_sacn.py`) and the LED sACN driver (`py/driver_sacn
 - Validate on the Pi 3 / Zero 2 W class hardware before switching production
 - LED strips: `driver_sacn.SacnSender.send()` is the one seam to swap. Use `manual_flush=True` and call `flush()` once per frame so show timing, not the library's own 30 fps thread, decides when packets go out. Set its universe size to match `universe_boundary` (it caps universes at 512 channels)
 
-### Server-managed client Pis
+### Fleet management: the server manages every box
 
-The `[client]` block (`client_id`, `client_key`) was added so the server could register and manage client Pis, but it was never plumbed through. `api/core/config.py` loads both keys and nothing reads them. Clients are found only through the server's `ip_clients`/`sacn_address` list or added by hand on the Devices page. With broadcast (the default, address list blank), a client that is online and playing never shows up. Pieces that already exist but are unused or only half used:
+**Goal:** the API and web UI on the server manage the configuration and the show on every box. A client registers, the server pushes its config, and from then on the server fully manages the show on that client (start/stop, test patterns, channel state, logs, health). This is the "web portal drives configuration of new nodes" requirement, and it fits the topology idea of a show-manager Pi with every relay box as a client.
+
+**Where it stands:** the `[client]` block (`client_id`, `client_key`) was added for this but never plumbed through. `api/core/config.py` loads both keys and nothing reads them. Clients are found only through the server's `ip_clients`/`sacn_address` list or added by hand on the Devices page; with broadcast, a client that is online and playing never shows up. Unused or half-used pieces:
 
 - `clients` table in `api/core/database.py`, and `list_clients()` in `api/routers/lightshow.py`, which nothing writes to
 - `AuthManager.generate_client_key()` in `api/core/auth.py`, with no endpoint or UI that issues keys
 - `POST /api/devices/heartbeat` (creates and marks a `pi` device), which nothing calls and which needs an admin login rather than a client key
 
-To finish it:
+Pieces that already work on one box and could be reused per client: the config editor with validation, backups and restore (`api/routers/config_files.py`), `LightshowManager` start/stop, test mode, and the device registry and monitor.
 
-- Server web UI: generate a client ID and key (store a hash, show the key once) and revoke them
-- Client auth: let `/api/devices/heartbeat` accept a client key instead of admin credentials, and link the device row to its `clients` record
-- Client side: a small heartbeat sender on the client Pi (when it runs in client mode with `client_id` set), with its version, role, show state and last-frame-received time, so the Devices page shows "receiving show", not just "ssh answers"
-- Merge `clients` and the `devices` table, or drop one, so there is a single registry
-- Later ("web portal drives configuration of new nodes"): push the network settings (`networking`, ports, universe, `channels`) from the server to a registered client
-- Keep it optional: broadcast server/client with no API must keep working as it does today
+**Phases:**
+
+1. **Registration:** the server UI issues a client ID and key (stored hashed, shown once, revocable); the client puts them in `[client]` and heartbeats in with version, role, show state and last-frame-received time. One registry (merge `clients` into `devices`). The Devices page then shows "receiving show", not just "ssh answers".
+2. **Config push:** the server keeps each client's `overrides.cfg`, edits it with the existing editor, validates it and pushes it; the client writes it atomically with a backup and reports the version it applied. The Devices page flags drift.
+3. **Show control:** start/stop the client's show (its listener in client mode), test patterns, channel state, logs, and restart after a config push, all from the server UI.
+4. **Onboarding:** a fresh Pi gets a minimal bootstrap config (server address and key) and everything else comes from the server.
+
+**Constraints:**
+
+- The core in `py/` stays independent of the API; a client with no server must still play on its last-known config
+- Broadcast server/client with no API keeps working as it does today
+- Never push a config during a show without confirming; keep a rollback
+
+**Open questions (Steve to decide):**
+
+- What runs on the client: the full API in a "client role" (reuses the config editor, show manager and test mode; recommended) or a thin agent
+- Direction: the server calls each client's API, or clients pull desired state on heartbeat (works through NAT and when the server restarts). Recommended: clients register and pull, the server can nudge
+- Config model: a full `overrides.cfg` per client, or a shared base plus per-client differences
+- Auth: per-client keys for client-to-server, and how the server authenticates to the client
 
 ### Finish removing BiblioPixel
 
