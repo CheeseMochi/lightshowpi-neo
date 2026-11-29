@@ -21,3 +21,9 @@ gh_runner_token: "{{ vault_gh_runner_token | default(lookup('ansible.builtin.env
 # A bench Pi that also plays the client role belongs in the `client` group via a separate host entry.
 lsp_user: "{{ gh_runner_user }}"
 lsp_home: "{{ gh_runner_home }}"
+
+# No API service on a bench Pi. A running API (its scheduler, test mode or
+# buttons) can launch a show that claims the default gpio_pins, which overlap
+# the loopback pins in tests/bench.yaml and fail the GPIO tests with
+# "GPIO busy". It would also listen on :8000 from a public repo's runner.
+lsp_enable_api: false
