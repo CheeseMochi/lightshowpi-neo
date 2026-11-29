@@ -79,7 +79,7 @@ class TestServe:
         hw, _, replies = _run_serve([{"cmd": "set", "channel": 0, "on": True, "brightness": 0.5}])
         assert replies[1]["ok"]
         assert replies[1]["channels"][0] == 0.5
-        hw.set_light.assert_called_with(0, False, 0.5)
+        hw.set_test_light.assert_called_with(0, False, 0.5)
 
     def test_set_onoff_channel_goes_full_on(self):
         _, _, replies = _run_serve([{"cmd": "set", "channel": 1, "on": True, "brightness": 0.3}])
@@ -132,7 +132,7 @@ class TestServe:
         import hardware_controller
 
         hw = _mock_hardware()
-        hw.set_light.side_effect = RuntimeError("gpio exploded")
+        hw.set_test_light.side_effect = RuntimeError("gpio exploded")
         stdin = io.StringIO(json.dumps({"cmd": "set", "channel": 0, "on": True}) + "\n")
         with pytest.raises(RuntimeError):
             hardware_controller.serve(hw, stdin=stdin, stdout=io.StringIO(), patterns=MagicMock())

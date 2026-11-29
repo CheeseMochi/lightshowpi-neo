@@ -166,3 +166,47 @@ class TestRegressions:
         hc.set_pins_as_inputs()
         assert [c.set_as_output.called for c in hc.channels] == [True] * 7 + [False] * 13
         assert [c.set_as_input.called for c in hc.channels] == [True] * 7 + [False] * 13
+
+
+class TestPatternsReachLeds:
+    """Test patterns (flash, fade, cylon, ...) light one channel at a time; LED
+    channels have no relay, so the outputs must get a frame for each step."""
+
+    def _hc(self, monkeypatch, physical=2, total=4):
+        hw = SimpleNamespace(gpio_len=total, physical_gpio_len=physical, gpio_pins=list(range(total)),
+                             is_pin_pwm=[False] * physical + [True] * (total - physical))
+        cm = SimpleNamespace(hardware=hw, audio_processing=SimpleNamespace(custom_channel_mapping=0))
+        monkeypatch.setattr(hardware_controller, "cm", cm)
+        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        hc.cm = cm
+        hc.server = False
+        hc.channels = [Mock() for _ in range(total)]
+        out = Mock()
+        hc.outputs = [out]
+        return hc, out
+
+    def test_flash_sends_frames_for_led_channels(self, monkeypatch):
+        hc, out = self._hc(monkeypatch)
+        monkeypatch.setattr(hardware_controller.time, "sleep", lambda s: None)
+        patterns = hardware_controller.Patterns(hc, lights=[3], flashes=1, echo=lambda *a: None)
+        frames = []
+        out.write_frame.side_effect = lambda levels: frames.append(levels.tolist())
+        patterns.flash(repeat=False)
+        assert frames == [[0, 0, 0, 1], [0, 0, 0, 0]]
+        hc.channels[3].set_action.assert_called()   # placeholder channel still updated as before
+
+    def test_frame_builds_up_and_resets_on_all_off(self, monkeypatch):
+        hc, out = self._hc(monkeypatch)
+        hc.set_test_light(0, False, 1.0)
+        hc.set_test_light(2, False, 0.5)
+        np.testing.assert_allclose(out.write_frame.call_args[0][0], [1, 0, 0.5, 0])
+        hc.turn_off_lights()
+        out.all_off.assert_called_once_with()
+        hc.set_test_light(3, False, 1.0)
+        np.testing.assert_allclose(out.write_frame.call_args[0][0], [0, 0, 0, 1])
+
+    def test_set_light_alone_never_writes_outputs(self, monkeypatch):
+        """Network clients call set_light per pin after their own write_outputs."""
+        hc, out = self._hc(monkeypatch)
+        hc.set_light(3, False, 1.0)
+        out.write_frame.assert_not_called()

@@ -372,6 +372,7 @@ class Hardware(object):
         for pin in range(cm.hardware.physical_gpio_len):
             self.set_light(pin, use_always_onoff, 1.0)
 
+        self._test_frame(fill=1.0)
         for output in getattr(self, 'outputs', ()):
             output.all_on()
 
@@ -386,6 +387,7 @@ class Hardware(object):
         for pin in range(cm.hardware.physical_gpio_len):
             self.set_light(pin, use_always_onoff, 0)
 
+        self._test_frame(fill=0.0)
         for output in getattr(self, 'outputs', ()):
             output.all_off()
 
@@ -445,6 +447,33 @@ class Hardware(object):
             self.broadcast(data)
 
         self.channels[pin].set_action(use_overrides, brightness)
+
+    def set_test_light(self, pin, use_overrides=False, brightness=1.0):
+        """Set one channel for a test pattern or the web test mode.
+
+        Like set_light, and the LED/Nanoleaf outputs get a frame too, so
+        patterns reach LED EXTEND channels (which have no relay) and MIRROR
+        strips. The show and network clients keep using set_light, which
+        never writes outputs (they send whole frames with write_outputs).
+        """
+        self.set_light(pin, use_overrides, brightness)
+        if not getattr(self, 'outputs', None):
+            return
+        frame = self._test_frame()
+        if 0 <= pin < len(frame):
+            frame[pin] = brightness
+        self.write_outputs(frame)
+
+    def _test_frame(self, fill=None):
+        """The frame test patterns build up, one level per show channel."""
+        size = cm.hardware.gpio_len
+        frame = self.__dict__.get('_test_levels')
+        if frame is None or len(frame) != size:
+            frame = np.zeros(size, dtype='float32')
+            self._test_levels = frame
+        if fill is not None:
+            frame[:] = fill
+        return frame
 
     def set_array(self, brightnesses, use_overrides=False):
         """Set the brightness of all lights based on an array
@@ -799,7 +828,7 @@ class Patterns(object):
             if not self.cm.hardware.is_pin_pwm[pin]:
                 level = 1
 
-            self.hc.set_light(pin, use_overrides=override, brightness=level)
+            self.hc.set_test_light(pin, use_overrides=override, brightness=level)
 
     def light_off(self, pins, override=False, brightness=0.0):
         """work around to make custom channel mapping work with hardware tests"""
@@ -809,7 +838,7 @@ class Patterns(object):
             pins = [pins]
 
         for pin in pins:
-            self.hc.set_light(pin, use_overrides=override, brightness=brightness)
+            self.hc.set_test_light(pin, use_overrides=override, brightness=brightness)
 
     def _announce(self, light):
         if self.ccm:
@@ -1205,7 +1234,7 @@ def serve(hardware, stdin=None, stdout=None, patterns=None):
                     level = brightness if on else 0.0
                     if level > 0 and not hw.is_pin_pwm[channel]:
                         level = 1.0
-                    hardware.set_light(channel, False, level)
+                    hardware.set_test_light(channel, False, level)
                     levels[channel] = level
                     _serve_reply(stdout, True, levels)
 
