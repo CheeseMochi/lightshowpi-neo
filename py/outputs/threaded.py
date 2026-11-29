@@ -48,6 +48,7 @@ class ThreadedOutput(Output):
 
         self._cond = threading.Condition()
         self._pending = None
+        self._busy = False      # worker holds a command it hasn't finished sending
         self._stopping = False
         self._thread = None
 
@@ -87,7 +88,7 @@ class ThreadedOutput(Output):
         thread = self._thread
         with self._cond:
             self._stopping = True
-            self._cond.notify()
+            self._cond.notify_all()
         if thread is not None:
             thread.join(timeout)
             if thread.is_alive():
@@ -97,6 +98,27 @@ class ThreadedOutput(Output):
             self.inner.close()
         except Exception as err:  # never let shutdown raise
             log.warning("%s: close failed: %s", self.name, err)
+
+    def flush(self, timeout=5.0):
+        """Wait until the newest command has been sent (or tried and failed).
+
+        For short-lived callers such as ``hardware_controller.py --state on``,
+        which would otherwise exit before the daemon worker sends anything.
+        The show loop never calls it.
+
+        :return: True when the last command was sent, False on timeout or if
+            it failed (the error is logged as usual)
+        """
+        if self._thread is None:
+            return self._pending is None
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while self._pending is not None or self._busy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not self._thread.is_alive():
+                    return False
+                self._cond.wait(remaining)
+        return self.consecutive_failures == 0
 
     @property
     def healthy(self):
@@ -114,7 +136,7 @@ class ThreadedOutput(Output):
             if self._pending is not None:
                 self.frames_dropped += 1
             self._pending = command
-            self._cond.notify()
+            self._cond.notify_all()
 
     def _take(self):
         """Wait for a command; return None when stopping with nothing pending."""
@@ -122,6 +144,7 @@ class ThreadedOutput(Output):
             while self._pending is None and not self._stopping:
                 self._cond.wait()
             command, self._pending = self._pending, None
+            self._busy = command is not None
             return command
 
     def _run(self):
@@ -152,7 +175,12 @@ class ThreadedOutput(Output):
                     command, self._pending = self._pending, None
                     self.frames_dropped += 1
 
-            self._send(command)
+            try:
+                self._send(command)
+            finally:
+                with self._cond:
+                    self._busy = False
+                    self._cond.notify_all()
             last_sent = self._clock()
 
     def _send(self, command):

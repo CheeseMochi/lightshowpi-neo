@@ -115,7 +115,7 @@ class NanoleafSender(object):
         self._closed = False
 
     @classmethod
-    def from_config(cls, section, channel_order="RGB", fit="stretch", name="nanoleaf",
+    def from_config(cls, section, channel_order="RGB", fit="stretch", name=None,
                     **kwargs):
         """Build from the ``[nanoleaf]`` values ``set_led`` collected (raw strings).
 
@@ -140,7 +140,7 @@ class NanoleafSender(object):
             transition=int(section.get("transition") or 0),
             restore=parse_bool(section.get("restore"), False),
             fit=fit,
-            name=name,
+            name=name or "nanoleaf:%s" % host,
             **kwargs)
 
     def describe(self):

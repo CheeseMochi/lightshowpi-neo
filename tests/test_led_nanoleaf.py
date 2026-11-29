@@ -448,6 +448,31 @@ class TestHardware:
         hc.close_outputs()
         assert FakeSender.by_host["10.0.0.1"].closed and FakeSender.by_host["10.0.0.2"].closed
 
+    def test_real_hardware_init_without_virtual_channels(self, tmp_path, monkeypatch):
+        """The migrated setup (relays + two NANOLEAF EXTEND sets, no virtual
+        channels) builds a full Hardware: create_lights and set_overrides run."""
+        home = tmp_path / "home"
+        cfg = home / "config"
+        cfg.mkdir(parents=True)
+        shutil.copy(os.path.join(REPO_CONFIG, "defaults.cfg"), cfg / "defaults.cfg")
+        shutil.copy(os.path.join(REPO_CONFIG, "led1.defaults.cfg"), cfg / "led1.defaults.cfg")
+        for name, host in (("front.cfg", "10.0.0.1"), ("back.cfg", "10.0.0.2")):
+            write_led(cfg, name, nanoleaf={"host": host, "token": "t"},
+                      led_channel_configuration="EXTEND", led_channel_count="6")
+        overrides = cfg / "overrides.cfg"
+        overrides.write_text("[hardware]\ngpio_pins = 0,1,2,3,4,5,6\n"
+                             "[configs]\nled_config = front.cfg,back.cfg\n"
+                             "[network]\nnetworking = off\n")
+        monkeypatch.setenv("SYNCHRONIZED_LIGHTS_HOME", str(home))
+        monkeypatch.setattr(hardware_controller, "cm", hardware_controller.cm)  # restored after
+        hc = hardware_controller.Hardware(param_config=str(overrides))
+        hw = hc.cm.hardware
+        assert (hw.gpio_len, hw.physical_gpio_len) == (19, 7)
+        assert len(hc.channels) == 19
+        assert [c.pin_number for c in hc.channels][7:] == list(range(1000, 1012))
+        assert len(hc.outputs) == 2
+        hc.close_outputs()
+
     def test_output_section_on_same_host_is_skipped(self, config_dir, caplog):
         with caplog.at_level(logging.ERROR):
             hc = self._two_sets(config_dir, "[output:old]\ntype = nanoleaf\n"

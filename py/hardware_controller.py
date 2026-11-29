@@ -71,6 +71,9 @@ def exit_function():
             hc.turn_off_lights()
         elif not args.state == "on" and not args.state == "off":
             hc.turn_off_lights()
+        # Threaded outputs (LED strips, Nanoleaf) send on daemon threads;
+        # give them a moment so the last command reaches the lights.
+        hc.flush_outputs()
 
 
 atexit.register(exit_function)
@@ -605,6 +608,20 @@ class Hardware(object):
                 output.start()
             except Exception:
                 logging.exception("could not start output %s; continuing without it", output)
+
+    def flush_outputs(self, timeout=5.0):
+        """Wait (up to ``timeout`` s each) until threaded outputs have sent
+        their newest command. For short CLI runs (``--state on``) that exit
+        right after posting it; the show loop never calls this.
+        """
+        for output in getattr(self, 'outputs', ()):
+            flush = getattr(output, 'flush', None)
+            if callable(flush):
+                try:
+                    if not flush(timeout):
+                        logging.warning("output %s: last command not confirmed sent", output)
+                except Exception:
+                    logging.exception("error flushing output %s", output)
 
     def close_outputs(self):
         """Close every output. One failing output never blocks GPIO cleanup."""

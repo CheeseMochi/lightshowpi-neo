@@ -310,6 +310,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   together: each gets its own block of show channels, in `led_config`
   order. Before, the second one turned the first one's channels into GPIO
   channels and the first strip also received the second one's columns.
+- An LED config with `led_channel_configuration = EXTEND` and no
+  `[hardware] virtual_channels` no longer crashes the show at start
+  (IndexError in `create_lights`).
+- `hardware_controller.py --state on/off` (and the lights-off at exit) waits
+  up to 5 s for threaded LED and Nanoleaf outputs to send, instead of
+  exiting before the worker thread reached the lights.
 - **A root-owned show log no longer stops the show.** If
   `logs/music_and_lights.play.dbg` can't be opened (e.g. a `sudo` run created
   it and the API runs the show as a normal user), the show warns and logs to
