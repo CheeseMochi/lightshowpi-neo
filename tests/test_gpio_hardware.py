@@ -171,8 +171,83 @@ def hardware_skip_reason():
     return None
 
 
+def gpiochip_holders(chip, proc="/proc"):
+    """Return "pid (cmdline)" strings for processes with /dev/gpiochip<chip> open.
+
+    Only processes this user may inspect are listed (all of them under sudo).
+    """
+    target = f"/dev/gpiochip{chip}"
+    holders = []
+    for fd_dir in sorted(glob.glob(os.path.join(proc, "[0-9]*", "fd"))):
+        pid = Path(fd_dir).parent.name
+        if pid == str(os.getpid()):
+            continue
+        try:
+            if not any(os.readlink(os.path.join(fd_dir, fd)) == target
+                       for fd in os.listdir(fd_dir)):
+                continue
+            cmd = (Path(fd_dir).parent / "cmdline").read_bytes().replace(b"\0", b" ")
+        except OSError:
+            continue
+        holders.append(f"{pid} ({cmd.decode(errors='replace').strip()[:120]})")
+    return holders
+
+
+def busy_pins_report(lgpio, handle, chip, pins, proc="/proc"):
+    """Describe which of ``pins`` are claimed elsewhere, or return None if all are free.
+
+    Each pin is probed by claiming it as an input and freeing it again.
+    """
+    busy = []
+    for pin in pins:
+        try:
+            lgpio.gpio_claim_input(handle, pin)
+        except lgpio.error:
+            try:
+                user = lgpio.gpio_get_line_info(handle, pin)[4] or "?"
+            except Exception:
+                user = "?"
+            busy.append(f"BCM {pin} (consumer {user!r})")
+        else:
+            lgpio.gpio_free(handle, pin)
+    if not busy:
+        return None
+    holders = gpiochip_holders(chip, proc) or [
+        "none visible to this user (try: sudo lsof /dev/gpiochip*)"]
+    return ("Bench GPIO pins are claimed by another process, so the loopback "
+            f"tests can't run: {', '.join(busy)}.\n"
+            f"Processes holding /dev/gpiochip{chip}: {'; '.join(holders)}.\n"
+            "A LightShowPi show, API or hardware_controller on the default "
+            "gpio_pins (WiringPi 0-7 = BCM 17,18,27,22,23,24,25,4) holds these "
+            "pins. Stop it, then re-run.")
+
+
+@pytest.fixture(scope="module")
+def bench_pins_free():
+    """Fail fast, naming the holder, when another process owns the bench pins.
+
+    A claimed line can only be released by the process holding it, so there
+    is nothing to reset here; this turns 'GPIO busy' on every test into one
+    readable failure.
+    """
+    reason = hardware_skip_reason()
+    if reason:
+        pytest.skip(reason)
+
+    import gpio_adapter
+    gpio_adapter.wiringPiSetupGpio()
+    try:
+        report = busy_pins_report(gpio_adapter.lgpio, gpio_adapter._chip_handle,
+                                  gpio_adapter._chip_number,
+                                  [p for pair in PAIRS for p in pair])
+    finally:
+        gpio_adapter.cleanup()
+    if report:
+        pytest.fail(report, pytrace=False)
+
+
 @pytest.fixture
-def gpio():
+def gpio(bench_pins_free):
     """gpio_adapter initialised in BCM mode; all pins released afterwards."""
     reason = hardware_skip_reason()
     if reason:
@@ -408,6 +483,65 @@ class TestBenchConfig:
         custom.write_text("pairs:\n  - [5, 6]\n")
         monkeypatch.setenv(BENCH_CONFIG_ENV, str(custom))
         assert load_bench_config()["pairs"] == [(5, 6)]
+
+
+class FakeLgpio:
+    """Just enough lgpio for busy_pins_report: some pins are claimed elsewhere."""
+
+    class error(Exception):
+        pass
+
+    def __init__(self, busy):
+        self.busy = set(busy)
+        self.freed = []
+
+    def gpio_claim_input(self, handle, pin):
+        if pin in self.busy:
+            raise self.error("GPIO busy")
+
+    def gpio_free(self, handle, pin):
+        self.freed.append(pin)
+
+    def gpio_get_line_info(self, handle, pin):
+        return (0, pin, 1, f"GPIO{pin}", "lg")
+
+
+def fake_proc(tmp_path, procs):
+    """Build a fake /proc: {pid: (cmdline, [fd targets])}."""
+    proc = tmp_path / "proc"
+    for pid, (cmdline, targets) in procs.items():
+        fd = proc / str(pid) / "fd"
+        fd.mkdir(parents=True)
+        (proc / str(pid) / "cmdline").write_bytes(cmdline.replace(" ", "\0").encode() + b"\0")
+        for n, target in enumerate(targets):
+            os.symlink(target, fd / str(n))
+    return proc
+
+
+@pytest.mark.unit
+class TestBusyPinsPreflight:
+    """The preflight that names whoever holds the bench pins."""
+
+    def test_all_free_returns_none_and_releases_probes(self, tmp_path):
+        lgpio = FakeLgpio(busy=[])
+        assert busy_pins_report(lgpio, 1, 4, [17, 27], proc=tmp_path) is None
+        assert lgpio.freed == [17, 27]
+
+    def test_busy_pins_name_the_holder(self, tmp_path):
+        proc = fake_proc(tmp_path, {
+            101: ("python py/synchronized_lights.py", ["/dev/null", "/dev/gpiochip4"]),
+            202: ("bash -l", ["/dev/null"]),
+            303: ("python hardware_controller.py --state flash", ["/dev/gpiochip0"]),
+        })
+        report = busy_pins_report(FakeLgpio(busy=[27]), 1, 4, [17, 27], proc=proc)
+        assert "BCM 27 (consumer 'lg')" in report
+        assert "BCM 17 (" not in report
+        assert "101 (python py/synchronized_lights.py)" in report
+        assert "202" not in report and "303" not in report
+
+    def test_busy_pins_without_visible_holder_suggest_sudo(self, tmp_path):
+        report = busy_pins_report(FakeLgpio(busy=[17]), 1, 0, [17], proc=tmp_path)
+        assert "sudo lsof" in report
 
 
 if __name__ == "__main__":
