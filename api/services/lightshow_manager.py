@@ -260,8 +260,10 @@ class LightshowManager:
                 self._stop_event.clear()
                 self._spawn(cmd)
 
-                # Give it a moment to start
-                time.sleep(self.startup_check_seconds)
+                # Give it a moment to start; stop waiting as soon as it exits
+                started_by = time.monotonic() + self.startup_check_seconds
+                while self.process.poll() is None and time.monotonic() < started_by:
+                    time.sleep(0.05)
 
                 # Check if process is still running
                 if self.process.poll() is not None:
