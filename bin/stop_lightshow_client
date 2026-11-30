@@ -29,7 +29,7 @@ echo "Stopping LightShowPi Client..."
 # $SYNCHRONIZED_LIGHTS_HOME path match below misses. A client that survives
 # keeps the GPIO lines claimed ('GPIO busy') and shares the sACN port.
 for OUTPUT in $(pgrep -f "synchronized_lights.py"); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         echo "Killing synchronized_lights.py (PID ${OUTPUT})"
         lsp_kill ${OUTPUT}
     fi
@@ -37,7 +37,7 @@ done
 
 # Kill any other lightshowpi processes under $SYNCHRONIZED_LIGHTS_HOME
 for OUTPUT in $(pgrep -f lightshowpi); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         out=`ps -p ${OUTPUT} -o cmd`
 
         # Kill lightshowpi processes

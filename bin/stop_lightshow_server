@@ -26,7 +26,7 @@ echo "Stopping LightShowPi Server (all components)..."
 
 # Kill all lightshowpi processes (including API)
 for OUTPUT in $(pgrep -f lightshowpi); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         out=`ps -p ${OUTPUT} -o cmd`
 
         if [[ ${out} == *"${SYNCHRONIZED_LIGHTS_HOME}"* ]]; then
@@ -38,7 +38,7 @@ done
 
 # Kill button manager explicitly
 for OUTPUT in $(pgrep -f "buttonmanager.py"); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         echo "Killing button manager (PID ${OUTPUT})"
         lsp_kill ${OUTPUT}
     fi
@@ -46,7 +46,7 @@ done
 
 # Kill API server explicitly
 for OUTPUT in $(pgrep -f "py/api/main.py"); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         echo "Killing API server (PID ${OUTPUT})"
         kill ${OUTPUT}
     fi
@@ -54,7 +54,7 @@ done
 
 # Also kill uvicorn processes that might be running the API
 for OUTPUT in $(pgrep -f "uvicorn.*main:app"); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         echo "Killing uvicorn server (PID ${OUTPUT})"
         kill ${OUTPUT}
     fi

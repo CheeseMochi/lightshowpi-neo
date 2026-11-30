@@ -66,6 +66,27 @@ lsp_show_cmd() {
     fi
 }
 
+# This script's PID and every process above it: its caller (a start
+# script), runuser/sudo, the login shell. Stop scripts must never kill these:
+# a start run as root sits under `sudo env ... SYNCHRONIZED_LIGHTS_HOME=...
+# bin/start_...`, whose command line matches the stop scripts' patterns, so
+# killing it ended the whole session.
+_lsp_ancestors() {
+    local pid=$$ out=" "
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+        out="$out$pid "
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    done
+    echo "$out"
+}
+LSP_PROTECTED=$(_lsp_ancestors)
+
+# True for a PID a stop script must not kill (see _lsp_ancestors)
+lsp_protected() {
+    case "$LSP_PROTECTED" in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
 # kill that also reaches a leftover root-owned show (from before this change)
 # without ever prompting: sudo -n fails instead of asking for a password.
 lsp_kill() {
@@ -81,7 +102,8 @@ lsp_report_survivors() {
     for tries in 1 2 3 4 5 6; do
         left=""
         for pid in $(pgrep -f "synchronized_lights.py"); do
-            case " $* $$ " in *" $pid "*) continue ;; esac
+            case " $* " in *" $pid "*) continue ;; esac
+            lsp_protected "$pid" && continue
             left="$left $pid"
         done
         [ -z "$left" ] && break
