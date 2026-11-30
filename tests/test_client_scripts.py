@@ -42,7 +42,8 @@ def home(tmp_path):
     home = tmp_path / "lsphome"
     (home / "bin").mkdir(parents=True)
     (home / "py").mkdir()
-    for script in ("stop_lightshow_client", "show_user.sh", "env_error_msg"):
+    for script in ("stop_lightshow_client", "stop_lightshow_server", "stop_music_and_lights",
+                   "show_user.sh", "env_error_msg"):
         shutil.copy(REPO / "bin" / script, home / "bin" / script)
     (home / "py" / "synchronized_lights.py").write_text("# placeholder\n")
     fake = tmp_path / "fakebin"
@@ -74,3 +75,20 @@ def test_stop_kills_client_started_with_relative_path(home):
             client.kill()
             client.wait()
             pytest.fail("stop_lightshow_client left the client running")
+
+
+@pytest.mark.parametrize("script", ["stop_lightshow_client", "stop_lightshow_server",
+                                    "stop_music_and_lights"])
+def test_stop_never_kills_its_own_callers(home, script):
+    """A stop run under a caller whose command line matches its patterns
+    (`sudo env ... SYNCHRONIZED_LIGHTS_HOME=... bin/start_music_and_lights`,
+    i.e. a start run as root) must leave that caller alive. It used to kill
+    the sudo/runuser wrapper above it, which ended the whole session."""
+    home, env = home
+    # The caller's command line holds "lightshowpi", the repo path and a
+    # start script, like the sudo wrapper of a root start
+    caller_name = f"bash {home}/bin/start_music_and_lights lightshowpi"
+    result = subprocess.run(
+        ["bash", "-c", 'bash "$1"; exit 0', caller_name, str(home / "bin" / script)],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    assert result.returncode == 0, f"{script} killed its caller ({result.returncode})"
