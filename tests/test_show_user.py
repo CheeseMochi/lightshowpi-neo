@@ -39,9 +39,11 @@ case "$*" in
 esac
 """
 
-# Fake sudo: logs its arguments, drops its options and runs the command as us
+# Fake sudo and runuser: log their arguments, drop their options and run the
+# command as us. A real runuser refuses non-root callers, and CI's Linux has
+# one, so the root test must never reach it.
 FAKE_SUDO = """#!/bin/bash
-echo "$*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/sudo.txt"
+echo "sudo $*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/priv.txt"
 while [ $# -gt 0 ]; do
   case "$1" in
     -u) shift 2 ;;
@@ -49,6 +51,13 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+exec "$@"
+"""
+
+FAKE_RUNUSER = """#!/bin/bash
+echo "runuser $*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/priv.txt"
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+shift
 exec "$@"
 """
 
@@ -99,27 +108,41 @@ def _expected_run(home):
     return ["run " + str(home / "py" / "synchronized_lights.py") + " --file=song.mp3"]
 
 
-def test_non_root_start_never_uses_sudo(home):
-    home, env, _ = home
-    _start(home, env)
-    assert _lines(home / "logs" / "runs.txt") == _expected_run(home)
-    sudo_log = home / "logs" / "sudo.txt"
-    assert not sudo_log.exists(), sudo_log.read_text()
+def _fake(fake, name, body):
+    (fake / name).write_text(body)
+    (fake / name).chmod(0o755)
 
 
-def test_root_start_reruns_once_as_the_show_user(home):
+def test_non_root_start_never_switches_user(home):
     home, env, fake = home
-    (fake / "id").write_text(FAKE_ID_ROOT)
-    (fake / "id").chmod(0o755)
+    _fake(fake, "runuser", FAKE_RUNUSER)
+    _start(home, env)
+    assert _lines(home / "logs" / "runs.txt") == _expected_run(home)
+    priv_log = home / "logs" / "priv.txt"
+    assert not priv_log.exists(), priv_log.read_text()
+
+
+@pytest.mark.parametrize("tool", ["runuser", "sudo"])
+def test_root_start_reruns_once_as_the_show_user(home, tool):
+    home, env, fake = home
+    _fake(fake, "id", FAKE_ID_ROOT)
+    user = getpass.getuser()
+    if tool == "runuser":
+        _fake(fake, "runuser", FAKE_RUNUSER)
+        prefix = f"runuser -u {user} -- env PATH={env['PATH']} "
+    else:
+        if shutil.which("runuser"):
+            pytest.skip("a real runuser is on PATH, so the sudo fallback isn't used")
+        prefix = f"sudo -E -H -u {user} env PATH={env['PATH']} "
     _start(home, env)
 
     assert _lines(home / "logs" / "runs.txt") == _expected_run(home)
-    calls = _lines(home / "logs" / "sudo.txt")
+    calls = _lines(home / "logs" / "priv.txt")
     reruns = [c for c in calls if "start_music_and_lights" in c]
     assert len(reruns) == 1  # no re-exec loop
     rerun = reruns[0]
     # The repo owner (us, in the test), keeping the conda PATH
-    assert rerun.startswith(f"-E -H -u {getpass.getuser()} env PATH={env['PATH']} ")
+    assert rerun.startswith(prefix), rerun
     assert "LSP_AS_SHOW_USER=1" in rerun
     assert rerun.endswith("start_music_and_lights --file=song.mp3")
     # The stop pass (its GPIO cleanup) ran as root before switching users, so
