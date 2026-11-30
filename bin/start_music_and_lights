@@ -22,6 +22,17 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi
 
+# Run the whole script as root, asking for a password once, up front. The
+# playlist loop runs `sudo` for every song, and a manual start's cached sudo
+# credentials expire (~15 min) mid-show, which left the loop stuck at a
+# password prompt. cron already runs this as root. `env PATH=...` keeps the
+# conda python: sudo's secure_path would replace PATH even with -E.
+# LSP_ELEVATED stops a re-exec loop if sudo doesn't make us root.
+if [ "$(id -u)" -ne 0 ] && [ -z "${LSP_ELEVATED:-}" ]; then
+    exec sudo -E env PATH="$PATH" SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" \
+        LSP_ELEVATED=1 bash "$0" "$@"
+fi
+
 # Stop any existing instances
 $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights $$
 

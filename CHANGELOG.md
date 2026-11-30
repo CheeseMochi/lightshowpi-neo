@@ -306,6 +306,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- `bin/start_music_and_lights` started by hand no longer stops at a sudo
+  password prompt partway through the show. When it isn't root it re-runs
+  itself under `sudo` once, up front (keeping the conda `PATH`), so the
+  playlist loop's per-song `sudo` never outlives the cached credentials.
+  cron, which already runs it as root, is unchanged.
 - `bin/stop_lightshow_client` now stops a client started by
   `start_lightshow_client` or the `@reboot` cron job. It matched only
   command lines that hold `$SYNCHRONIZED_LIGHTS_HOME`, which the relative
