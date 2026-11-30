@@ -838,6 +838,9 @@ class Lightshow(object):
     def save_cache(self):
         """
         Save matrix, std, and mean to cache_filename for use during future playback
+
+        :return: True when written, False when the files couldn't be written
+            (logged; the show carries on without a cache)
         """
         # Compute the standard deviation and mean values for the cache
         mean = np.empty(self.fft_channel_count, dtype='float32')
@@ -851,15 +854,25 @@ class Lightshow(object):
         self.cache_matrix = np.vstack([mean, self.cache_matrix])
         self.cache_matrix = np.vstack([std, self.cache_matrix])
 
-        # Save the cache using numpy savetxt
-        np.savetxt(self.cache_filename, self.cache_matrix)
+        # A cache that can't be written (e.g. a root-owned .sync file left by a
+        # root run, with the show now run as the API user) must not end the
+        # show: the song already played, and the postshow still has to run.
+        try:
+            # Save the cache using numpy savetxt
+            np.savetxt(self.cache_filename, self.cache_matrix)
 
-        # Save fft config
-        self.fft_calc.save_config()
+            # Save fft config
+            self.fft_calc.save_config()
+        except OSError as error:
+            log.warning("Could not write cached sync data for '%s' (%s); playing on "
+                        "without it. Fix ownership with: sudo chown -R $USER "
+                        "$SYNCHRONIZED_LIGHTS_HOME/music", self.cache_filename, error)
+            return False
 
         cm_len = str(len(self.cache_matrix))
         log.info("Cached sync data written to '." + self.cache_filename + "' [" + cm_len + " rows]")
         log.info("Cached config data written to '." + self.fft_calc.config_filename)
+        return True
 
     def get_song(self):
         """

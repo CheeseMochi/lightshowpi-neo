@@ -322,6 +322,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command lines that hold `$SYNCHRONIZED_LIGHTS_HOME`, which the relative
   `py/synchronized_lights.py` lacks, so the old client kept running, held the
   GPIO lines (`GPIO busy` in the new client) and shared the sACN port.
+- A `.sync` cache file the show can't write no longer ends the show before
+  its postshow. Shows started from the web UI run as the API user, and
+  root runs (cron, bin scripts) had left root-owned `music/.<song>.sync`
+  files, so every song crashed in `save_cache` and the postshow never ran.
+  It now logs a warning (with the `chown` fix) and carries on.
 - Several LED configs with `led_channel_configuration = EXTEND` now work
   together: each gets its own block of show channels, in `led_config`
   order. Before, the second one turned the first one's channels into GPIO
