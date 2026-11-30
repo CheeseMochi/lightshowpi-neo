@@ -42,7 +42,7 @@ def home(tmp_path):
     home = tmp_path / "lsphome"
     (home / "bin").mkdir(parents=True)
     (home / "py").mkdir()
-    for script in ("stop_lightshow_client", "env_error_msg"):
+    for script in ("stop_lightshow_client", "show_user.sh", "env_error_msg"):
         shutil.copy(REPO / "bin" / script, home / "bin" / script)
     (home / "py" / "synchronized_lights.py").write_text("# placeholder\n")
     fake = tmp_path / "fakebin"

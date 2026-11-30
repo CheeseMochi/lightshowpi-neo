@@ -32,7 +32,7 @@
         name: lightshowpi
       tags: [lightshowpi]
 
-- name: Show schedule (root crontab) on show and client hosts
+- name: Show schedule (lsp_user crontab) on show and client hosts
   hosts: show:client
   become: true
   tasks:

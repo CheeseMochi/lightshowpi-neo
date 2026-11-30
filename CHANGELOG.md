@@ -306,16 +306,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
-- `bin/start_music_and_lights` started by hand no longer stops at a sudo
-  password prompt partway through the show. When it isn't root it re-runs
-  itself under `sudo` once, up front (keeping the conda `PATH`), so the
-  playlist loop's per-song `sudo` never outlives the cached credentials.
-  cron, which already runs it as root, is unchanged.
+- The show now runs as the show user (the owner of the repo, in the `gpio`
+  and `audio` groups) on every path, never as root. The `bin/` start and
+  stop scripts no longer use `sudo` (lgpio needs only the `gpio` group), so a
+  manual start no longer stalls at a password prompt partway through the
+  show. Started as root (an old root crontab, `sudo`), a start script first
+  stops the old show, then re-runs itself as that user. Stop scripts warn
+  when a show process survives (e.g. a root-owned one). The Ansible show
+  schedule moves from root's crontab to `lsp_user`'s, removes the old root
+  entries and hands root-owned files in the repo back. Root runs had left
+  root-owned `.sync` caches and logs that crashed shows started from the
+  web UI. This replaces the run-as-root-once change from earlier today.
 - `bin/stop_lightshow_client` now stops a client started by
   `start_lightshow_client` or the `@reboot` cron job. It matched only
   command lines that hold `$SYNCHRONIZED_LIGHTS_HOME`, which the relative
   `py/synchronized_lights.py` lacks, so the old client kept running, held the
   GPIO lines (`GPIO busy` in the new client) and shared the sACN port.
+- A `.sync` cache file the show can't write no longer ends the show before
+  its postshow. Shows started from the web UI run as the API user, and
+  root runs (cron, bin scripts) had left root-owned `music/.<song>.sync`
+  files, so every song crashed in `save_cache` and the postshow never ran.
+  It now logs a warning (with the `chown` fix) and carries on.
 - Several LED configs with `led_channel_configuration = EXTEND` now work
   together: each gets its own block of show channels, in `led_config`
   order. Before, the second one turned the first one's channels into GPIO

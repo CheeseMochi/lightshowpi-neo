@@ -1,5 +1,5 @@
 ---
-# Show schedule installed in root's crontab on show hosts.
+# Show schedule installed in lsp_user's crontab on show hosts (never root's).
 #
 # The show must keep running from cron even when the API is down, so the
 # schedule lives here rather than only in the API scheduler. Each entry is a
