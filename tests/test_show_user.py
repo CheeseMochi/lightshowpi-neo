@@ -122,3 +122,7 @@ def test_root_start_reruns_once_as_the_show_user(home):
     assert rerun.startswith(f"-E -H -u {getpass.getuser()} env PATH={env['PATH']} ")
     assert "LSP_AS_SHOW_USER=1" in rerun
     assert rerun.endswith("start_music_and_lights --file=song.mp3")
+    # The stop pass (its GPIO cleanup) ran as root before switching users, so
+    # a root-owned show left by an old root crontab could still be killed
+    cleanup = [i for i, c in enumerate(calls) if "hardware_controller.py" in c]
+    assert cleanup and cleanup[0] < calls.index(rerun)

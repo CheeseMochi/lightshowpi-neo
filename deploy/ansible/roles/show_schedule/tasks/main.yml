@@ -9,6 +9,16 @@
 
 # The show runs as lsp_user (gpio/audio groups), never as root: root runs left
 # root-owned .sync caches and logs that crashed shows started from the web UI.
+# Hand those files back first, or the moved cron jobs can't even append to
+# logs/cron.log and silently never run.
+- name: Give files left root-owned in the repo back to {{ lsp_user }}
+  ansible.builtin.command:
+    cmd: >-
+      find {{ lsp_repo_dir }} -user root -print
+      -exec chown -h {{ lsp_user }}:{{ lsp_user }} {} +
+  register: show_schedule_root_files
+  changed_when: show_schedule_root_files.stdout | length > 0
+
 - name: Remove show schedule entries from root's crontab (older installs)
   ansible.builtin.cron:
     name: "LightShowPi: {{ item.name }}"

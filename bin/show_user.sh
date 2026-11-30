@@ -1,31 +1,69 @@
 # Sourced by the bin/ start and stop scripts (not run on its own).
 #
 # The show runs as the user who owns $SYNCHRONIZED_LIGHTS_HOME, never as root.
-# The gpio and audio groups give that user the hardware, and every file the
-# show writes (.sync caches, logs, state.cfg) stays writable by the API, which
-# runs as the same user. Root-owned caches used to crash web-UI shows.
+# The gpio and audio groups give that user the hardware (lgpio uses
+# /dev/gpiochip*), and every file the show writes (.sync caches, logs,
+# state.cfg) stays writable by the API, which runs as the same user.
+# Root-owned caches used to crash web-UI shows before their postshow.
 
 # Owner of $SYNCHRONIZED_LIGHTS_HOME (GNU stat, then BSD stat)
 lsp_show_user() {
     stat -c %U "$SYNCHRONIZED_LIGHTS_HOME" 2>/dev/null || stat -f %Su "$SYNCHRONIZED_LIGHTS_HOME"
 }
 
-# Started as root (an old root crontab, sudo): re-run this script as the show
-# user. Call as: lsp_run_as_show_user "$@"
-# Root switching users never prompts. env PATH=... keeps the conda python
-# (sudo's secure_path would replace it). LSP_AS_SHOW_USER stops a re-exec loop.
+# True when this script was started as root (an old root crontab, sudo) and
+# hasn't re-run itself as the show user yet
+lsp_started_as_root() {
+    [ "$(id -u)" -eq 0 ] && [ -z "${LSP_AS_SHOW_USER:-}" ]
+}
+
+# Run a command as user $1, keeping the conda PATH (sudo's secure_path would
+# replace it). runuser (root only, Linux) first: unlike sudo with use_pty it
+# opens no pty, whose teardown could hang up the show loop left running in
+# the background. Root switching users never prompts either way.
+_lsp_as() {
+    local owner=$1
+    shift
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "$owner" -- env PATH="$PATH" \
+            SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" "$@"
+    else
+        sudo -E -H -u "$owner" env PATH="$PATH" \
+            SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" "$@"
+    fi
+}
+
+# Started as root: re-run this script as the show user.
+# Call as: lsp_run_as_show_user "$@"
+# LSP_AS_SHOW_USER stops a re-exec loop.
 lsp_run_as_show_user() {
-    [ "$(id -u)" -eq 0 ] || return 0
-    [ -z "${LSP_AS_SHOW_USER:-}" ] || return 0
+    lsp_started_as_root || return 0
     local owner
     owner=$(lsp_show_user)
     if [ -z "$owner" ] || [ "$owner" = "root" ]; then
         echo "⚠ $SYNCHRONIZED_LIGHTS_HOME is owned by root; running as root" >&2
         return 0
     fi
+    # exec: no root parent is left behind (a stop pass would try to kill it)
+    if command -v runuser >/dev/null 2>&1; then
+        exec runuser -u "$owner" -- env PATH="$PATH" \
+            SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" LSP_AS_SHOW_USER=1 \
+            bash "$0" "$@"
+    fi
     exec sudo -E -H -u "$owner" env PATH="$PATH" \
         SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" LSP_AS_SHOW_USER=1 \
         bash "$0" "$@"
+}
+
+# Run one command as the show user: directly when we aren't root.
+lsp_show_cmd() {
+    local owner
+    if [ "$(id -u)" -eq 0 ] && owner=$(lsp_show_user) && [ -n "$owner" ] \
+            && [ "$owner" != "root" ]; then
+        _lsp_as "$owner" "$@"
+    else
+        "$@"
+    fi
 }
 
 # kill that also reaches a leftover root-owned show (from before this change)
@@ -34,15 +72,25 @@ lsp_kill() {
     kill "$@" 2>/dev/null || sudo -n kill "$@" 2>/dev/null
 }
 
-# Run one command as the show user: directly when we aren't root, through
-# sudo -u (never prompts as root) when we are.
-lsp_show_cmd() {
-    local owner
-    if [ "$(id -u)" -eq 0 ] && owner=$(lsp_show_user) && [ -n "$owner" ] \
-            && [ "$owner" != "root" ]; then
-        sudo -E -H -u "$owner" env PATH="$PATH" \
-            SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" "$@"
-    else
-        "$@"
+# Warn about show processes still running after a stop (e.g. root-owned ones
+# that lsp_kill couldn't reach), so a stop never claims success silently.
+# Args: PIDs to ignore (the caller and its parent script).
+lsp_report_survivors() {
+    local pid left tries
+    # The show takes a moment to exit on SIGTERM (its exit handler sleeps 1 s)
+    for tries in 1 2 3 4 5 6; do
+        left=""
+        for pid in $(pgrep -f "synchronized_lights.py"); do
+            case " $* $$ " in *" $pid "*) continue ;; esac
+            left="$left $pid"
+        done
+        [ -z "$left" ] && break
+        sleep 1
+    done
+    if [ -n "$left" ]; then
+        echo "⚠ synchronized_lights.py still running (PID$left), probably started as root." >&2
+        echo "  Stop it with: sudo pkill -f synchronized_lights.py" >&2
+        return 1
     fi
+    return 0
 }

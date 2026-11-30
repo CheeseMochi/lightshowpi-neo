@@ -52,4 +52,5 @@ done
 echo "Cleaning up GPIO..."
 lsp_show_cmd "$(which python)" "$SYNCHRONIZED_LIGHTS_HOME/py/hardware_controller.py" --state=cleanup
 
+lsp_report_survivors "$id"
 echo "✓ LightShowPi Client stopped"

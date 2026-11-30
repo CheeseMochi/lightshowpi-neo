@@ -11,10 +11,6 @@ if [ ! -f ${PLAYLIST} ]; then
     exit 1
 fi
 
-# Run as the show user, never as root; see show_user.sh
-. "$DIR/show_user.sh"
-lsp_run_as_show_user "$@"
-
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
 # Check that the home environment variable is set
@@ -22,6 +18,10 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     cat $DIR/env_error_msg
     exit 1
 fi 
+
+# Run as the show user, never as root; see show_user.sh
+. "$DIR/show_user.sh"
+lsp_run_as_show_user "$@"
 
 $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights $$
 

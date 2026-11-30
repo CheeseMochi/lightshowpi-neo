@@ -23,6 +23,9 @@ fi
 # Run as the show user, never as root (re-runs as that user under the
 # @reboot root crontab or sudo); see show_user.sh
 . "$DIR/show_user.sh"
+# Started as root: stop the old client first, while a root-owned one can
+# still be reached, then re-run as the show user
+lsp_started_as_root && "$SYNCHRONIZED_LIGHTS_HOME/bin/stop_lightshow_client" $$
 lsp_run_as_show_user "$@"
 
 # Stop any existing instances
