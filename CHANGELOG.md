@@ -306,6 +306,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- `bin/start_music_and_lights` started by hand no longer stops at a sudo
+  password prompt partway through the show. When it isn't root it re-runs
+  itself under `sudo` once, up front (keeping the conda `PATH`), so the
+  playlist loop's per-song `sudo` never outlives the cached credentials.
+  cron, which already runs it as root, is unchanged.
 - Several LED configs with `led_channel_configuration = EXTEND` now work
   together: each gets its own block of show channels, in `led_config`
   order. Before, the second one turned the first one's channels into GPIO
