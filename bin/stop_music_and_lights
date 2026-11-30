@@ -30,7 +30,7 @@ LOOP_PID_FILE="$SYNCHRONIZED_LIGHTS_HOME/logs/show_loop.pid"
 if [ -f "$LOOP_PID_FILE" ]; then
     loop_pid=$(cat "$LOOP_PID_FILE")
     # lsp_kill also reaches a loop left running by an old root crontab
-    if [ -n "$loop_pid" ] && [ "$loop_pid" != "$id" ] && lsp_kill -0 "$loop_pid"; then
+    if [ -n "$loop_pid" ] && [ "$loop_pid" != "$id" ] && ! lsp_protected "$loop_pid" && lsp_kill -0 "$loop_pid"; then
         echo "Stopping playlist loop (PID ${loop_pid})"
         lsp_kill "$loop_pid"
     fi
@@ -40,7 +40,7 @@ fi
 # Any other playlist loop (pid file missing or stale, or started by
 # start_playlist_loop/once): kill the loop before its song, or it starts the next
 for OUTPUT in $(pgrep -f "bash .*bin/start_(music_and_lights|playlist_loop|playlist_once)"); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         echo "Stopping playlist loop (PID ${OUTPUT})"
         lsp_kill ${OUTPUT}
     fi
@@ -50,7 +50,7 @@ done
 # conda python, which the path match below misses
 for pattern in "synchronized_lights.py" "buttonmanager.py"; do
     for OUTPUT in $(pgrep -f "$pattern"); do
-        if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+        if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
             echo "Killing ${pattern} (PID ${OUTPUT})"
             lsp_kill ${OUTPUT}
         fi
@@ -59,7 +59,7 @@ done
 
 # Kill synchronized_lights.py and buttonmanager.py processes
 for OUTPUT in $(pgrep -f lightshowpi); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         out=`ps -p ${OUTPUT} -o args=`
 
         # Kill lightshowpi processes except web/API
