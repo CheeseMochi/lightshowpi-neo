@@ -22,16 +22,11 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi
 
-# Run the whole script as root, asking for a password once, up front. The
-# playlist loop runs `sudo` for every song, and a manual start's cached sudo
-# credentials expire (~15 min) mid-show, which left the loop stuck at a
-# password prompt. cron already runs this as root. `env PATH=...` keeps the
-# conda python: sudo's secure_path would replace PATH even with -E.
-# LSP_ELEVATED stops a re-exec loop if sudo doesn't make us root.
-if [ "$(id -u)" -ne 0 ] && [ -z "${LSP_ELEVATED:-}" ]; then
-    exec sudo -E env PATH="$PATH" SYNCHRONIZED_LIGHTS_HOME="$SYNCHRONIZED_LIGHTS_HOME" \
-        LSP_ELEVATED=1 bash "$0" "$@"
-fi
+# Run as the show user (the owner of $SYNCHRONIZED_LIGHTS_HOME), never as
+# root: re-runs this script as that user when started by root's cron or sudo.
+# No sudo below, so a manual start never stops at a password prompt.
+. "$DIR/show_user.sh"
+lsp_run_as_show_user "$@"
 
 # Stop any existing instances
 $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights $$
@@ -49,18 +44,18 @@ MIN_RUN=${LSP_MIN_RUN_SECONDS:-5}
 "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/event_log.py" show_start \
     --source "${LSP_EVENT_SOURCE:-cron}" >/dev/null 2>&1 || true
 
-# -E preserves environment variables (SYNCHRONIZED_LIGHTS_HOME, conda env, etc.)
+# No sudo: the gpio and audio groups give the show user the hardware
 case " $* " in
     *" --file="*|*" --file "*)
         echo "Starting synchronized_lights.py (single file)..."
-        sudo -E "$PY" "$SHOW" "$@" &
+        "$PY" "$SHOW" "$@" &
         ;;
     *)
         echo "Starting synchronized_lights.py (playlist loop)..."
         show_loop() {
             while true; do
                 started=$SECONDS
-                sudo -E "$PY" "$SHOW" "$@"
+                "$PY" "$SHOW" "$@"
                 # A run that ends within MIN_RUN seconds is an error (bad
                 # config, missing playlist): pause so it can't spin
                 if [ $((SECONDS - started)) -lt "$MIN_RUN" ]; then
@@ -79,7 +74,7 @@ BUTTONS_ENABLED=$("$PY" -c "import sys; sys.path.insert(0, 'py'); import configu
 
 if [ "$BUTTONS_ENABLED" = "True" ]; then
     echo "Starting button manager..."
-    sudo -E "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/buttonmanager.py" --mode auto &
+    "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/buttonmanager.py" --mode auto &
     sleep 1
     echo "✓ Lightshow and button manager started"
 else

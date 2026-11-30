@@ -13,6 +13,9 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi
 
+# lsp_kill / lsp_show_cmd: no sudo prompts, see show_user.sh
+. "$DIR/show_user.sh"
+
 id=$1
 
 if [ -z "$id" ]; then
@@ -28,7 +31,7 @@ echo "Stopping LightShowPi Client..."
 for OUTPUT in $(pgrep -f "synchronized_lights.py"); do
     if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
         echo "Killing synchronized_lights.py (PID ${OUTPUT})"
-        sudo kill ${OUTPUT} 2>/dev/null
+        lsp_kill ${OUTPUT}
     fi
 done
 
@@ -40,13 +43,13 @@ for OUTPUT in $(pgrep -f lightshowpi); do
         # Kill lightshowpi processes
         if [[ ${out} == *"${SYNCHRONIZED_LIGHTS_HOME}"* ]]; then
             echo "Killing: $(echo ${out} | cut -d' ' -f1-3)..."
-            sudo kill ${OUTPUT}
+            lsp_kill ${OUTPUT}
         fi
     fi
 done
 
 # Turn off lights and clean up GPIO
 echo "Cleaning up GPIO..."
-sudo -E $(which python) $SYNCHRONIZED_LIGHTS_HOME/py/hardware_controller.py --state=cleanup
+lsp_show_cmd "$(which python)" "$SYNCHRONIZED_LIGHTS_HOME/py/hardware_controller.py" --state=cleanup
 
 echo "✓ LightShowPi Client stopped"

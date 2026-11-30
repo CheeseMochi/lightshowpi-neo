@@ -7,10 +7,21 @@
     group: "{{ lsp_user }}"
     mode: "0755"
 
-- name: Install show schedule in root's crontab
+# The show runs as lsp_user (gpio/audio groups), never as root: root runs left
+# root-owned .sync caches and logs that crashed shows started from the web UI.
+- name: Remove show schedule entries from root's crontab (older installs)
   ansible.builtin.cron:
     name: "LightShowPi: {{ item.name }}"
     user: root
+    state: absent
+  loop: "{{ show_schedule_entries }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Install show schedule in {{ lsp_user }}'s crontab
+  ansible.builtin.cron:
+    name: "LightShowPi: {{ item.name }}"
+    user: "{{ lsp_user }}"
     special_time: "{{ item.special_time | default(omit) }}"
     minute: "{{ omit if item.special_time is defined else item.minute | default('0') }}"
     hour: "{{ omit if item.special_time is defined else item.hour | default('*') }}"

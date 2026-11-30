@@ -11,6 +11,10 @@ if [ ! -f ${PLAYLIST} ]; then
     exit 1
 fi
 
+# Run as the show user, never as root; see show_user.sh
+. "$DIR/show_user.sh"
+lsp_run_as_show_user "$@"
+
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
 # Check that the home environment variable is set
@@ -22,6 +26,6 @@ fi
 $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights $$
 
 while true; do
-    sudo python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --playlist=$PLAYLIST
+    python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --playlist=$PLAYLIST
 done
 

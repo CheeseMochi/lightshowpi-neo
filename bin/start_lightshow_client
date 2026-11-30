@@ -20,6 +20,11 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi
 
+# Run as the show user, never as root (re-runs as that user under the
+# @reboot root crontab or sudo); see show_user.sh
+. "$DIR/show_user.sh"
+lsp_run_as_show_user "$@"
+
 # Stop any existing instances
 $SYNCHRONIZED_LIGHTS_HOME/bin/stop_lightshow_client $$
 
@@ -41,7 +46,7 @@ fi
 
 echo ""
 echo "Starting client (will receive light data from the server)..."
-sudo -E $(which python) py/synchronized_lights.py $* &
+"$(which python)" py/synchronized_lights.py "$@" &
 
 sleep 2
 

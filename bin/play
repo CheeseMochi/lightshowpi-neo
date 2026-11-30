@@ -19,9 +19,13 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi 
 
+# Run as the show user, never as root; see show_user.sh
+. "$DIR/show_user.sh"
+lsp_run_as_show_user "$@"
+
 IFS=$(echo -en "\n\b")
 for f in $@
 do
   filename=$(basename "$f")
-  sudo python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --file="$f"
+  python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --file="$f"
 done

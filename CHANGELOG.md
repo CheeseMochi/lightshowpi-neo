@@ -306,11 +306,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
-- `bin/start_music_and_lights` started by hand no longer stops at a sudo
-  password prompt partway through the show. When it isn't root it re-runs
-  itself under `sudo` once, up front (keeping the conda `PATH`), so the
-  playlist loop's per-song `sudo` never outlives the cached credentials.
-  cron, which already runs it as root, is unchanged.
+- The show now runs as the show user (the owner of the repo, in the `gpio`
+  and `audio` groups) on every path, never as root. The `bin/` start and
+  stop scripts no longer use `sudo` (lgpio needs only the `gpio` group), so a
+  manual start no longer stalls at a password prompt partway through the
+  show. Started as root (an old root crontab, `sudo`), a start script re-runs
+  itself as that user. The Ansible show schedule moves from root's crontab
+  to `lsp_user`'s and removes the old root entries. Root runs had left
+  root-owned `.sync` caches and logs that crashed shows started from the
+  web UI. This replaces the run-as-root-once change from earlier today.
 - `bin/stop_lightshow_client` now stops a client started by
   `start_lightshow_client` or the `@reboot` cron job. It matched only
   command lines that hold `$SYNCHRONIZED_LIGHTS_HOME`, which the relative

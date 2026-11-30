@@ -79,9 +79,10 @@ make lab-test                              # composer + lab tests in the lab env
 
 black py/ api/ && flake8 py/ api/          # formatting and lint (in requirements-dev)
 
-# On the Pi (conda env "lightshowpi-neo", needs sudo for GPIO)
-sudo $(which python) py/synchronized_lights.py
-sudo $(which python) py/hardware_controller.py --state flash
+# On the Pi (conda env "lightshowpi-neo"). No sudo: the show user's gpio and
+# audio groups give it the hardware, and root runs leave root-owned files
+python py/synchronized_lights.py
+python py/hardware_controller.py --state flash
 ./bin/start_api.sh
 ```
 
