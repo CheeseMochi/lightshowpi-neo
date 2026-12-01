@@ -6,6 +6,12 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Repeating colour groups along a strip**: `pattern_type = GROUP` repeats a
+  short group of coloured lights (say red, white, green) all the way along an
+  LED strip or Nanoleaf set, so every stretch of a whole-house strip shows the
+  full pattern. Each member follows its share of the frequencies (`FREQ`), or
+  one lit member bounces back and forth along the group on the beat (`CHASE`). See
+  [Repeating groups](docs/howto/led-lights.md#repeating-groups).
 - **More about each song on the public page**: artist, album and year, the
   light pattern playing, and how often the song has been played, heard to the
   end and skipped. The playlist lists each song's artist and year. Turn the

@@ -27,6 +27,8 @@ Fitting the pixel buffer onto the device's LEDs (``fit``):
 * ``exact`` (matrices): pixel i goes to LED i, because resampling a folded
   matrix would put pixels in the wrong rows. LEDs past the buffer stay dark;
   buffer pixels past the device are dropped (logged once).
+* ``tile`` (``pattern_type = GROUP``): the buffer is one group, repeated
+  end to end over all the device's LEDs; the last copy may be cut short.
 
 Protocol details and sources: py/nanoleaf_protocol.py.
 """
@@ -40,7 +42,7 @@ import nanoleaf_protocol as nl
 log = logging.getLogger(__name__)
 
 COLOR_ORDERS = ("RGB", "RBG", "GRB", "GBR", "BRG", "BGR")
-FITS = ("stretch", "exact")
+FITS = ("stretch", "exact", "tile")
 
 
 def parse_bool(value, default=False):
@@ -55,7 +57,7 @@ def fit_pixels(pixels, n_leds, fit):
 
     :param pixels: uint8 array of shape (N, 3)
     :param n_leds: LEDs on the device
-    :param fit: ``stretch`` or ``exact`` (see the module docstring)
+    :param fit: ``stretch``, ``exact`` or ``tile`` (see the module docstring)
     :return: uint8 array of shape (n_leds, 3)
     """
     n = len(pixels)
@@ -65,6 +67,8 @@ def fit_pixels(pixels, n_leds, fit):
         return numpy.zeros((n_leds, 3), dtype=numpy.uint8)
     if fit == "stretch":
         return pixels[numpy.arange(n_leds) * n // n_leds]
+    if fit == "tile":
+        return pixels[numpy.arange(n_leds) % n]
     out = numpy.zeros((n_leds, 3), dtype=numpy.uint8)
     keep = min(n, n_leds)
     out[:keep] = pixels[:keep]
@@ -223,6 +227,9 @@ class NanoleafSender(object):
             if self.fit == "stretch":
                 log.info("%s: stretching %d pixels onto %d LEDs", self.name, len(pixels),
                          self.leds)
+            elif self.fit == "tile":
+                log.info("%s: repeating a %d-pixel group over %d LEDs", self.name,
+                         len(pixels), self.leds)
             elif len(pixels) > self.leds:
                 log.warning("%s: %d pixels but the device has %d LEDs; the rest are dropped",
                             self.name, len(pixels), self.leds)

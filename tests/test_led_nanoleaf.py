@@ -145,6 +145,10 @@ class TestFit:
     def test_empty_buffer(self):
         assert fit_pixels(np.zeros((0, 3), dtype=np.uint8), 3, "stretch").tolist() == [[0] * 3] * 3
 
+    def test_tile_repeats_with_partial_last(self):
+        px = np.array([[1, 1, 1], [2, 2, 2], [3, 3, 3]], dtype=np.uint8)
+        assert [p[0] for p in fit_pixels(px, 8, "tile")] == [1, 2, 3, 1, 2, 3, 1, 2]
+
 
 # ---------------------------------------------------------------------------
 # the sender
@@ -382,6 +386,26 @@ class TestLedClasses:
             led.write_all(np.array([1.0, 1.0, 1.0]))
         assert caplog.text.count("the rest are dropped") == 1
         assert len(last_frame()) == 60
+
+    def test_group_tiles_over_every_device_led(self, config_dir):
+        cfg = led_config(config_dir, led_channel_configuration="MIRROR", pattern_type="GROUP",
+                         group_size="3", group_pixels="7", group_colors="red / white / green")
+        led = led_module.Led(cfg)
+        assert led.sender.fit == "tile"
+        assert led.led_count == 21                     # one group; the device repeats it
+        led.write_all(np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
+        frame = last_frame()
+        assert len(frame) == 60                        # 2 full groups + 18 of the third
+        group = [(255, 0, 0)] * 7 + [(255, 255, 255)] * 7 + [(0, 255, 0)] * 7
+        assert frame == (group * 3)[:60]
+
+    def test_group_honours_reverse(self, config_dir):
+        cfg = led_config(config_dir, led_channel_configuration="MIRROR", pattern_type="GROUP",
+                         group_size="2", group_pixels="1", group_colors="red / green",
+                         nanoleaf={"host": "10.0.0.9", "token": "t", "reverse": "True"})
+        led = led_module.Led(cfg)
+        led.all_leds_on()
+        assert last_frame()[:2] == [(0, 255, 0), (255, 0, 0)]
 
     def test_multiprocess_proxy_exposes_close(self, config_dir):
         """led_multiprocess proxies expose the public methods, close included."""
