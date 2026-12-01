@@ -12,6 +12,10 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   full pattern. Each member follows its share of the frequencies (`FREQ`), or
   one lit member bounces back and forth along the group on the beat (`CHASE`). See
   [Repeating groups](docs/howto/led-lights.md#repeating-groups).
+- **LEDs stay lit for the postshow**: LED and Nanoleaf lights now follow the
+  pre/postshow pattern instead of going dark (`prepostshow_leds = mirror`, the
+  default), or Nanoleaf goes back to its own scene from the app
+  (`prepostshow_leds = restore`). `off` keeps the old dark behaviour.
 - **More about each song on the public page**: artist, album and year, the
   light pattern playing, and how often the song has been played, heard to the
   end and skipped. The playlist lists each song's artist and year. Turn the

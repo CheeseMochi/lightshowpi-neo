@@ -73,6 +73,16 @@ def make_sender(led_config, fit="stretch"):
                       broadcast=led_config.sacn_broadcast)
 
 
+def release_sender(led):
+    """Hand ``led``'s lights back to the device (``sender.release``), or turn
+    them off when the transport has no scene of its own (sACN)."""
+    release = getattr(led.sender, "release", None)
+    if callable(release):
+        release()
+    else:
+        led.all_leds_off()
+
+
 def describe_sender(led_config, sender):
     """Where the pixels go, for the startup log."""
     describe = getattr(sender, "describe", None)
@@ -211,6 +221,11 @@ class SacnStripLed(object):
         """Close the transport (sACN socket, Nanoleaf stream). Safe to repeat."""
         self.sender.close()
 
+    def release(self):
+        """Pre/postshow ``restore``: Nanoleaf puts back its own scene; other
+        transports have none, so the strip goes dark."""
+        release_sender(self)
+
     def all_leds_off(self):
         self.leds = numpy.zeros(self.led_config.led_count)
         self.led.all_off()
@@ -229,6 +244,12 @@ class SacnStripLed(object):
         self.leds[pin] = value
         self.update_skip = 0
         self.write_all(self.leds)
+
+    def write_now(self, pin_list):
+        """Draw a frame now, ignoring ``update_throttle`` (pre/postshow
+        ``mirror`` sends a frame only when a channel changes)."""
+        self.update_skip = 0
+        self.write_all(pin_list)
 
     def write(self, pin, color):
         self.led.set(pin, scale(self.color_map[color], color))

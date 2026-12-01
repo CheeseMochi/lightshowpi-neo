@@ -3,7 +3,7 @@
 The show loop must never wait on a network device. ThreadedOutput gives the
 wrapped output its own worker thread and a single-slot mailbox:
 
-* ``write_frame``/``all_on``/``all_off`` only drop a command in the slot and
+* ``write_frame``/``all_on``/``all_off``/``release`` only drop a command in the slot and
   return immediately; a newer command replaces an unsent one (newest wins).
 * The worker sends at most ``max_fps`` commands per second.
 * If the wrapped output raises, the error is logged (rate-limited), the output
@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 _FRAME = "frame"
 _ON = "on"
 _OFF = "off"
+_RELEASE = "release"
+_FRAME_NOW = "frame_now"
 
 
 class ThreadedOutput(Output):
@@ -77,11 +79,18 @@ class ThreadedOutput(Output):
         copy = getattr(levels, 'copy', None)
         self._post((_FRAME, copy() if copy else list(levels)))
 
+    def write_frame_now(self, levels):
+        copy = getattr(levels, 'copy', None)
+        self._post((_FRAME_NOW, copy() if copy else list(levels)))
+
     def all_on(self):
         self._post((_ON, None))
 
     def all_off(self):
         self._post((_OFF, None))
+
+    def release(self):
+        self._post((_RELEASE, None))
 
     def close(self, timeout=2.0):
         """Send any pending command, stop the worker and close the inner output."""
@@ -190,6 +199,10 @@ class ThreadedOutput(Output):
                 self.inner.write_frame(levels)
             elif kind == _ON:
                 self.inner.all_on()
+            elif kind == _FRAME_NOW:
+                self.inner.write_frame_now(levels)
+            elif kind == _RELEASE:
+                self.inner.release()
             else:
                 self.inner.all_off()
         except Exception as err:

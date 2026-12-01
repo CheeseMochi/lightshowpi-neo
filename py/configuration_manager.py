@@ -38,6 +38,10 @@ log = logging.getLogger(__name__)
 GROUP_KEYS = ("group_size", "group_pixels", "group_mode", "group_colors",
               "group_min_step", "strip_pixels")
 
+# [lightshow] prepostshow_leds: what LED/Nanoleaf outputs do while the
+# preshow or postshow drives the relays.
+PREPOSTSHOW_LED_MODES = ("mirror", "restore", "off")
+
 # Keys of an LED config's [nanoleaf] section (led_connection = NANOLEAF).
 # Documented in config/led1.defaults.cfg; read by driver_nanoleaf.
 NANOLEAF_KEYS = ("host", "token", "token_file", "port", "brightness", "reverse",
@@ -660,6 +664,15 @@ class Configuration(object):
         lghtshw = dict()
         ls = 'lightshow'
         lghtshw["mode"] = self.config.get(ls, 'mode', fallback='playlist')
+        # What LED/Nanoleaf outputs do during the preshow and postshow
+        # (see PREPOSTSHOW_LED_MODES and config/defaults.cfg)
+        pp_leds = self.config.get(ls, 'prepostshow_leds', fallback='mirror')
+        pp_leds = (pp_leds or '').split('#', 1)[0].strip().lower() or 'mirror'
+        if pp_leds not in PREPOSTSHOW_LED_MODES:
+            log.warning("[lightshow] prepostshow_leds = %r is not one of %s; using mirror",
+                        pp_leds, ", ".join(PREPOSTSHOW_LED_MODES))
+            pp_leds = 'mirror'
+        lghtshw["prepostshow_leds"] = pp_leds
         lghtshw["use_fifo"] = self.config.getboolean(ls, 'use_fifo', fallback=False)
         lghtshw["fifo"] = "/tmp/audio"
         lghtshw["audio_in_card"] = self.config.get(ls, 'audio_in_card', fallback='default')
