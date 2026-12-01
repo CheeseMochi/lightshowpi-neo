@@ -91,6 +91,25 @@ The patterns are:
 - `MAP1`, `MAP2`: colour changes with loudness. The `A` versions peak at `pattern_color`.
 - More maps are in `py/led_color_maps.py`. Any name there works.
 
+## Repeating groups
+
+`pattern_type = GROUP` (STRIP only) lights a short group of coloured lights and repeats it along the whole strip, so a strip that runs round the house shows the full pattern everywhere, not lows at one end and highs at the other.
+
+```ini
+pattern_type = GROUP
+group_size = 3
+group_pixels = 5
+group_mode = FREQ
+group_colors = red / white / green
+strip_pixels = 300
+```
+
+`group_size` is the members per group and `group_pixels` the LEDs per member. `group_mode` is `FREQ` or `CHASE`. `group_colors` lists one colour per member (`r,g,b` or a name, `/` between them). `strip_pixels` is for sACN only; Nanoleaf fills the device.
+
+- **FREQ:** the channels are shared out over the members, lowest frequencies first. Each member gets brighter and dimmer with its share of the music.
+- **CHASE:** one member is lit at a time. It moves one place on each bass hit, bouncing back and forth along the group, as bright as the music is loud. `group_min_step` (seconds) sets how fast it may step.
+- `--state on` lights every member in its colour. If the strip doesn't divide evenly, the last group is cut short.
+
 ## Tips
 
 - **Power:** budget about 60 mA per pixel at full white (5 V strips). `max_brightness = 50` roughly halves it. Inject power every 100–150 pixels.

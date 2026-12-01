@@ -303,7 +303,13 @@ One file per LED output, listed in `[configs] led_config`. Copy `config/led1.def
 | `max_brightness` | `50` | Global cap, 1–100. Lowers power draw. |
 | `pattern_color_map` | `FREQ1` | `MONO` (one colour), `FREQ1`/`FREQ1A` (colour by frequency: rainbow), `MAP1`/`MAP1A`/`MAP2`/`MAP2A` (colour by intensity). `…A` maps end at `pattern_color`. More in `py/led_color_maps.py`. |
 | `pattern_color` | `255,255,255` | RGB for `MONO` and the `A` maps. |
-| `pattern_type` | `CBARS` | STRIP: `CBARS` (bars grow from each segment's centre) or `FULL` (whole segment lights). |
+| `pattern_type` | `CBARS` | STRIP: `CBARS` (bars grow from each segment's centre), `FULL` (whole segment lights) or `GROUP` (a group of coloured lights repeated along the whole strip; keys below). |
+| `group_size` | `3` | GROUP: members in each group. Need not match the channel count. |
+| `group_pixels` | `1` | GROUP: LEDs per member. |
+| `group_mode` | `FREQ` | GROUP: `FREQ` (channels shared out over the members, each follows its share) or `CHASE` (one member lit, moves one place per beat, bouncing back and forth). |
+| `group_colors` | `red / white / green` | GROUP: member colours, `/`-separated, each `r,g,b` or a name (`red`, `white`, `green`, `gold`, …). Fewer colours than members repeat. |
+| `group_min_step` | `0.25` | GROUP CHASE: shortest time between steps, in seconds. |
+| `strip_pixels` | blank | GROUP over sACN: pixels on the whole strip (blank = `led_channel_count × per_channel`). Nanoleaf always fills the device. |
 | `channel_order` | `rgb` | Colour order for NANOLEAF (and SPI/SERIAL). sACN always sends RGB; set the order on the controller. |
 | `strip_type` | blank | SPI/SERIAL only. Ignored for sACN (the controller sets the pixel type). |
 | `threaded` | `True` | Draw and send frames on a background thread, so a slow or offline controller never stalls the music. |

@@ -33,6 +33,11 @@ import virtual_channels
 
 log = logging.getLogger(__name__)
 
+# Keys of an LED config's [led] section for pattern_type = GROUP.
+# Documented in config/led1.defaults.cfg; read by led_group.
+GROUP_KEYS = ("group_size", "group_pixels", "group_mode", "group_colors",
+              "group_min_step", "strip_pixels")
+
 # Keys of an LED config's [nanoleaf] section (led_connection = NANOLEAF).
 # Documented in config/led1.defaults.cfg; read by driver_nanoleaf.
 NANOLEAF_KEYS = ("host", "token", "token_file", "port", "brightness", "reverse",
@@ -571,6 +576,10 @@ class Configuration(object):
         led["pattern_color_map"] = self.led_config.get('led', 'pattern_color_map').upper()
         led["pattern_color"] = list(map(int, self.led_config.get('led', 'pattern_color').split(",")))
         led["pattern_type"] = self.led_config.get('led', 'pattern_type').upper()
+        # pattern_type = GROUP (STRIP only), kept as cleaned strings with
+        # fallbacks so LED files written before GROUP still load; led_group
+        # converts and validates them when the LED starts.
+        led.update(self._led_section_values('led', GROUP_KEYS))
 
         device_id = self.led_config.getint('led', 'device_id')
         if 0 <= device_id <= 255:

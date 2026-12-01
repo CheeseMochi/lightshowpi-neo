@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
+  GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
+  each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.
+  `red / white / green`; `r,g,b` or colour names), and repeats it along the
+  whole strip, cutting the last group short if needed. `group_mode = FREQ`
+  shares the channels out over the members (group size need not match the
+  channel count); `CHASE` lights one member at a time and steps it on each
+  bass beat, bouncing back and forth along the group, detected live (`group_min_step` caps the step rate).
+  Brightness follows the music in both. sACN strips set their length with
+  `strip_pixels`; Nanoleaf fills every LED on the device (new `tile` fit).
+  `--state on` lights every member. LED files without the new keys load
+  unchanged.
 - **Nanoleaf as an LED config**: `led_connection = NANOLEAF` in an LED config
   file, with the device in a new `[nanoleaf]` section (`host`, `token`,
   `token_file`, `port`, `brightness`, `reverse`, `transition`, `restore`,

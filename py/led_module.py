@@ -36,6 +36,7 @@ import logging
 import numpy
 
 import led_colors as colors
+import led_group
 from driver_sacn import SacnSender
 from led_color_maps import lspi_color_maps
 
@@ -175,7 +176,21 @@ class SacnStripLed(object):
         else:
             self.led_count = channels * self.led_config.per_channel
 
-        self.sender = make_sender(self.led_config, fit="stretch")
+        # pattern_type = GROUP: draw one group and repeat it along the strip.
+        # Nanoleaf repeats it over the device's LEDs (fit "tile"); sACN draws
+        # strip_pixels pixels.
+        self.group = None
+        fit = "stretch"
+        if getattr(self.led_config, "pattern_type", "") == "GROUP":
+            self.group = group_from_config(self.led_config)
+            if self.led_config.led_connection == "NANOLEAF":
+                fit = "tile"
+                self.led_count = self.group.length
+            else:
+                self.led_count = _int_value(self.led_config, "strip_pixels", self.led_count,
+                                            minimum=1)
+
+        self.sender = make_sender(self.led_config, fit=fit)
         self.led = PixelStrip(self.led_count, self.sender.send)
 
         if self.pattern_color_map == 'MAP1A':
@@ -204,6 +219,10 @@ class SacnStripLed(object):
     def all_leds_on(self):
         self.leds = numpy.ones(self.led_config.led_count)
         self.update_skip = 0
+        if self.group is not None:
+            # every member lit in its colour, whatever the mode
+            self._push_group(self.group.all_on())
+            return
         self.write_all(self.leds)
 
     def write_leds(self, pin, value):
@@ -238,10 +257,18 @@ class SacnStripLed(object):
 
     def write_full(self, pin_list):
         """Draw one frame of channel levels (0-1) and send it."""
+        if self.group is not None:
+            # every frame reaches the beat detector, drawn or not
+            self.group.observe(pin_list)
         if self.update_skip != 0:
             self.update_skip -= 1
             if self.update_skip >= 0:
                 return
+
+        if self.group is not None:
+            self._push_group(self.group.frame(pin_list, observe=False))
+            self.update_skip = self.skip
+            return
 
         self.led.all_off()
 
@@ -278,3 +305,40 @@ class SacnStripLed(object):
 
         self.led.push_to_driver()
         self.update_skip = self.skip
+
+    def _push_group(self, group_pixels):
+        """Repeat one GROUP group along the strip and send it."""
+        self.led.colors[:] = led_group.tile(group_pixels, self.led.num)
+        self.led.push_to_driver()
+
+
+def _int_value(led_config, key, default, minimum=0):
+    """An integer GROUP setting; blank gives ``default``."""
+    raw = str(getattr(led_config, key, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError("%s = %r is not a whole number" % (key, raw)) from None
+    if value < minimum:
+        raise ValueError("%s must be at least %d" % (key, minimum))
+    return value
+
+
+def group_from_config(led_config):
+    """The ``led_group.GroupPattern`` for an LED config with pattern_type = GROUP.
+
+    :raises ValueError: on a bad GROUP setting (the LED config doesn't start)
+    """
+    raw_step = str(getattr(led_config, "group_min_step", "") or "").strip()
+    try:
+        min_step = float(raw_step) if raw_step else 0.25
+    except ValueError:
+        raise ValueError("group_min_step = %r is not a number of seconds" % raw_step) from None
+    return led_group.GroupPattern(
+        size=_int_value(led_config, "group_size", 3, minimum=1),
+        pixels=_int_value(led_config, "group_pixels", 1, minimum=1),
+        mode=str(getattr(led_config, "group_mode", "") or "FREQ").strip() or "FREQ",
+        colors=led_group.parse_colors(getattr(led_config, "group_colors", "")),
+        min_step=min_step)
