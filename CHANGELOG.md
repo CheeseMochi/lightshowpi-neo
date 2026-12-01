@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `strip_pixels`; Nanoleaf fills every LED on the device (new `tile` fit).
   `--state on` lights every member. LED files without the new keys load
   unchanged.
+- **LEDs and Nanoleaf during the pre/postshow**: new `[lightshow]
+  prepostshow_leds` (default `mirror`). Pre/postshow scripts and
+  `channel_control` only switched channels, so LED and Nanoleaf lights sat
+  dark through the postshow. `mirror` sends every channel change to the LED
+  outputs, drawn with each LED config's pattern, so a postshow twinkle shows
+  on them too (MIRROR and EXTEND). `restore` hands Nanoleaf lights back to
+  the scene they had before the show until the next song (sACN LEDs go dark).
+  `off` keeps the old behaviour. Nanoleaf now always reads the current scene
+  when it starts streaming (best effort unless `restore = True`).
 - **Nanoleaf as an LED config**: `led_connection = NANOLEAF` in an LED config
   file, with the device in a new `[nanoleaf]` section (`host`, `token`,
   `token_file`, `port`, `brightness`, `reverse`, `transition`, `restore`,

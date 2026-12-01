@@ -43,6 +43,14 @@ class LedOutput(Output):
     def write_frame(self, levels):
         self.led.write_all(self.select(levels))
 
+    def write_frame_now(self, levels):
+        """Like write_frame, but past the LED config's ``update_throttle``."""
+        write_now = getattr(self.led, "write_now", None)
+        if callable(write_now):
+            write_now(self.select(levels))
+        else:
+            self.write_frame(levels)
+
     def all_on(self):
         self.led.all_set_on = True
         self.led.all_leds_on()
@@ -50,6 +58,15 @@ class LedOutput(Output):
     def all_off(self):
         self.led.all_set_on = False
         self.led.all_leds_off()
+
+    def release(self):
+        """Nanoleaf puts back its own scene; LEDs without one turn off."""
+        self.led.all_set_on = False
+        release = getattr(self.led, "release", None)
+        if callable(release):
+            release()
+        else:
+            self.led.all_leds_off()
 
     def close(self):
         """Close the LED driver's connection when it has one (e.g. Nanoleaf)."""

@@ -85,6 +85,22 @@ class PrePostShow(object):
         if self.config is None:
             return PrePostShow.done
 
+        # LED/Nanoleaf outputs: mirror the relays, hand back to their own
+        # scene, or (off) only follow turn_on/off_lights as before
+        set_mode = getattr(self.hc, 'set_prepostshow_leds', None)
+        if callable(set_mode):
+            set_mode(getattr(self.hc.cm.lightshow, 'prepostshow_leds', 'mirror'))
+        try:
+            return self._run_show()
+        finally:
+            # A song follows the preshow: give the outputs back to it. After
+            # the postshow the mode stays, so clean_up doesn't black out a
+            # restored scene (mirror then follows the final lights-off).
+            if callable(set_mode) and self.show == 'preshow':
+                set_mode(None)
+
+    def _run_show(self):
+        """Run the configured script or transitions (see execute)."""
         # Is the config a script or a transition based show
         # launch the script if it is
         if not isinstance(self.config, dict) and os.path.exists(self.config):

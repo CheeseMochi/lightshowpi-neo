@@ -67,6 +67,7 @@ Each EXTEND config takes the next block of channels, in `led_config` order. With
 - **STRIP with `pattern_type = GROUP`:** one group (`group_size × group_pixels` LEDs) is repeated over every LED on the device, so each stretch of the strip shows the whole pattern. The last group may be cut short. See [LED lights: Repeating groups](led-lights.md#repeating-groups).
 - **MATRIX:** pixel *i* goes to LED *i* (zig-zag `matrix_width × matrix_height`). LEDs past the matrix stay dark.
 - `reverse = True` runs it from the other end. `transition` fades between frames (100 ms units). `channel_order` fixes swapped colours.
+- During the pre/postshow the lights follow the pre/postshow's channels (`[lightshow] prepostshow_leds = mirror`, the default), or with `prepostshow_leds = restore` go back to the app's scene until the next song. Set `restore = True` here too, so a skipped song also puts the scene back.
 - `restore = True` puts back the app's scene when the show stops. Each song is a separate process, so that scene also flashes briefly between songs.
 
 ## Legacy `[output:nanoleaf]`

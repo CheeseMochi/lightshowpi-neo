@@ -168,6 +168,31 @@ class NanoleafSender(object):
         pixels = pixels[:len(pixels) // 3 * 3].reshape(-1, 3)
         self._send_pixels(pixels)
 
+    def release(self):
+        """Hand the lights back: stop streaming and put back the scene that was
+        showing before the show (pre/postshow with ``prepostshow_leds =
+        restore``). Without a saved scene the strip is blacked out instead.
+
+        The next ``send`` takes the lights over again. Never raises.
+        """
+        if self._streaming_since is None:
+            return
+        try:
+            if self._snapshot is not None:
+                self._check_all(nl.restore_state(self._client, self._snapshot),
+                                "restore scene")
+                log.info("%s: handed back to the previous scene", self.name)
+            else:
+                self._send_pixels(numpy.zeros((self.leds, 3), dtype=numpy.uint8))
+        except Exception as err:
+            log.warning("%s: release failed: %s", self.name, err)
+        self._streaming_since = None
+
+    @classmethod
+    def _check_all(cls, responses, what):
+        for response in responses:
+            cls._check(response, what)
+
     def close(self):
         """Black out, optionally restore the previous scene, close the socket.
 
@@ -202,8 +227,15 @@ class NanoleafSender(object):
             return
         first = self._streaming_since is None
         if first:
-            if self.restore and self._snapshot is None:
-                self._snapshot = nl.capture_state(self._client)
+            if self._snapshot is None:
+                # Kept for restore and for release() (prepostshow_leds =
+                # restore). Only a configured restore makes a failure fatal.
+                try:
+                    self._snapshot = nl.capture_state(self._client)
+                except Exception as err:
+                    if self.restore:
+                        raise
+                    log.warning("%s: could not read the current scene: %s", self.name, err)
             if self.leds is None:
                 self.leds = self._client.length()
                 if not self.leds:

@@ -164,7 +164,7 @@ class TestSender:
         sender, _ = make(brightness=70)
         sender.send(rgb_bytes((255, 0, 0)) * 1)
         calls = FakeClient.instances[0].calls
-        assert calls == ["length", ("state", (("on", True),)),
+        assert calls == ["info", "length", ("state", (("on", True),)),
                          ("state", (("brightness", 70),)), ("extControl", "v2")]
         assert len(last_frame()) == 60
         assert set(last_frame()) == {(255, 0, 0)}   # one pixel stretched over the strip
@@ -223,6 +223,51 @@ class TestSender:
         sender.send(rgb_bytes((5, 5, 5)))          # a real frame reconnects
         assert FakeClient.instances[0].calls[-1] == ("extControl", "v2")
         assert last_frame() == [(5, 5, 5)]
+
+    def test_scene_read_failure_is_not_fatal_without_restore(self, monkeypatch):
+        sender, _ = make(leds=1)
+        monkeypatch.setattr(FakeClient, "info", lambda self: nl.Response(500, None, b""))
+        sender.send(rgb_bytes((1, 1, 1)))              # streams anyway
+        assert last_frame() == [(1, 1, 1)]
+        assert sender._snapshot is None
+
+    def test_release_restores_scene_and_resumes_on_next_frame(self):
+        sender, _ = make(leds=2)
+        sender.send(rgb_bytes((9, 9, 9), (9, 9, 9)))
+        udp = FakeSender.by_host["10.0.0.9"]
+        frames = len(udp.frames)
+        sender.release()
+        calls = FakeClient.instances[0].calls
+        assert ("select", "Northern Lights") in calls     # the scene from before the show
+        assert ("state", (("brightness", 80),)) in calls
+        assert len(udp.frames) == frames                   # no blackout
+        sender.release()                                   # second release: nothing to do
+        sender.send(rgb_bytes((5, 5, 5), (5, 5, 5)))       # the next song takes over again
+        assert calls[-1] == ("extControl", "v2")
+        assert last_frame() == [(5, 5, 5)] * 2
+
+    def test_close_after_release_does_not_black_out(self):
+        sender, _ = make(leds=1)
+        sender.send(rgb_bytes((9, 9, 9)))
+        udp = FakeSender.by_host["10.0.0.9"]
+        sender.release()
+        frames = len(udp.frames)
+        sender.close()
+        assert len(udp.frames) == frames
+        assert udp.closed
+
+    def test_release_without_scene_blacks_out(self, monkeypatch):
+        sender, _ = make(leds=1)
+        monkeypatch.setattr(FakeClient, "info", lambda self: nl.Response(500, None, b""))
+        sender.send(rgb_bytes((9, 9, 9)))
+        sender.release()
+        assert last_frame() == [(0, 0, 0)]
+
+    def test_release_errors_are_logged_not_raised(self):
+        sender, _ = make(leds=1)
+        sender.send(rgb_bytes((9, 9, 9)))
+        FakeClient.instances[0].fail = "unreachable"
+        sender.release()
 
     def test_close_before_any_frame(self):
         sender, _ = make()
@@ -407,6 +452,25 @@ class TestLedClasses:
         led.all_leds_on()
         assert last_frame()[:2] == [(0, 255, 0), (255, 0, 0)]
 
+    def test_strip_and_matrix_release_hand_back_the_scene(self, config_dir):
+        for extra in ({}, {"led_configuration": "MATRIX", "matrix_width": "2",
+                           "matrix_height": "2", "matrix_pattern_type": "CBARS"}):
+            FakeClient.instances = []
+            led = led_module.Led(led_config(config_dir, **extra))
+            led.all_leds_on()
+            led.release()
+            assert ("select", "Northern Lights") in FakeClient.instances[0].calls
+
+    def test_sacn_release_turns_the_strip_off(self, config_dir):
+        cfg = led_config(config_dir, led_connection="SACN", sacn_address="10.0.0.5")
+        led = led_module.Led(cfg)
+        sent = []
+        led.sender.send = sent.append
+        led.led._send = sent.append
+        led.all_leds_on()
+        led.release()
+        assert set(sent[-1]) == {0}
+
     def test_multiprocess_proxy_exposes_close(self, config_dir):
         """led_multiprocess proxies expose the public methods, close included."""
         from multiprocessing.managers import public_methods
@@ -537,3 +601,60 @@ class TestApi:
         (config_dir / "overrides.cfg").write_text("[configs]\nled_config = nl.cfg\n")
         text = "[led]\nled_connection = NANOLEAF\n[nanoleaf]\nhost = h\nbogus = 1\n"
         assert cf.validate(str(config_dir), "nl.cfg", text) == ["Unknown key 'bogus' in [nanoleaf]"]
+
+
+# ---------------------------------------------------------------------------
+# pre/postshow ([lightshow] prepostshow_leds) through the real output chain
+# ---------------------------------------------------------------------------
+
+class TestPrePostShowChain:
+    def _hc(self, monkeypatch, outputs, channels=3):
+        cm = SimpleNamespace(hardware=SimpleNamespace(physical_gpio_len=channels,
+                                                      gpio_len=channels))
+        monkeypatch.setattr(hardware_controller, "cm", cm)
+        hc = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        hc.server = False
+        hc.channels = [SimpleNamespace(set_action=lambda *a: None) for _ in range(channels)]
+        hc.outputs = outputs
+        hc.network = SimpleNamespace(unset_playing=lambda: None,
+                                     close_connection=lambda: None)
+        hc.set_pins_as_inputs = lambda: None
+        return hc
+
+    def test_mirror_ignores_update_throttle(self, config_dir, monkeypatch):
+        """Mirror sends a frame per change; a throttled LED must not drop one."""
+        cfg = led_config(config_dir, led_channel_configuration="MIRROR", per_channel="1",
+                         pattern_type="FULL", pattern_color_map="MONO",
+                         update_throttle="1", nanoleaf={"host": "10.0.0.9", "token": "t",
+                                                        "leds": "7"})
+        led = led_module.Led(cfg)
+        hc = self._hc(monkeypatch, [LedOutput(led, "MIRROR", 7, 7)], channels=7)
+        hc.set_prepostshow_leds("mirror")
+        # throttle 1 skips every other draw: the third change would be lost
+        hc.set_light(0, False, 1.0)
+        hc.set_light(2, False, 1.0)
+        hc.set_light(2, False, 0.0)
+        white, off = (255, 255, 255), (0, 0, 0)
+        assert last_frame() == [white] + [off] * 6
+
+    def test_restore_then_clean_up_keeps_the_scene(self, config_dir, monkeypatch):
+        cfg = led_config(config_dir, led_channel_configuration="MIRROR", per_channel="1",
+                         pattern_type="FULL", pattern_color_map="MONO")
+        out = ThreadedOutput(LedOutput(led_module.Led(cfg), "MIRROR", 7, 7))
+        hc = self._hc(monkeypatch, [out], channels=7)
+        out.start()
+        hc.write_outputs(np.ones(7))                      # the song's last frame
+        assert out.flush(timeout=2)
+        hc.set_prepostshow_leds("restore")                # postshow starts
+        assert out.flush(timeout=2)
+        client = FakeClient.instances[0]
+        udp = FakeSender.by_host["10.0.0.9"]
+        calls, frames = len(client.calls), len(udp.frames)
+        assert ("select", "Northern Lights") in client.calls
+        hc.set_light(0, True, 0.0)                        # the postshow script runs
+        hc.turn_on_lights(True)
+        hc.clean_up()                                     # play_song's clean-up
+        hc.write_outputs(np.zeros(7))                     # exit_function's lights-off
+        assert len(udp.frames) == frames                  # never blacked out
+        assert ("extControl", "v2") not in client.calls[calls:]
+

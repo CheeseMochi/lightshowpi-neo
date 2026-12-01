@@ -111,6 +111,7 @@ Channel order is: the `gpio_pins` channels, then each EXTEND LED config's channe
 | `preshow_script` | blank | Script to run instead of `preshow_configuration`. |
 | `postshow_configuration` | blank | Same format, run after each song. |
 | `postshow_script` | blank | Script to run instead of `postshow_configuration`. |
+| `prepostshow_leds` | `mirror` | What LED/Nanoleaf lights do during the pre/postshow: `mirror` (follow the pre/postshow's channels, drawn with each LED config's pattern), `restore` (Nanoleaf returns to its own scene until the next song; sACN LEDs go dark; pair it with `[nanoleaf] restore = True`) or `off` (only all-on/all-off transitions, the old behaviour). |
 
 ```ini
 [lightshow]

@@ -373,6 +373,8 @@ class Hardware(object):
             self.set_light(pin, use_always_onoff, 1.0)
 
         self._test_frame(fill=1.0)
+        if self._outputs_held():
+            return
         for output in getattr(self, 'outputs', ()):
             output.all_on()
 
@@ -388,6 +390,8 @@ class Hardware(object):
             self.set_light(pin, use_always_onoff, 0)
 
         self._test_frame(fill=0.0)
+        if self._outputs_held():
+            return
         for output in getattr(self, 'outputs', ()):
             output.all_off()
 
@@ -448,6 +452,43 @@ class Hardware(object):
 
         self.channels[pin].set_action(use_overrides, brightness)
 
+        if self.__dict__.get('_prepostshow_leds') == 'mirror':
+            self._mirror_light(pin, brightness)
+
+    def _mirror_light(self, pin, brightness):
+        """Pre/postshow ``mirror``: send the channel's new level to the outputs."""
+        if not getattr(self, 'outputs', None):
+            return
+        frame = self._test_frame()
+        if 0 <= pin < len(frame):
+            frame[pin] = brightness
+        # a copy: inline outputs may keep the frame; the buffer changes next call
+        frame = frame.copy()
+        for output in self.outputs:
+            output.write_frame_now(frame)
+
+    def set_prepostshow_leds(self, mode):
+        """Set what LED/Nanoleaf outputs do while a pre/postshow runs.
+
+        :param mode: ``mirror`` (outputs follow every set_light, so a
+            pre/postshow script's relay pattern shows on the LEDs too),
+            ``restore`` (hand the lights back to their own scene; Nanoleaf
+            only, other LEDs go dark; turn_on/off_lights then leave the
+            outputs alone), ``off`` (outputs only see turn_on/off_lights, as
+            before) or None (back to the show: outputs get whole frames)
+        """
+        self._prepostshow_leds = mode
+        if mode == 'restore':
+            for output in getattr(self, 'outputs', ()):
+                try:
+                    output.release()
+                except Exception:
+                    logging.exception("could not release output %s", output)
+
+    def _outputs_held(self):
+        """True while outputs are handed back to their own scene (``restore``)."""
+        return self.__dict__.get('_prepostshow_leds') == 'restore'
+
     def set_test_light(self, pin, use_overrides=False, brightness=1.0):
         """Set one channel for a test pattern or the web test mode.
 
@@ -457,8 +498,9 @@ class Hardware(object):
         never writes outputs (they send whole frames with write_outputs).
         """
         self.set_light(pin, use_overrides, brightness)
-        if not getattr(self, 'outputs', None):
-            return
+        if not getattr(self, 'outputs', None) or \
+                self.__dict__.get('_prepostshow_leds') in ('mirror', 'restore'):
+            return      # mirror: set_light already sent it; restore: hands off
         frame = self._test_frame()
         if 0 <= pin < len(frame):
             frame[pin] = brightness

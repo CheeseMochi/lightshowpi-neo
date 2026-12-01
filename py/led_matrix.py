@@ -33,7 +33,8 @@ import numpy
 
 import led_colors as colors
 import led_font
-from led_module import PixelStrip, color_map, describe_sender, make_sender, scale
+from led_module import (PixelStrip, color_map, describe_sender, make_sender,
+                        release_sender, scale)
 
 log = logging.getLogger(__name__)
 
@@ -289,6 +290,10 @@ class SacnMatrixLed(object):
         """Close the transport (sACN socket, Nanoleaf stream). Safe to repeat."""
         self.sender.close()
 
+    def release(self):
+        """Pre/postshow ``restore``: see ``led_module.release_sender``."""
+        release_sender(self)
+
     def all_leds_off(self):
         self.leds = numpy.zeros(self.led_config.led_count)
         self.led.all_off()
@@ -304,6 +309,11 @@ class SacnMatrixLed(object):
         self.update_skip = 0
         self.write_all(self.leds)
 
+
+    def write_now(self, pin_list):
+        """Draw a frame now, ignoring ``update_throttle`` (see led_module)."""
+        self.update_skip = 0
+        self.write_all(pin_list)
     def write(self, pin, color):
         """Set strip pixel ``pin`` to hue ``color`` (0-255) and send."""
         self.led.strip.set(pin, scale(self.color_map[color], color))

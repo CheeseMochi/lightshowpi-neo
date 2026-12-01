@@ -26,11 +26,21 @@ class Output(object):
         """
         raise NotImplementedError
 
+    def write_frame_now(self, levels):
+        """Show one frame that must not be skipped (pre/postshow ``mirror``
+        sends a frame only when a channel changes). Default: write_frame."""
+        self.write_frame(levels)
+
     def all_on(self):
         """Turn the whole output on (used by --state on and test patterns)."""
 
     def all_off(self):
         """Turn the whole output off."""
+
+    def release(self):
+        """Hand the lights back to the device for the pre/postshow
+        (``prepostshow_leds = restore``). Default: turn the output off."""
+        self.all_off()
 
     def close(self):
         """Release resources. Safe to call more than once."""
