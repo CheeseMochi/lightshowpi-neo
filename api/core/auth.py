@@ -452,18 +452,19 @@ def get_current_user(user: dict = Depends(get_authenticated_user)) -> dict:
     return user
 
 
-def require_operator(user: dict = Depends(get_authenticated_user)) -> dict:
+def require_operator(request: Request, user: dict = Depends(get_authenticated_user)) -> dict:
     """
     Dependency: the current user, who must be an admin or an operator (403 otherwise).
 
-    Not audited here (unlike require_admin): routes that change state record
-    their own events.
+    Like require_admin, changes (POST/PUT/PATCH/DELETE) are recorded in the
+    event log as ``api_action``.
 
     Returns:
         dict: ``{"username", "id", "role"}``
     """
     if user.get("role") not in (ROLE_ADMIN, ROLE_OPERATOR):
         raise _forbidden()
+    record_api_action(request, user)
     return user
 
 

@@ -521,7 +521,7 @@ class TestRoles:
         stubs = [buttons.get_button_manager, devices.get_store, schedules.get_scheduler,
                  test_mode.get_test_mode]
         for dep in stubs:
-            main.app.dependency_overrides[dep] = MagicMock
+            main.app.dependency_overrides[dep] = lambda: MagicMock()
         try:
             self.assert_operator_denied(client, operator)
         finally:
