@@ -5,6 +5,9 @@ import '../styles/Devices.css';
 
 const REFRESH_MS = 15000;
 
+// Pi roles that play another Pi's show (api/core/config.py CLIENT_MODES)
+const CLIENT_ROLES = ['client', 'sacn_client'];
+
 const GROUPS = [
   { kind: 'pi', title: 'Pis' },
   { kind: 'output', title: 'Outputs' },
@@ -110,7 +113,10 @@ function DeviceRow({ device, onSave, onDelete, onToggle, test }) {
               <span>{device.address}{device.port ? `:${device.port}` : ''}</span>
             )}
             {device.kind !== 'relay' && (
-              <span title={device.last_checked || ''}>seen {ago(device.last_seen)}</span>
+              <span title={device.last_checked ? `last checked ${ago(device.last_checked)}` : ''}>
+                {CLIENT_ROLES.includes((device.role || '').toLowerCase()) ? 'last heard' : 'seen'}{' '}
+                {ago(device.last_seen)}
+              </span>
             )}
             {device.last_ok === false && device.enabled && (
               <span className="device-error">{device.last_error}</span>

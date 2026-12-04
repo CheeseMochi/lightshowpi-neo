@@ -13,6 +13,12 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   hosting a client gets an operator account
   (`python -m api.manage create-user <name> --role operator`). See
   [the lightshow doctor](docs/troubleshooting.md#client-pi-the-lightshow-doctor).
+- **A web page for the client box**: open `http://<client>.local:8000` on a
+  phone and log in to see a green, amber or red banner, what needs a look,
+  which lights are on, and big buttons to restart the lights program, test
+  the lights or restart the box. Admins open the same page for any client from
+  **Clients** in the server's dashboard. See
+  [The client box page](docs/howto/client-box.md).
 - **Repeating colour groups along a strip**: `pattern_type = GROUP` repeats a
   short group of coloured lights (say red, white, green) all the way along an
   LED strip or Nanoleaf set, so every stretch of a whole-house strip shows the
