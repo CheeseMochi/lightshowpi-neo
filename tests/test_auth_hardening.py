@@ -2,6 +2,7 @@
 password change, CORS and the route auth audit."""
 
 import logging
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -146,7 +147,7 @@ KNOWN_PROTECTED = {"/api/lightshow/status", "/api/lightshow/start", "/api/schedu
                    "/api/songs", "/api/songs/{index}/settings",
                    "/api/config/files", "/api/config/files/{name}", "/api/config/effective",
                    "/api/devices", "/api/devices/status", "/api/devices/heartbeat",
-                   "/api/layout"}
+                   "/api/layout", "/api/auth/me"}
 
 
 def operations():
@@ -354,6 +355,224 @@ class TestManageCli:
         rc, _ = self.run(monkeypatch, tmp_path, "admin123")
         assert rc == 1
         assert "published default" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+class TestManageRoles:
+
+    def db_path(self, tmp_path):
+        return str(tmp_path / "cli.db")
+
+    def create(self, monkeypatch, tmp_path, name, role, password=GOOD_PASSWORD):
+        import io
+        from api import manage
+        monkeypatch.setattr("sys.stdin", io.StringIO(password + "\n"))
+        return manage.main(["create-user", name, "--role", role, "--password-stdin",
+                            "--db", self.db_path(tmp_path)])
+
+    def test_create_operator_then_promote(self, monkeypatch, tmp_path, capsys):
+        from api import manage
+        assert self.create(monkeypatch, tmp_path, "elf", "operator") == 0
+        db = Database(self.db_path(tmp_path))
+        user = AuthManager(db).authenticate_user("elf", GOOD_PASSWORD)
+        assert user["role"] == "operator"
+        assert manage.main(["set-role", "elf", "admin", "--db", self.db_path(tmp_path)]) == 0
+        assert AuthManager(db).get_user("elf")["role"] == "admin"
+        capsys.readouterr()
+        assert manage.main(["list-users", "--db", self.db_path(tmp_path)]) == 0
+        assert "elf\tadmin" in capsys.readouterr().out
+
+    def test_create_existing_user_fails(self, monkeypatch, tmp_path, capsys):
+        assert self.create(monkeypatch, tmp_path, "elf", "operator") == 0
+        assert self.create(monkeypatch, tmp_path, "elf", "operator") == 1
+        assert "already exists" in capsys.readouterr().err
+
+    def test_create_rejects_default_password(self, monkeypatch, tmp_path, capsys):
+        assert self.create(monkeypatch, tmp_path, "elf", "operator", "admin123") == 1
+        assert "published default" in capsys.readouterr().err
+
+    def test_unknown_role_is_rejected(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            self.create(monkeypatch, tmp_path, "elf", "superuser")
+
+    def test_set_role_unknown_user(self, tmp_path, capsys):
+        from api import manage
+        assert manage.main(["set-role", "ghost", "operator", "--db", self.db_path(tmp_path)]) == 1
+        assert "No user" in capsys.readouterr().err
+
+    def test_set_password_creates_admin(self, monkeypatch, tmp_path):
+        import io
+        from api import manage
+        monkeypatch.setattr("sys.stdin", io.StringIO(GOOD_PASSWORD + "\n"))
+        assert manage.main(["set-password", "boss", "--stdin", "--db", self.db_path(tmp_path)]) == 0
+        assert AuthManager(Database(self.db_path(tmp_path))).get_user("boss")["role"] == "admin"
+
+
+# ---------------------------------------------------------------------------
+# Roles: default-deny for operators
+# ---------------------------------------------------------------------------
+
+# Operations an operator may call ("METHOD path"). Every other operation that
+# needs a token must answer an operator with 403. Add routes here (and switch
+# them to require_operator) deliberately.
+OPERATOR_ALLOWED = {
+    "GET /api/auth/me",
+    "POST /api/auth/password",
+}
+
+
+def token_for(username, role=None):
+    claims = {"sub": username}
+    if role:
+        claims["role"] = role
+    return {"Authorization": f"Bearer {AuthManager.create_access_token(claims)}"}
+
+
+def protected_operations():
+    return [(method, path) for method, path, op in operations() if op.get("security")]
+
+
+@pytest.fixture
+def operator(client, auth_manager):
+    auth_manager.create_user("elf", GOOD_PASSWORD, role="operator")
+    return token_for("elf", "operator")
+
+
+@pytest.mark.unit
+class TestRoleMigration:
+
+    def test_old_users_table_gets_role_and_users_stay_admin(self, tmp_path):
+        import sqlite3
+        from api.core.database import init_database
+        path = str(tmp_path / "old.db")
+        conn = sqlite3.connect(path)
+        conn.execute("""CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL, allowed_ips TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("INSERT INTO users (username, password_hash) VALUES ('admin', ?)",
+                     (AuthManager.hash_password(GOOD_PASSWORD),))
+        conn.commit()
+        conn.close()
+
+        db = init_database(path)
+        init_database(path)  # a second start is a no-op
+        with db.get_connection() as c:
+            cols = [row[1] for row in c.execute("PRAGMA table_info(users)")]
+        assert cols.count("role") == 1
+        user = AuthManager(db).authenticate_user("admin", GOOD_PASSWORD)
+        assert user["role"] == "admin"
+
+    def test_new_users_default_to_admin(self, auth_manager):
+        auth_manager.create_user("boss", GOOD_PASSWORD)
+        assert auth_manager.get_user("boss")["role"] == "admin"
+
+    def test_unknown_role_is_refused(self, auth_manager):
+        with pytest.raises(ValueError):
+            auth_manager.create_user("x", GOOD_PASSWORD, role="superuser")
+        with pytest.raises(ValueError):
+            auth_manager.set_role("x", "superuser")
+
+
+@pytest.mark.unit
+class TestRoles:
+
+    def test_login_returns_role(self, client, auth_manager):
+        res = login(client)
+        assert res.status_code == 200 and res.json()["role"] == "admin"
+        auth_manager.create_user("elf", GOOD_PASSWORD, role="operator")
+        res = login(client, username="elf")
+        assert res.json()["role"] == "operator"
+        claims = AuthManager.decode_token(res.json()["access_token"])
+        assert claims["sub"] == "elf" and claims["role"] == "operator"
+
+    def test_me(self, client, operator):
+        assert client.get("/api/auth/me", headers=bearer(client)).json() == \
+            {"username": "admin", "role": "admin"}
+        assert client.get("/api/auth/me", headers=operator).json() == \
+            {"username": "elf", "role": "operator"}
+        assert client.get("/api/auth/me").status_code == 401
+
+    def test_admin_token_without_role_claim_still_works(self, client):
+        """Tokens issued before roles (e.g. the button manager's) carry no role."""
+        res = client.get("/api/lightshow/status", headers=token_for("admin"))
+        assert res.status_code == 200
+
+    @pytest.mark.parametrize("path", ["/api/lightshow/status", "/api/events",
+                                      "/api/analytics/summary", "/api/layout", "/api/auth/me"])
+    def test_admin_reaches_routes(self, client, path):
+        assert client.get(path, headers=bearer(client)).status_code == 200
+
+    def test_operator_can_change_own_password(self, client, operator):
+        res = client.post("/api/auth/password", headers=operator,
+                          json={"current_password": GOOD_PASSWORD, "new_password": "candy-cane-99"})
+        assert res.status_code == 204
+        assert login(client, "candy-cane-99", username="elf").status_code == 200
+
+    def test_allowed_set_is_real(self):
+        ops = {f"{m} {p}" for m, p in protected_operations()}
+        assert OPERATOR_ALLOWED <= ops
+
+    def test_operator_is_denied_everything_else(self, client, operator):
+        # Managers that answer 503 without the lifespan get stubs, so each
+        # route reaches its auth dependency; route bodies never run (403 first).
+        from unittest.mock import MagicMock
+        from api.routers import buttons, devices, schedules, test_mode
+        stubs = [buttons.get_button_manager, devices.get_store, schedules.get_scheduler,
+                 test_mode.get_test_mode]
+        for dep in stubs:
+            main.app.dependency_overrides[dep] = lambda: MagicMock()
+        try:
+            self.assert_operator_denied(client, operator)
+        finally:
+            for dep in stubs:
+                main.app.dependency_overrides.pop(dep, None)
+
+    def assert_operator_denied(self, client, operator):
+        ops = protected_operations()
+        assert KNOWN_PROTECTED <= {path for _, path in ops}
+        allowed = []
+        for method, path in ops:
+            if f"{method} {path}" in OPERATOR_ALLOWED:
+                continue
+            url = re.sub(r"\{[^}]+\}", "1", path)
+            res = client.request(method, url, headers=operator)
+            if res.status_code != 403:
+                allowed.append(f"{method} {path} -> {res.status_code}")
+        assert allowed == []
+
+    def test_demotion_applies_on_next_request(self, client, auth_manager):
+        headers = bearer(client)
+        assert client.get("/api/lightshow/status", headers=headers).status_code == 200
+        auth_manager.set_role("admin", "operator")
+        assert client.get("/api/lightshow/status", headers=headers).status_code == 403
+        assert client.get("/api/auth/me", headers=headers).json()["role"] == "operator"
+        auth_manager.set_role("admin", "admin")
+        assert client.get("/api/lightshow/status", headers=headers).status_code == 200
+
+    def test_deleted_user_token_is_401(self, client, database):
+        headers = bearer(client)
+        with database.get_connection() as conn:
+            conn.execute("DELETE FROM users WHERE username = 'admin'")
+        res = client.get("/api/auth/me", headers=headers)
+        assert res.status_code == 401
+
+    def test_require_operator_allows_both_roles(self, client, auth_manager):
+        from fastapi import Depends, FastAPI
+        app = FastAPI()
+
+        @app.get("/op")
+        def op(user: dict = Depends(auth.require_operator)):
+            return user
+
+        auth_manager.create_user("elf", GOOD_PASSWORD, role="operator")
+        c = TestClient(app)
+        assert c.get("/op", headers=token_for("admin")).json()["role"] == "admin"
+        assert c.get("/op", headers=token_for("elf")).json()["role"] == "operator"
+        assert c.get("/op").status_code == 401
+        with auth_manager.db.get_connection() as conn:  # an unknown role in the DB
+            conn.execute("UPDATE users SET role = 'guest' WHERE username = 'elf'")
+        assert c.get("/op", headers=token_for("elf")).status_code == 403
 
 
 @pytest.mark.unit

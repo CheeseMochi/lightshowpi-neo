@@ -25,8 +25,8 @@ from api.core.database import init_database
 from api.core.config import APIConfig, get_api_config
 from api.core.frontend import add_frontend_routes, index_response, resolve_dist_dir
 from api.core.auth import (
-    AuthManager, configure_secret_key, dev_mode, ensure_admin_user, get_current_user,
-    password_problem, record_api_action,
+    AuthManager, configure_secret_key, dev_mode, ensure_admin_user, get_authenticated_user,
+    password_problem, record_api_action, set_user_db_provider,
 )
 import event_log
 from fastapi.concurrency import run_in_threadpool
@@ -34,7 +34,7 @@ from fastapi.concurrency import run_in_threadpool
 from api.core import turnstile
 from api.core.rate_limit import RateLimiter, client_ip, is_tunnel_request
 from api.models.schemas import (
-    UserLogin, AuthConfig, PasswordChange, Token, SystemHealth, LightshowState
+    UserLogin, AuthConfig, CurrentUser, PasswordChange, Token, SystemHealth, LightshowState
 )
 from api.routers import lightshow, schedules, buttons, test_mode, public, events
 from api.routers import config_files, devices, layout, songs
@@ -262,6 +262,11 @@ def get_db():
     return db
 
 
+# The auth dependencies load the user's role from this module's db, read per
+# request so that tests swapping main.db are honoured.
+set_user_db_provider(lambda: db)
+
+
 # Dependency to get auth manager
 def get_auth_manager(database = Depends(get_db)):
     """Dependency for getting auth manager."""
@@ -351,12 +356,19 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Create access token
+    # Create access token. The role claim is informational: requests re-read
+    # the role from the database, so a demotion applies straight away.
     access_token = auth_mgr.create_access_token(
-        data={"sub": user['username'], "user_id": user['id']}
+        data={"sub": user['username'], "user_id": user['id'], "role": user['role']}
     )
 
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {"access_token": access_token, "token_type": "bearer", "role": user['role']}
+
+
+@app.get("/api/auth/me", response_model=CurrentUser, tags=["Authentication"])
+async def me(current_user: dict = Depends(get_authenticated_user)):
+    """The logged-in user's name and role (``admin`` or ``operator``)."""
+    return {"username": current_user["username"], "role": current_user["role"]}
 
 
 @app.post("/api/auth/password", status_code=status.HTTP_204_NO_CONTENT,
@@ -364,11 +376,11 @@ async def login(
 async def change_password(
     body: PasswordChange,
     request: Request,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(get_authenticated_user),
     auth_mgr: AuthManager = Depends(get_auth_manager)
 ):
     """
-    Change the logged-in user's password.
+    Change the logged-in user's password (any role).
 
     Requires the current password. Existing tokens stay valid until they expire
     (24 hours). If the button manager logs in with this account, update

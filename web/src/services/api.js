@@ -132,6 +132,11 @@ export const auth = {
     return apiRequest('/auth/config', { skipAuth: true, cache: 'no-store' });
   },
 
+  /** The logged-in user: { username, role } (role is 'admin' or 'operator'). */
+  async me() {
+    return apiRequest('/auth/me', { cache: 'no-store' });
+  },
+
   logout() {
     clearAuthToken();
   },

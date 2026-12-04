@@ -87,5 +87,6 @@ The web UI's config editor also keeps the last 20 versions of each config file i
 
 - The API listens on all interfaces (`0.0.0.0:8000`). Keep it on your LAN, or put it behind the Cloudflare tunnel and Access login (see [deploy/README.md](../deploy/README.md)). Never port-forward 8000 to the internet.
 - Change the admin password in the web UI (**Password**), or run `python -m api.manage set-password admin`. Then update `/etc/lightshowpi/buttons.env`.
+- Give helpers an operator account instead of the admin password: `python -m api.manage create-user <name> --role operator`. Operators are denied every admin route (403). `python -m api.manage list-users` shows who has which role; `set-role <name> operator` demotes someone straight away.
 - Failed logins are rate-limited (5 per minute per IP).
 - `overrides.cfg`, `data/*.db` and `/etc/lightshowpi/*.env` contain secrets. Don't commit or share them.
