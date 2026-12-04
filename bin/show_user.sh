@@ -81,6 +81,19 @@ _lsp_ancestors() {
 }
 LSP_PROTECTED=$(_lsp_ancestors)
 
+# True for the API: `uvicorn api.main:app` (systemd unit), `python -m api.main`
+# and bin/start_api.sh's sudo/bash wrapper around it. The wrapper's command
+# line holds the repo path and the conda env name (lightshowpi-neo), so the
+# stop scripts' `pgrep -f lightshowpi` sweep used to kill it, and sudo passed
+# the SIGTERM on to the API. Show stop scripts skip it (stop_lightshow_server
+# stops the API on purpose and doesn't).
+lsp_is_api() {
+    local cmd
+    cmd=$(ps -o args= -p "$1" 2>/dev/null) || return 1
+    case "$cmd" in *api.main*) return 0 ;; esac
+    return 1
+}
+
 # True for a PID a stop script must not kill (see _lsp_ancestors)
 lsp_protected() {
     case "$LSP_PROTECTED" in *" $1 "*) return 0 ;; esac

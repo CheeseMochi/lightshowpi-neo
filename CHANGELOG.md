@@ -17,6 +17,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   node_exporter's textfile collector. Optional `silence_blackout_s` turns the
   client's channels off after N seconds without frames (0 = off, relays hold
   their last state as before).
+- **Client show under systemd, with a supervisor**: Ansible installs
+  `lightshowpi-client.service` on client Pis. It has `Restart=always` and
+  cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
+  enables the unit and drops the `@reboot` cron start; the default, `cron`,
+  changes nothing. A polkit rule lets the show user restart only that unit and
+  reboot the Pi, so the API needs no sudo. Client Pis also get Wi-Fi power save
+  off and the hardware watchdog (`RuntimeWatchdogSec=15`). The new
+  `api/services/client_supervisor.py` (not wired in yet) tells whether the show
+  is managed by the unit, adopted from cron, duplicated or stopped. It restarts
+  the show through systemd or the scripts, and its optional watchdog
+  (`[client] supervise`) restarts a stopped or hung show, at most 3 times in
+  10 minutes. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
+  `[client] client_key`.
+- `bin/stop_lightshow_client` now stops `lightshowpi-client.service` before
+  killing the show, which systemd would otherwise start again. It also spares
+  the API: its `pgrep -f lightshowpi` sweep used to kill the
+  `bin/start_api.sh` wrapper, and with it the API.
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.

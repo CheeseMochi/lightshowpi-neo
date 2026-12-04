@@ -14,6 +14,9 @@
 # special_time (reboot, daily, ...) instead of minute/hour/day/month/weekday,
 # e.g. a client that listens from boot:
 #     - {name: client at boot, special_time: reboot, job: "sleep 30; bin/start_lightshow_client"}
+# With lsp_client_boot: systemd (group_vars/all) that @reboot
+# start_lightshow_client entry is removed instead: lightshowpi-client.service
+# starts the client.
 show_schedule_entries: []
 
 # false removes every entry listed in show_schedule_entries (e.g. on a rollback box)

@@ -28,6 +28,16 @@
       deploy/ansible/group_vars/all/secrets.yml (see secrets.example.yml).
     quiet: true
 
+- name: Check the client key (written unquoted to api.env)
+  ansible.builtin.assert:
+    that:
+      - lsp_client_key is not search('[\s"\x27\\\\]')
+    fail_msg: >-
+      vault_lsp_client_key / vault_lsp_client_keys must not contain spaces,
+      quotes or backslashes (see secrets.example.yml).
+    quiet: true
+  when: "'client' in group_names"
+
 - name: Create /etc/lightshowpi
   ansible.builtin.file:
     path: /etc/lightshowpi
@@ -140,3 +150,14 @@
     name: lightshowpi-buttons.service
     enabled: "{{ lsp_enable_buttons | bool }}"
     state: "{{ 'started' if lsp_enable_buttons | bool else 'stopped' }}"
+
+# --- Client hosts: show unit, polkit, Wi-Fi, watchdog -----------------------
+
+# apply: tasks in a dynamic include don't inherit the role's tags, and
+# `make deploy` runs with --tags lightshowpi
+- name: Client host setup
+  ansible.builtin.include_tasks:
+    file: client.yml
+    apply:
+      tags: [lightshowpi]
+  when: "'client' in group_names"

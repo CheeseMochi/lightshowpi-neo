@@ -61,6 +61,52 @@ What runs where:
 | server, client | base, conda_env, lightshowpi |
 | bench  | base, gh_runner (its runner labels are `self-hosted, Linux, ARM64, pi-bench`; lightshow crontab entries are commented out) |
 
+## Client Pis
+
+Hosts in the `client` group get the following (toggles in `group_vars/client/main.yml`):
+
+- `lightshowpi-client.service`, which runs the client show in the foreground with `Restart=always`
+  and turns the lights off and releases the GPIO before and after.
+- A polkit rule, `/etc/polkit-1/rules.d/50-lightshowpi.rules` (`lsp_client_polkit`). It lets
+  `lsp_user`, the API's user, start, stop and restart that one unit and reboot the Pi, with no sudo.
+- Wi-Fi power save turned off with a NetworkManager drop-in (`lsp_wifi_powersave_off`).
+- The hardware watchdog (`lsp_hw_watchdog`): `dtparam=watchdog=on` and systemd
+  `RuntimeWatchdogSec=15`. **Reboot once** after the first run to turn it on.
+
+**Boot path.** `lsp_client_boot: cron` is the default and changes nothing: the `@reboot` cron entry
+starts the show, and the unit is installed but disabled. To move a client to systemd, set the
+variable on the host in `inventory.yml` and deploy:
+
+```yaml
+        piclient:
+          lsp_client_boot: systemd
+```
+
+```bash
+make deploy HOST=piclient        # lightshowpi role + show schedule; removes the @reboot start entry
+```
+
+The run stops the cron-started show and then starts the unit. To go back, set `cron` and deploy
+again; the unit then stays disabled and the cron entry returns, both from the next boot.
+
+**Client API.** `lsp_enable_api` stays `false` on clients. Turn it on per host
+(`lsp_enable_api: true`) only once the API's client mode is deployed; without it, the API's
+scheduler could start a second show. The server reaches a client's API with a key from the vault
+(`vault_lsp_client_keys` or `vault_lsp_client_key`, see `secrets.example.yml`). It is written to
+`/etc/lightshowpi/api.env` as `LSP_CLIENT_KEY`.
+
+**Check on the Pi:**
+
+```bash
+pkaction --version                         # 0.106+ (bookworm: 122); older polkit ignores .rules files
+systemctl status lightshowpi-client.service
+sudo -u <lsp_user> systemctl --no-ask-password restart lightshowpi-client.service   # no prompt, exit 0
+sudo -u <lsp_user> systemctl --no-ask-password restart ssh.service                  # must be refused
+crontab -l -u <lsp_user> | grep start_lightshow_client    # present for cron, gone for systemd
+iw dev wlan0 get power_save                # Power save: off
+cat /sys/class/watchdog/watchdog0/timeout  # 15 after a reboot
+```
+
 ## Cloud public page (optional)
 
 Visitors on the street open the Home page from Cloudflare instead of the Pi. The Pi's API pushes
