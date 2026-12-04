@@ -16,9 +16,9 @@ node_exporter_systemd_unit_include: "(lightshowpi|cloudflared|ssh).*"
 node_exporter_extra_args: []
 
 # Raspberry Pi throttle/undervoltage bits from `vcgencmd get_throttled`,
-# written to rpi_throttled.prom every rpi_throttled_interval. Hosts without
+# written to rpi_throttled.prom every node_exporter_throttled_interval. Hosts without
 # vcgencmd write nothing.
-rpi_throttled_enabled: true
-rpi_throttled_interval: 30s
+node_exporter_throttled_enabled: true
+node_exporter_throttled_interval: 30s
 # Runs as the node_exporter user, with the video group for /dev/vchiq
-rpi_throttled_user: prometheus
+node_exporter_throttled_user: prometheus

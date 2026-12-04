@@ -83,8 +83,10 @@
     group: grafana
     mode: "0640"
   no_log: true
-  register: grafana_env
-  notify: Restart grafana-server
+  notify:
+    - Restart grafana-server
+    - Wait for Grafana to listen
+    - Apply the Grafana admin password
 
 - name: Create the grafana-server drop-in directory
   ansible.builtin.file:
@@ -175,6 +177,7 @@
   when: grafana_ntfy_topic | length == 0
   notify: Restart grafana-server
 
+# Restarts Grafana, then (if the env file changed) applies the admin password
 - name: Flush metrics_server handlers
   ansible.builtin.meta: flush_handlers
 
@@ -183,34 +186,3 @@
     name: grafana-server.service
     enabled: true
     state: started
-
-- name: Wait for Grafana to listen
-  ansible.builtin.wait_for:
-    port: "{{ grafana_http_port }}"
-    timeout: 120
-  when: grafana_env is changed
-
-# GF_SECURITY_ADMIN_PASSWORD only applies when Grafana creates its database,
-# so a changed password is pushed with the CLI (as the grafana user, so the
-# database keeps its owner).
-- name: Apply the Grafana admin password
-  become: true
-  become_user: grafana
-  ansible.builtin.command:
-    argv:
-      - grafana
-      - cli
-      - --homepath
-      - /usr/share/grafana
-      - --config
-      - /etc/grafana/grafana.ini
-      # The package passes the data path on the server's command line, not in
-      # grafana.ini; without this the CLI would use /usr/share/grafana/data.
-      - --configOverrides
-      - cfg:default.paths.data=/var/lib/grafana
-      - admin
-      - reset-admin-password
-      - "{{ grafana_admin_password }}"
-  no_log: true
-  changed_when: true
-  when: grafana_env is changed

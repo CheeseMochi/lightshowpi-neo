@@ -5,7 +5,7 @@ Documentation=https://github.com/CheeseMochi/lightshowpi-neo/blob/main/docs/moni
 
 [Service]
 Type=oneshot
-User={{ rpi_throttled_user }}
+User={{ node_exporter_throttled_user }}
 # video: vcgencmd needs /dev/vchiq (/dev/vcio on a Pi 5).
 # The textfile group lets it write into the setgid textfile directory.
 SupplementaryGroups=video {{ node_exporter_textfile_group_resolved }}

@@ -24,6 +24,7 @@ METRICS = ROLES / "metrics_server"
 DASHBOARD = METRICS / "files" / "dashboards" / "lightshowpi-fleet.json"
 DATASOURCE = METRICS / "files" / "provisioning" / "datasource.yml"
 RULES = METRICS / "files" / "provisioning" / "alert-rules.yml"
+METRICS_VARS = ROLES.parent / "group_vars" / "metrics" / "main.yml"
 
 
 def _load_yaml(path):
@@ -57,7 +58,7 @@ def _all_panels(dashboard):
 
 
 def test_datasource_uid_matches_role_default():
-    defaults = _load_yaml(METRICS / "defaults" / "main.yml")
+    defaults = _load_yaml(METRICS_VARS)
     assert defaults["grafana_datasource_uid"] == _datasource_uid()
 
 
@@ -163,7 +164,7 @@ def test_ntfy_contact_point_uses_the_grafana_template():
 
 
 def test_scrape_config_lists_each_pi_once_with_role_labels():
-    defaults = _load_yaml(METRICS / "defaults" / "main.yml")
+    defaults = _load_yaml(METRICS_VARS)
     groups = {
         "show": ["piserver-neo"],
         "server": ["piserver-neo", "pibench-server"],
@@ -217,6 +218,29 @@ def test_scrape_config_with_no_hosts_is_still_valid_yaml():
 
 
 # --- node_exporter ---------------------------------------------------------------
+
+
+def _textfile_group(override, passwd, group, lsp_user="scroce"):
+    """Evaluate the role's set_fact expression with plain Jinja (dict2items stubbed)."""
+    tasks = _load_yaml(NODE / "tasks" / "main.yml")
+    task = next(t for t in tasks if "ansible.builtin.set_fact" in t)
+    expression = task["ansible.builtin.set_fact"]["node_exporter_textfile_group_resolved"]
+    env = jinja2.Environment()
+    env.filters["dict2items"] = lambda d: [{"key": k, "value": v} for k, v in d.items()]
+    return env.from_string(expression).render(
+        node_exporter_textfile_group=override,
+        lsp_user=lsp_user,
+        ansible_facts={"getent_passwd": passwd, "getent_group": group},
+    )
+
+
+def test_textfile_group_is_the_show_users_primary_group():
+    # getent passwd: [password, uid, gid, gecos, home, shell]; group: [password, gid, members]
+    passwd = {"scroce": ["x", "1000", "1001", "", "/home/scroce", "/bin/bash"]}
+    group = {"scroce": ["x", "1000", ""], "staff": ["x", "1001", ""], "video": ["x", "44", "scroce"]}
+    assert _textfile_group("", passwd, group) == "staff"
+    assert _textfile_group("lsp", passwd, group) == "lsp"
+    assert _textfile_group("", {}, group) == "root"
 
 
 def test_node_exporter_args_enable_the_extra_collectors():

@@ -1,6 +1,6 @@
 ---
-# Metrics host (Prometheus + Grafana, roles/metrics_server). Secrets live in
-# group_vars/all/secrets.yml (git-ignored, see secrets.example.yml).
+# Metrics host: Prometheus + Grafana (roles/metrics_server, docs/monitoring.md).
+# Secrets live in group_vars/all/secrets.yml (git-ignored, see secrets.example.yml).
 
 # Grafana `admin` password. Required; Grafana only reads it on its first start,
 # so the role also resets it whenever it changes.
@@ -9,3 +9,24 @@ grafana_admin_password: "{{ vault_grafana_admin_password | default('') }}"
 # ntfy topic for alert notifications on your phone (anyone who knows the topic
 # can read it, so pick a long random one). Empty = no contact point.
 grafana_ntfy_topic: "{{ vault_grafana_ntfy_topic | default('') }}"
+# Alerts go to "<grafana_ntfy_server>/<topic>?template=grafana"
+grafana_ntfy_server: https://ntfy.sh
+
+# --- Prometheus (Debian package) ---
+prometheus_scrape_interval: 15s
+prometheus_retention_time: 30d
+# Hosts in these groups are scraped on port 9100. The first group a host is in
+# (in this order) becomes its `role` label; `groups` lists them all.
+# Per host, `metrics_scrape_address` in the inventory overrides the scrape
+# address (default: ansible_host, else the inventory name). Use an IP if the
+# metrics host can't resolve .local names.
+prometheus_scrape_groups: [show, bench, client, server]
+
+# --- Grafana (apt.grafana.com) ---
+grafana_keyring_url: https://apt.grafana.com/gpg-full.key
+grafana_repo_uri: https://apt.grafana.com
+grafana_http_port: 3000
+# Must match the uid in roles/metrics_server/files/provisioning/datasource.yml
+# and the dashboard JSON (tests/test_monitoring_deploy.py checks this)
+grafana_datasource_uid: lsp-prometheus
+grafana_dashboards_dir: /etc/grafana/dashboards/lightshowpi

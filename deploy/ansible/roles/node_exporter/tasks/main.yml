@@ -64,7 +64,7 @@
     owner: root
     group: root
     mode: "0755"
-  when: rpi_throttled_enabled | bool
+  when: node_exporter_throttled_enabled | bool
 
 - name: Install the rpi-throttled service and timer
   ansible.builtin.template:
@@ -76,7 +76,7 @@
   loop:
     - rpi-throttled.service
     - rpi-throttled.timer
-  when: rpi_throttled_enabled | bool
+  when: node_exporter_throttled_enabled | bool
   notify: Reload systemd for node_exporter
 
 - name: Flush node_exporter handlers
@@ -87,4 +87,4 @@
     name: rpi-throttled.timer
     enabled: true
     state: started
-  when: rpi_throttled_enabled | bool
+  when: node_exporter_throttled_enabled | bool
