@@ -69,6 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supervise = True`, and every restart, stop, start, reboot and relay test is
   a `client_action` event. New optional `[client] server_host` /
   `server_api_port` tell the doctor where the main show Pi's API is.
+- **Monitoring with Prometheus and Grafana** (Ansible, optional):
+  `make monitoring` installs `prometheus-node-exporter` on every Pi, with the
+  `wifi` and `systemd` collectors (`lightshowpi*`, `cloudflared*`, `ssh*`
+  units only) and a textfile directory
+  (`/var/lib/prometheus/node-exporter`, writable by the show user's group),
+  plus an `rpi-throttled` timer that exports the `vcgencmd get_throttled`
+  bits every 30 s (`rpi_undervoltage_now` etc.). Hosts in a new `metrics`
+  inventory group get Prometheus (30-day retention, targets generated from
+  the inventory) and Grafana with a provisioned "LightShowPi fleet" dashboard
+  (a row per Pi) and alerts for a Pi down, under-voltage, relay mismatch,
+  low disk and a hot CPU, sent to an ntfy topic on your phone. New vault
+  keys `vault_grafana_admin_password` and `vault_grafana_ntfy_topic`. See
+  `docs/monitoring.md`.
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.
