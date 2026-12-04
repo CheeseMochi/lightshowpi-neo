@@ -158,14 +158,16 @@ def channel_state(channels):
       channel hasn't been written yet)
     - ``expected``: logical on/off (light on = True)
     - ``expected_pin``: the GPIO level the show last drove (0/1), for
-      comparing with readback
+      comparing with the raw readback
+    - ``active_low``: the channel's active-low setting
     - ``overrides``: 1-based ``always_on``/``always_off``/``inverted`` lists
     """
-    levels, expected, expected_pin = [], [], []
+    levels, expected, expected_pin, active_lows = [], [], [], []
     overrides = {"always_on": [], "always_off": [], "inverted": []}
     for index, channel in enumerate(channels):
         output = getattr(channel, "last_output", None)
         active_low = bool(getattr(channel, "active_low_mode", False))
+        active_lows.append(active_low)
         if output is None:
             levels.append(None)
             expected.append(None)
@@ -181,8 +183,8 @@ def channel_state(channels):
                           ("inverted", "inverted")):
             if getattr(channel, attr, False) is True:
                 overrides[key].append(index + 1)
-    return {"levels": levels, "expected": expected,
-            "expected_pin": expected_pin, "overrides": overrides}
+    return {"levels": levels, "expected": expected, "expected_pin": expected_pin,
+            "active_low": active_lows, "overrides": overrides}
 
 
 def relay_mismatches(expected_pin, readback):
@@ -220,9 +222,13 @@ def build_status(stats, channels=(), readback=None, running=True,
             log.debug("relay readback failed", exc_info=True)
             pins = None
     state = channel_state(channels) if pins is not None else before
+    logical = None
     if pins is not None:
         pins = [None if (p is None or b != a) else int(p)
                 for p, b, a in zip(pins, before["expected_pin"], state["expected_pin"])]
+        # Same domain as "expected" (1 = light on), allowing for active-low relays
+        logical = [None if p is None else int(bool(p) != low)
+                   for p, low in zip(pins, state["active_low"])]
 
     status = {
         "schema": SCHEMA_VERSION,
@@ -246,7 +252,8 @@ def build_status(stats, channels=(), readback=None, running=True,
         "expected": state["expected"],
         "expected_pin": state["expected_pin"],
         "overrides": state["overrides"],
-        "relay_readback": pins,
+        "relay_readback": logical,
+        "relay_readback_pin": pins,
         "relay_mismatch": relay_mismatches(state["expected_pin"], pins),
     }
     return status
@@ -310,7 +317,8 @@ def render_prometheus(status):
     readback = status.get("relay_readback")
     if readback is not None:
         metric("lightshow_client_channel_readback", "gauge",
-               "GPIO level read back per channel (0/1), compare with expected_pin.",
+               "Light state read back from each relay pin (1 = on, active-low "
+               "allowed for); compare with lightshow_client_channel_expected.",
                [((("channel", i),), v) for i, v in enumerate(readback) if v is not None])
         metric("lightshow_client_relay_mismatch", "gauge",
                "Channels whose GPIO readback differs from the level the show drove.",

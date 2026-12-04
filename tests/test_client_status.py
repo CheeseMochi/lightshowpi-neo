@@ -183,6 +183,36 @@ class TestReadback:
         assert status["relay_readback"] == [1, 1, None]
         assert status["relay_mismatch"] == 1
 
+    def test_active_low_readback_in_logical_domain(self):
+        channels = make_channels(2, active_low=True)
+        channels[0].set_action(False, 1.0)  # light on: pin driven low
+        channels[1].set_action(False, 0.0)  # light off: pin driven high
+        status = client_status.build_status(client_status.ClientStats(), channels,
+                                            readback=lambda: [0, 1])
+        assert status["expected"] == [True, False]
+        assert status["relay_readback"] == [1, 0]  # same domain as expected
+        assert status["relay_readback_pin"] == [0, 1]
+        assert status["relay_mismatch"] == 0
+        _, _, samples = parse_prom(client_status.render_prometheus(status))
+        assert samples['lightshow_client_channel_readback{channel="0"}'] == 1
+        assert samples['lightshow_client_channel_expected{channel="0"}'] == 1
+        assert samples["lightshow_client_relay_mismatch"] == 0
+
+    def test_real_gpio_adapter_readback(self, monkeypatch):
+        import gpio_adapter
+        lgpio = Mock()
+        lgpio.gpio_read.side_effect = lambda handle, bcm: 1 if bcm == 17 else 0
+        monkeypatch.setattr(gpio_adapter, "lgpio", lgpio)
+        monkeypatch.setattr(gpio_adapter, "_chip_handle", 7)
+        monkeypatch.setattr(gpio_adapter, "_translate_pin", lambda pin: pin)
+        monkeypatch.setattr(hardware_controller, "wiringpi", gpio_adapter)
+        hw = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        channels = make_channels(2)
+        channels[0].pin_number, channels[1].pin_number = 17, 70  # 70: expander
+        hw.channels = channels
+        assert hw.read_relay_levels() == [1, None]
+        lgpio.gpio_read.assert_called_once_with(7, 17)
+
     def test_channel_changing_during_read_is_skipped(self):
         channels = make_channels(2)
         for ch in channels:
