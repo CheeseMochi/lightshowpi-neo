@@ -31,12 +31,27 @@
 - name: Check the client key (written unquoted to api.env)
   ansible.builtin.assert:
     that:
-      - lsp_client_key is not search('[\s"\x27\\\\]')
+      - lsp_client_key is not search('[\s"\x27\\\\,=]')
     fail_msg: >-
       vault_lsp_client_key / vault_lsp_client_keys must not contain spaces,
-      quotes or backslashes (see secrets.example.yml).
+      quotes, backslashes, commas or "=" (see secrets.example.yml).
     quiet: true
   when: "'client' in group_names"
+
+- name: Check the client keys the server uses (LSP_CLIENT_KEYS, unquoted in api.env)
+  ansible.builtin.assert:
+    that:
+      - (vault_lsp_client_key | default('')) is not search('[\s"\x27\\\\,=]')
+      - item.key is not search('[\s"\x27\\\\,=]')
+      - (item.value | string) is not search('[\s"\x27\\\\,=]')
+    fail_msg: >-
+      vault_lsp_client_key / vault_lsp_client_keys names and keys must not contain
+      spaces, quotes, backslashes, commas or "=" (see secrets.example.yml).
+    quiet: true
+  loop: "{{ (vault_lsp_client_keys | default({})) | dict2items + [{'key': 'shared', 'value': ''}] }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: lsp_is_client_caller | bool
 
 - name: Create /etc/lightshowpi
   ansible.builtin.file:

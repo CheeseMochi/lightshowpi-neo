@@ -59,6 +59,7 @@ python-multipart>=0.0.18  # File upload support
 jinja2>=3.1.6  # Template engine
 websockets>=12.0  # WebSocket support for real-time updates
 requests>=2.32.4  # HTTP client (button manager -> API)
+httpx>=0.25.0  # Async HTTP client (server -> client Pi API proxy); also FastAPI TestClient
 
 # Authentication & Security
 bcrypt>=4.1.0  # Password hashing
@@ -81,7 +82,6 @@ python-dotenv>=1.0.0  # Environment variable management
 pytest>=7.4.0  # Testing framework
 pytest-cov>=4.1.0  # Test coverage reporting
 pytest-asyncio>=0.21.0  # Async test support
-httpx  # Required by FastAPI TestClient (API endpoint tests)
 black>=26.10.1  # Code formatter
 flake8>=6.1.0  # Linter
 mypy>=1.6.0  # Type checker
