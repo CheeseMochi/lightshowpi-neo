@@ -82,8 +82,7 @@ async def lifespan(app: FastAPI):
 
     Handles startup and shutdown tasks.
     """
-    global db, auth_manager, api_config, lightshow_manager, scheduler_service, button_manager
-    global test_mode_manager, device_monitor, cloud_publisher
+    global db, auth_manager, api_config
 
     # Startup
     log.info("Starting LightShowPi Neo API...")
@@ -110,6 +109,36 @@ async def lifespan(app: FastAPI):
 
     # First run: create admin from $ADMIN_PASSWORD (there is no default password)
     ensure_admin_user(auth_manager, db)
+
+    client_mode = api_config.is_client()
+    if client_mode:
+        # The show runs outside the API on a client (cron or a systemd unit),
+        # so nothing here may start, schedule or stop it
+        log.info("API running in client mode: scheduler/show manager disabled "
+                 f"(networking={api_config.networking_mode()})")
+        config_files.set_config_dir(api_config.cm.config_dir)
+        devices.set_store(DeviceStore(db))
+    else:
+        _start_server_services(app)
+
+    log.info(f"LightShowPi Neo API {API_VERSION} started successfully")
+
+    yield
+
+    # Shutdown
+    log.info("Shutting down LightShowPi Neo API...")
+    if not client_mode:
+        _stop_server_services()
+
+
+def _start_server_services(app: FastAPI) -> None:
+    """
+    Start what only a server or standalone Pi runs: the show manager, the
+    button service, test mode, the scheduler, the device monitor and the
+    cloud publisher.
+    """
+    global lightshow_manager, scheduler_service, button_manager
+    global test_mode_manager, device_monitor, cloud_publisher
 
     # Initialize lightshow manager
     lightshow_manager = LightshowManager(api_config)
@@ -170,12 +199,10 @@ async def lifespan(app: FastAPI):
     # Push the public show data to the cloud page ([api] cloud_url; blank = off)
     cloud_publisher = start_cloud_publisher(api_config, lambda: scheduler_service)
 
-    log.info(f"LightShowPi Neo API {API_VERSION} started successfully")
 
-    yield
-
-    # Shutdown
-    log.info("Shutting down LightShowPi Neo API...")
+def _stop_server_services() -> None:
+    """Stop what _start_server_services started, the show last (never on a client)."""
+    global cloud_publisher
 
     if device_monitor:
         device_monitor.stop()
@@ -237,17 +264,38 @@ if cors_origins:
         allow_headers=["Authorization", "Content-Type"],
     )
 
-# Include routers
-app.include_router(lightshow.router)
-app.include_router(schedules.router)
-app.include_router(buttons.router)
-app.include_router(test_mode.router)
-app.include_router(public.router)
-app.include_router(songs.router)
-app.include_router(config_files.router)
-app.include_router(devices.router)
-app.include_router(layout.router)
-app.include_router(events.router)
+# Routers mounted on a server or standalone Pi, in include order
+SERVER_ROUTERS = [lightshow, schedules, buttons, test_mode, public, songs,
+                  config_files, devices, layout, events]
+# A client Pi plays another Pi's show (started by cron or a systemd unit), so it
+# gets no show control, schedules, songs, buttons, test mode, layout or public
+# page: a smaller surface. Client-only routers go at the end of this list.
+CLIENT_ROUTERS = [config_files, devices, events]
+
+
+def routers_for(client: bool) -> list:
+    """The router modules mounted on a client (True) or a server/standalone Pi."""
+    return list(CLIENT_ROUTERS if client else SERVER_ROUTERS)
+
+
+def mount_routers(target: FastAPI, client: bool) -> None:
+    """Include the routers for this role (before the frontend catch-all)."""
+    for module in routers_for(client):
+        target.include_router(module.router)
+
+
+def load_client_mode() -> bool:
+    """``[network] networking`` is a client mode (read at import, like CORS)."""
+    try:
+        return APIConfig().is_client()
+    except Exception as e:
+        log.warning(f"Could not read [network] networking, assuming server: {e}")
+        return False
+
+
+# Mounted at import for the same reason as CORS; the lifespan re-reads the mode
+CLIENT_MODE = load_client_mode()
+mount_routers(app, CLIENT_MODE)
 
 
 # Dependency to get database
@@ -436,8 +484,22 @@ async def health_check():
         "uptime": time.time() - start_time,
         "lightshow_state": lightshow_state,
         "database_ok": db is not None,
-        "clients_online": count_clients_online(db)
+        "clients_online": count_clients_online(db),
+        **network_role(),
     }
+
+
+def network_role() -> dict:
+    """``role`` (client/server/standalone) and ``networking`` mode for /api/health."""
+    cfg = api_config
+    try:
+        if cfg is None:  # lifespan not run (tests): read the config files
+            cfg = APIConfig()
+        return {"role": cfg.role(), "networking": cfg.networking_mode()}
+    except Exception as e:
+        log.warning(f"Could not read [network] networking: {e}")
+        return {"role": "client" if CLIENT_MODE else "standalone",
+                "networking": "unknown"}
 
 
 # ============================================================================
