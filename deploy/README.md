@@ -95,6 +95,20 @@ scheduler could start a second show. The server reaches a client's API with a ke
 (`vault_lsp_client_keys` or `vault_lsp_client_key`, see `secrets.example.yml`). It is written to
 `/etc/lightshowpi/api.env` as `LSP_CLIENT_KEY`.
 
+On `server` and `show` hosts, the same vault vars are written to `api.env` for the admin proxy
+(`/api/clients`, admin only), which calls each client's API on port 8000:
+
+- `LSP_CLIENT_KEYS=name=key,...`: every `vault_lsp_client_keys` entry, listed under its inventory
+  hostname and, when set, its `ansible_host`. The API matches a name, case-insensitively, against
+  the client device's name, address (the `ip_clients` entry) or short hostname in Devices. If
+  `ip_clients` holds an address that matches neither, rename the device in Devices to the
+  inventory hostname (a config sync keeps the new name).
+- `LSP_CLIENT_KEY`: `vault_lsp_client_key`, used for clients with no entry.
+
+Keys must not contain spaces, quotes, backslashes, commas or `=`; the role checks this.
+Without Ansible, put the same lines in the server's `/etc/lightshowpi/api.env` and restart
+`lightshowpi-api`. `GET /api/clients` shows `has_key` for each client and never the key.
+
 **Check on the Pi:**
 
 ```bash

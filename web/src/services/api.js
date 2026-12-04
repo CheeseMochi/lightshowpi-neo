@@ -346,6 +346,52 @@ export const devices = {
 };
 
 // =============================================================================
+// Client Pis API (admin, server only): proxied to each client's /api/client
+// =============================================================================
+
+const clientPath = (id, path) => `/clients/${encodeURIComponent(id)}/${path}`;
+
+export const clients = {
+  async list() {
+    return apiRequest('/clients', { cache: 'no-store' });
+  },
+
+  async status(id) {
+    return apiRequest(clientPath(id, 'status'), { cache: 'no-store' });
+  },
+
+  async doctor(id) {
+    return apiRequest(clientPath(id, 'doctor'), { cache: 'no-store' });
+  },
+
+  async restartShow(id) {
+    return apiRequest(clientPath(id, 'show/restart'), { method: 'POST' });
+  },
+
+  async stopShow(id) {
+    return apiRequest(clientPath(id, 'show/stop'), { method: 'POST' });
+  },
+
+  async startShow(id) {
+    return apiRequest(clientPath(id, 'show/start'), { method: 'POST' });
+  },
+
+  async reboot(id) {
+    return apiRequest(clientPath(id, 'reboot'), {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true })
+    });
+  },
+
+  async relayTest(id, body) {
+    return apiRequest(clientPath(id, 'relay-test'), {
+      method: 'POST',
+      body: JSON.stringify(body || {})
+    });
+  }
+};
+
+// =============================================================================
 // Test mode API (relay test buttons)
 // =============================================================================
 
