@@ -267,6 +267,16 @@ class TestProxy:
         assert api.post(url, json=[1, 2]).status_code == 422
         assert upstream.requests == []
 
+    def test_empty_upstream_body_passes_status(self, api, seeded, upstream):
+        upstream.handler = lambda r: httpx.Response(204)
+        res = api.post(f"/api/clients/{seeded['piclient']}/show/stop")
+        assert res.status_code == 204 and res.content == b""
+
+    def test_default_client_connects_fast_even_for_relay_test(self):
+        http = clients_mod._default_client(35.0)
+        assert http.timeout.read == 35.0 and http.timeout.connect == 3.0
+        assert clients_mod._default_client(3.0).timeout.connect == 3.0
+
     def test_post_without_body_forwards_no_body(self, api, seeded, upstream):
         res = api.post(f"/api/clients/{seeded['piclient']}/relay-test")
         assert res.status_code == 200

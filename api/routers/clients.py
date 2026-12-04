@@ -27,7 +27,7 @@ from typing import Any, Callable, List, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from api.core.auth import require_admin
@@ -87,8 +87,10 @@ def set_client_factory(factory: Optional[Callable[[float], httpx.AsyncClient]]) 
 
 
 def _default_client(timeout_s: float) -> httpx.AsyncClient:
-    # trust_env=False: LAN calls must not go through an HTTP(S)_PROXY
-    return httpx.AsyncClient(timeout=timeout_s, trust_env=False, follow_redirects=False)
+    # trust_env=False: LAN calls must not go through an HTTP(S)_PROXY. An
+    # offline client fails on connect in DEFAULT_TIMEOUT_S even for a relay test.
+    timeout = httpx.Timeout(timeout_s, connect=min(timeout_s, DEFAULT_TIMEOUT_S))
+    return httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False)
 
 
 def get_config() -> APIConfig:
@@ -190,7 +192,7 @@ async def _read_body(request: Request) -> Optional[Any]:
 
 
 async def proxy(route: ClientRoute, device: dict, key: str,
-                payload: Optional[Any] = None) -> JSONResponse:
+                payload: Optional[Any] = None) -> Response:
     """Forward one allowlisted call to a client Pi's API and pass its answer back."""
     name = device["name"]
     url = httpx.URL(scheme="http", host=device["address"].strip(), port=CLIENT_API_PORT,
@@ -210,8 +212,10 @@ async def proxy(route: ClientRoute, device: dict, key: str,
     if res.status_code == status.HTTP_401_UNAUTHORIZED:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
                             detail=f"Client {name} refused the key (key mismatch)")
+    if not res.content:
+        return Response(status_code=res.status_code)
     try:
-        body = res.json() if res.content else None
+        body = res.json()
     except ValueError:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
                             detail=f"Client {name} sent a non-JSON answer "

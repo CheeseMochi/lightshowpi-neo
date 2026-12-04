@@ -42,15 +42,12 @@
   ansible.builtin.assert:
     that:
       - (vault_lsp_client_key | default('')) is not search('[\s"\x27\\\\,=]')
-      - item.key is not search('[\s"\x27\\\\,=]')
-      - (item.value | string) is not search('[\s"\x27\\\\,=]')
+      - (vault_lsp_client_keys | default({})).keys() | map('string') | select('search', '[\s"\x27\\\\,=]') | list | length == 0
+      - (vault_lsp_client_keys | default({})).values() | map('string') | select('search', '[\s"\x27\\\\,=]') | list | length == 0
     fail_msg: >-
       vault_lsp_client_key / vault_lsp_client_keys names and keys must not contain
       spaces, quotes, backslashes, commas or "=" (see secrets.example.yml).
     quiet: true
-  loop: "{{ (vault_lsp_client_keys | default({})) | dict2items + [{'key': 'shared', 'value': ''}] }}"
-  loop_control:
-    label: "{{ item.key }}"
   when: lsp_is_client_caller | bool
 
 - name: Create /etc/lightshowpi
