@@ -42,6 +42,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules, songs, buttons, test mode, layout and the public page return 404.
   `/api/health` adds `role` (`client`, `server` or `standalone`) and
   `networking`. Server and standalone Pis are unchanged.
+- **Lightshow doctor and client control routes** (client Pis only): new
+  `/api/client/*` routes for the neighbor's operator account, an admin, or
+  the main show Pi with `X-LSP-Client-Key`. `GET status` shows how the show
+  runs plus its status file. `GET doctor` runs plain-English checks: the show
+  process, a frozen show, signal from the main show (red only while the
+  server says it's playing), reaching the server, relays read back vs
+  expected, Wi-Fi signal/drops/power save, undervoltage and throttling, CPU
+  temperature, disk, clock sync, memory and a recent reboot. The checks read
+  node_exporter on localhost:9100 when it runs, else `/proc`, `/sys`,
+  `vcgencmd`, `iw` and `timedatectl`. `POST show/restart|stop|start`,
+  `POST reboot` (`{"confirm": true}`) and `POST relay-test` (stops the show,
+  runs a test pattern for up to 30 s, always starts the show again). The
+  client supervisor is now wired in: its watchdog runs when `[client]
+  supervise = True`, and every restart, stop, start, reboot and relay test is
+  a `client_action` event. New optional `[client] server_host` /
+  `server_api_port` tell the doctor where the main show Pi's API is.
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.
