@@ -285,6 +285,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   second) instead of on every audio chunk.
 
 ### Security
+- **Operator role, default-deny**: users now have a role, `admin` or
+  `operator` (new `users.role` column, added on startup; existing users,
+  including the button manager's `admin`, stay admins). The role is read from
+  the database on every request, so `set-role` and deleting a user take
+  effect on the next request (deleted users get 401). Every existing route is
+  admin-only: operators get 403 everywhere except `GET /api/auth/me` (new:
+  `{username, role}`) and `POST /api/auth/password`. Login responses and
+  tokens include the role. New CLI commands: `python -m api.manage
+  create-user <name> --role operator` (prompts, or `--password-stdin`),
+  `set-role <name> admin|operator` and `list-users`. Routes for operators
+  will use the new `require_operator` dependency.
 - **Cloudflare Turnstile on the admin login** (optional, off by default). With
   `[api] turnstile_site_key` and `turnstile_secret_key` set, logins that come
   through the Cloudflare tunnel (any request carrying Cloudflare's `CF-Connecting-IP` header) must pass

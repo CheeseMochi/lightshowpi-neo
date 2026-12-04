@@ -104,6 +104,13 @@ class Token(BaseModel):
     """JWT token response."""
     access_token: str
     token_type: str = "bearer"
+    role: Optional[str] = None  # admin | operator
+
+
+class CurrentUser(BaseModel):
+    """The logged-in user (GET /api/auth/me)."""
+    username: str
+    role: str  # admin | operator
 
 
 # Client models

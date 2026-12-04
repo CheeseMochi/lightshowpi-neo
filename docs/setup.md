@@ -143,6 +143,8 @@ The show runs fine without the API: CLI, cron and buttons all work standalone. T
 
 Forgot the password? `python -m api.manage set-password admin`. Run it in the env, from the repo root, as the API's user.
 
+To give someone a limited account, create an operator: `python -m api.manage create-user <name> --role operator` (it prompts for the password; `--password-stdin` reads it from stdin). Operators can log in and change their own password; every other route is admin-only for now. `python -m api.manage set-role <name> admin|operator` changes a role (it applies on the user's next request) and `python -m api.manage list-users` lists users and roles. Users from before roles existed are admins.
+
 For development on a laptop, see [Development](#development-on-a-mac).
 
 ## Ansible install (one command from a laptop)
