@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes nothing. A polkit rule lets the show user restart only that unit and
   reboot the Pi, so the API needs no sudo. Client Pis also get Wi-Fi power save
   off and the hardware watchdog (`RuntimeWatchdogSec=15`). The new
-  `api/services/client_supervisor.py` (not wired in yet) tells whether the show
+  `api/services/client_supervisor.py` tells whether the show
   is managed by the unit, adopted from cron, duplicated or stopped. It restarts
   the show through systemd or the scripts, and its optional watchdog
   (`[client] supervise`) restarts a stopped or hung show, at most 3 times in

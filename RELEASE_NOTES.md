@@ -6,6 +6,13 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Lightshow doctor on client Pis**: a client Pi's API answers under
+  `/api/client/` with plain-English health checks (is the show running, is it
+  getting signal from the main show, Wi-Fi, power supply, temperature, relays
+  and more), plus restart, stop, start, a relay test and reboot. The neighbor
+  hosting a client gets an operator account
+  (`python -m api.manage create-user <name> --role operator`). See
+  [the lightshow doctor](docs/troubleshooting.md#client-pi-the-lightshow-doctor).
 - **Repeating colour groups along a strip**: `pattern_type = GROUP` repeats a
   short group of coloured lights (say red, white, green) all the way along an
   LED strip or Nanoleaf set, so every stretch of a whole-house strip shows the

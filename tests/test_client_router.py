@@ -325,6 +325,23 @@ class TestDefaultRelayRunner:
         assert FakeTestMode.instances[0].calls == ["enter", ("all", True), "exit"]
         assert slept == [7]
 
+    def test_real_manager_watchdog_is_stopped(self, monkeypatch):
+        """exit() alone leaves TestModeManager's watchdog thread looping."""
+        from api.services.test_mode_manager import TestModeManager
+        made = []
+
+        def factory(**kw):
+            m = TestModeManager(**kw)
+            monkeypatch.setattr(m, "enter", lambda by=None: m._start_watchdog())
+            monkeypatch.setattr(m, "set_all", lambda on: None)
+            made.append(m)
+            return m
+        client_routes.default_relay_runner("all_off", 1, manager_factory=factory,
+                                           sleep=lambda s: None)
+        m = made[0]
+        m._watchdog.join(timeout=5)
+        assert not m._watchdog.is_alive()
+
     def test_pattern_repeats_until_time_is_up(self):
         ticks = iter([0.0, 3.0, 6.0, 11.0])
         client_routes.default_relay_runner("flash", 10, manager_factory=FakeTestMode,

@@ -252,6 +252,10 @@ def default_relay_runner(pattern: str, seconds: float,
         except Exception:  # noqa: BLE001 - make sure the serve process is gone
             log.exception("Exiting test mode after the relay test failed")
             manager.shutdown()
+        # exit() leaves the manager's watchdog thread running; this manager is done
+        stop = getattr(manager, "_watchdog_stop", None)
+        if stop is not None:
+            stop.set()
 
 
 def run_relay_test(supervisor: ClientSupervisor, pattern: str, seconds: float,
