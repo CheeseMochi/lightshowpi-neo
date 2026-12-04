@@ -215,6 +215,16 @@ class SACNNetworking(object):
             print(f"Warning: Control plane unavailable: {e}")
             self.control_stream = None
 
+    def set_receive_timeout(self, seconds):
+        """Make receive() return None after ``seconds`` without a packet.
+
+        Off by default (the data socket blocks); used for the client silence
+        blackout. A timed-out receive sets ``rx_timed_out``.
+        """
+        self.rx_timed_out = False
+        if self.network_stream is not None:
+            self.network_stream.settimeout(seconds)
+
     def close_connection(self):
         """Close both data and control streams"""
         self.ready = False
@@ -364,6 +374,8 @@ class SACNNetworking(object):
         try:
             data, address = self.network_stream.recvfrom(1144)
         except socket.timeout:
+            # Only with set_receive_timeout() ([client] silence_blackout_s)
+            self.rx_timed_out = True
             return None
         except OSError as e:
             log.error(f"Error receiving sACN packet: {e}")

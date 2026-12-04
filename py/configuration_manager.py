@@ -113,6 +113,7 @@ class Configuration(object):
         self.lightshow = None
         self.audio_processing = None
         self.network = None
+        self.client = None
         self.terminal = None
         self.led = None
         self.configs = None
@@ -123,6 +124,7 @@ class Configuration(object):
         self.set_lightshow()
         self.set_audio_processing()
         self.set_network()
+        self.set_client()
         self.set_terminal()
         self.set_custom_sequences()
         self.set_outputs()
@@ -656,6 +658,41 @@ class Configuration(object):
         ntwrk["channels"] = channels
 
         self.network = Section(ntwrk)
+
+    def _safe_get(self, section, key, getter, default):
+        """Read one value, falling back to ``default`` when the key is
+        missing, empty or malformed (logged), so a bad value never stops the
+        show."""
+        try:
+            raw = self.config.get(section, key, fallback=None)
+        except configparser.Error:
+            return default
+        if raw is None or str(raw).strip() == '':
+            return default
+        try:
+            return getter(section, key)
+        except (ValueError, configparser.Error) as err:
+            log.warning("[%s] %s = %r is invalid (%s); using %r",
+                            section, key, raw, err, default)
+            return default
+
+    def set_client(self):
+        """Client Pi status and silence blackout ([client]); everything off
+        unless set. Older config files without these keys get the defaults."""
+        clnt = dict()
+        clnt["status_enabled"] = self._safe_get(
+            'client', 'status_enabled', self.config.getboolean, False)
+        clnt["status_file"] = self._safe_get(
+            'client', 'status_file', self.config.get,
+            '/dev/shm/lightshowpi/client_status.json').strip()
+        interval = self._safe_get('client', 'status_interval', self.config.getfloat, 1.0)
+        clnt["status_interval"] = interval if interval > 0 else 1.0
+        clnt["metrics_textfile_dir"] = self._safe_get(
+            'client', 'metrics_textfile_dir', self.config.get, '').strip()
+        blackout = self._safe_get('client', 'silence_blackout_s', self.config.getfloat, 0.0)
+        clnt["silence_blackout_s"] = blackout if blackout > 0 else 0.0
+
+        self.client = Section(clnt)
 
     def set_lightshow(self):
         """
