@@ -331,6 +331,10 @@ class SystemHealth(BaseModel):
     lightshow_state: LightshowState
     database_ok: bool
     clients_online: int
+    # This Pi's role: "client" | "server" | "standalone" (networking off)
+    role: str = "standalone"
+    # [network] networking mode (off, server, client, sacn_server, sacn_client, ...)
+    networking: str = "off"
 
 
 class SystemEvent(BaseModel):

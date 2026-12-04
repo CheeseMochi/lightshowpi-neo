@@ -34,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   killing the show, which systemd would otherwise start again. It also spares
   the API: its `pgrep -f lightshowpi` sweep used to kill the
   `bin/start_api.sh` wrapper, and with it the API.
+- **API client mode**: on a client Pi (`[network] networking = client` or
+  `sacn_client`) the API no longer starts the scheduler, show manager, button
+  service, test mode, device monitor or cloud publisher, and never stops the
+  show on shutdown (the client show runs from cron or a systemd unit). It
+  mounts only the config, devices and events routers; show control,
+  schedules, songs, buttons, test mode, layout and the public page return 404.
+  `/api/health` adds `role` (`client`, `server` or `standalone`) and
+  `networking`. Server and standalone Pis are unchanged.
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.

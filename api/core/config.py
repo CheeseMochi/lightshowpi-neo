@@ -17,6 +17,9 @@ from configuration_manager import Configuration
 
 log = logging.getLogger(__name__)
 
+# [network] networking modes in which this Pi is a client of another Pi's show
+CLIENT_MODES = ("client", "sacn_client")
+
 
 class APIConfig:
     """
@@ -130,9 +133,27 @@ class APIConfig:
         Returns:
             bool: True if client mode
         """
-        # [network] networking: off, server, serverjson, client, sacn_server, sacn_client
-        mode = str(getattr(self.cm.network, "networking", "off") or "off").strip().lower()
-        return mode in ("client", "sacn_client")
+        return self.networking_mode() in CLIENT_MODES
+
+    def networking_mode(self) -> str:
+        """
+        The ``[network] networking`` mode, lower-cased (``off`` when unset).
+
+        One of off, server, serverjson, client, sacn_server, sacn_client.
+        """
+        return str(getattr(self.cm.network, "networking", "off") or "off").strip().lower()
+
+    def role(self) -> str:
+        """
+        This Pi's role in a networked show: ``client``, ``server`` or
+        ``standalone`` (networking off).
+        """
+        mode = self.networking_mode()
+        if mode in CLIENT_MODES:
+            return "client"
+        if mode == "off":
+            return "standalone"
+        return "server"
 
     def update_state(self, key: str, value: str):
         """
