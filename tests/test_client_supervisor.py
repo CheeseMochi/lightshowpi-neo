@@ -63,6 +63,7 @@ def show(pid, ppid=1):
 
 def make(fake, clock=None, boot="boot-a", **kw):
     kw.setdefault("supervise", True)
+    kw.setdefault("startup_grace_s", 0.0)
     return ClientSupervisor(repo_dir="/repo", runner=fake.runner, spawner=fake.spawner,
                             clock=clock or Clock(), wall_clock=lambda: 0.0,
                             boot_id=lambda: boot, own_pid=API_PID, **kw)
@@ -369,3 +370,24 @@ def test_api_config_client_settings_from_file(monkeypatch, lsp_home):
     assert cfg.client_supervise is True
     assert cfg.client_status_file == "/tmp/s.json"
     assert cfg.client_key == "from-file"
+
+
+# --- startup grace (cron @reboot starts the show ~30 s after boot) ---------
+
+def test_startup_grace_waits_for_boot_start():
+    fake = FakeSystem()
+    clock = Clock()
+    sup = make(fake, clock=clock, startup_grace_s=120.0)
+    assert sup.tick()["action"] == "grace"
+    clock.t += 121
+    assert sup.tick()["action"] == "restart"
+
+
+def test_startup_grace_not_applied_after_an_action():
+    fake = FakeSystem()
+    clock = Clock()
+    sup = make(fake, clock=clock, startup_grace_s=120.0, grace_s=5.0)
+    sup.stop("manual")
+    sup.start("manual")
+    clock.t += 6
+    assert sup.tick()["action"] == "restart"

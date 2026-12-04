@@ -54,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is managed by the unit, adopted from cron, duplicated or stopped. It restarts
   the show through systemd or the scripts, and its optional watchdog
   (`[client] supervise`) restarts a stopped or hung show, at most 3 times in
-  10 minutes. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
+  10 minutes. It waits 2 minutes after the API starts before starting a
+  stopped show, so the cron `@reboot` start isn't doubled. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
   `[client] client_key`.
 - `bin/stop_lightshow_client` now stops `lightshowpi-client.service` before
   killing the show, which systemd would otherwise start again. It also spares
