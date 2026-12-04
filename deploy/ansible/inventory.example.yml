@@ -6,6 +6,7 @@
 #   server - network-mode server Pi (sends light data to clients)
 #   client - network-mode client Pis (receive light data)
 #   bench  - test-bench Pi running a self-hosted GitHub Actions runner
+#   metrics - Pi running Prometheus + Grafana for the others (docs/monitoring.md)
 all:
   vars:
     ansible_user: pi
@@ -38,3 +39,10 @@ all:
       hosts:
         lsp-bench:
           ansible_host: bench-pi.local       # placeholder
+    # Runs Prometheus + Grafana (roles/metrics_server). Every Pi above gets
+    # node_exporter. Optional: leave the group out to skip the metrics stack.
+    # If the metrics host can't resolve a .local name, set
+    # `metrics_scrape_address: <ip>` on that host.
+    metrics:
+      hosts:
+        lsp-bench: {}

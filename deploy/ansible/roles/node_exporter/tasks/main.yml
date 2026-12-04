@@ -1,0 +1,90 @@
+---
+# Prometheus node_exporter on every Pi, plus the Raspberry Pi throttle bits.
+# Scraped by Prometheus on the metrics host (roles/metrics_server) on port 9100.
+# There is no firewall on the Pis: 9100 is reachable from the LAN only as far
+# as the LAN itself is private (nothing forwards it to the internet).
+
+# Without recommends: Debian's recommended collectors package adds apt/smartmon
+# timers we don't want on a Pi 3 or Zero 2 W.
+- name: Install prometheus-node-exporter
+  ansible.builtin.apt:
+    name: prometheus-node-exporter
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Look up users and groups
+  ansible.builtin.getent:
+    database: "{{ item }}"
+  loop: [passwd, group]
+
+# The textfile directory belongs to lsp_user's primary group (setgid, so new
+# files keep it). Falls back to root if lsp_user doesn't exist yet.
+- name: Work out the textfile directory group
+  ansible.builtin.set_fact:
+    node_exporter_textfile_group_resolved: >-
+      {%- if node_exporter_textfile_group | length > 0 -%}
+      {{ node_exporter_textfile_group }}
+      {%- elif lsp_user in ansible_facts.getent_passwd -%}
+      {{ ansible_facts.getent_group | dict2items
+         | selectattr('value.1', 'equalto', ansible_facts.getent_passwd[lsp_user][2])
+         | map(attribute='key') | first | default('root') }}
+      {%- else -%}
+      root
+      {%- endif -%}
+
+- name: Create the textfile collector directory
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: root
+    group: "{{ node_exporter_textfile_group_resolved }}"
+    mode: "2775"
+
+- name: Configure node_exporter collectors
+  ansible.builtin.template:
+    src: prometheus-node-exporter.default.j2
+    dest: /etc/default/prometheus-node-exporter
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart prometheus-node-exporter
+
+- name: Enable and start node_exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter.service
+    enabled: true
+    state: started
+
+- name: Install the rpi-throttled script
+  ansible.builtin.copy:
+    src: rpi-throttled-textfile
+    dest: /usr/local/bin/rpi-throttled-textfile
+    owner: root
+    group: root
+    mode: "0755"
+  when: rpi_throttled_enabled | bool
+
+- name: Install the rpi-throttled service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - rpi-throttled.service
+    - rpi-throttled.timer
+  when: rpi_throttled_enabled | bool
+  notify: Reload systemd for node_exporter
+
+- name: Flush node_exporter handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the rpi-throttled timer
+  ansible.builtin.systemd_service:
+    name: rpi-throttled.timer
+    enabled: true
+    state: started
+  when: rpi_throttled_enabled | bool

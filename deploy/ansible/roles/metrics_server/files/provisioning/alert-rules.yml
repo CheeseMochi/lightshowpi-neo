@@ -1,0 +1,230 @@
+# Installed by deploy/ansible/roles/metrics_server (Grafana-managed alerts).
+# Every rule has the same shape: A = Prometheus instant query, B = reduce
+# (last), C = threshold on B. One alert instance per Pi (`instance` label).
+# noDataState OK: lightshow_client_* only exists on clients running the status
+# writer, and rpi_* only where vcgencmd works, so "no data" is not a problem.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: lightshowpi
+    folder: LightShowPi
+    interval: 1m
+    rules:
+      - uid: lsp-host-down
+        title: Pi down
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} has not answered Prometheus for 5 minutes"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: lsp-prometheus
+            model:
+              refId: A
+              expr: up{job="node"}
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+
+      - uid: lsp-undervoltage
+        title: Under-voltage
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is under-voltage: check the power supply and cable"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: lsp-prometheus
+            model:
+              refId: A
+              # max over 5 m so a dip between 30 s samples still counts
+              expr: max_over_time(rpi_undervoltage_now[5m])
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+
+      - uid: lsp-relay-mismatch
+        title: Relay mismatch
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: a relay's GPIO readback differs from what the show set"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: lsp-prometheus
+            model:
+              refId: A
+              expr: max by (instance) (lightshow_client_relay_mismatch)
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+
+      # Paused: packet age only means something while the server is playing,
+      # and there is no "server is playing" metric yet, so this would fire all
+      # day outside show hours. Unpause it (isPaused: false) once there is one,
+      # and AND it with that metric.
+      - uid: lsp-client-no-packets
+        title: Client receiving no packets
+        isPaused: true
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} has had no light data for over 2 minutes"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: lsp-prometheus
+            model:
+              refId: A
+              expr: max by (instance) (lightshow_client_last_packet_age_seconds)
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [120]}
+
+      - uid: lsp-disk-low
+        title: Disk almost full
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: under 10 % free on /"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: lsp-prometheus
+            model:
+              refId: A
+              expr: >-
+                100 * node_filesystem_avail_bytes{job="node",mountpoint="/"}
+                / node_filesystem_size_bytes{job="node",mountpoint="/"}
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: lt, params: [10]}
+
+      - uid: lsp-cpu-hot
+        title: CPU hot
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }}: CPU above 80 C for 5 minutes"
+        data:
+          - refId: A
+            relativeTimeRange: {from: 300, to: 0}
+            datasourceUid: lsp-prometheus
+            model:
+              refId: A
+              expr: max by (instance) (node_thermal_zone_temp{job="node"})
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [80]}

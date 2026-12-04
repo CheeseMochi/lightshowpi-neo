@@ -1,0 +1,60 @@
+#!/bin/bash
+# Write Raspberry Pi throttle/undervoltage bits for node_exporter's textfile
+# collector. Installed by deploy/ansible/roles/node_exporter; run every 30 s by
+# rpi-throttled.timer.
+#
+#   rpi-throttled-textfile [DIR]     (default /var/lib/prometheus/node-exporter)
+#
+# `vcgencmd get_throttled` prints e.g. throttled=0x50005. Bits 0-3 are "now",
+# bits 16-19 "has occurred since boot":
+#   0/16 under-voltage   1/17 ARM frequency capped
+#   2/18 throttled       3/19 soft temperature limit
+# Without vcgencmd (not a Pi, or raspi-utils missing) it writes nothing.
+set -u
+
+dir="${1:-/var/lib/prometheus/node-exporter}"
+out="$dir/rpi_throttled.prom"
+
+vc=$(command -v vcgencmd) || exit 0
+raw=$("$vc" get_throttled 2>&1) || {
+    echo "vcgencmd get_throttled failed: $raw" >&2
+    exit 0
+}
+hex=${raw#throttled=}
+if [[ ! $hex =~ ^0x[0-9a-fA-F]+$ ]]; then
+    echo "unexpected vcgencmd output: $raw" >&2
+    exit 0
+fi
+val=$((hex))
+
+# Temp file in the same directory (same filesystem, so mv is atomic). Its name
+# must not end in .prom or node_exporter could read it half written.
+tmp=$(mktemp "$dir/.rpi_throttled.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+
+bit() {  # name, bit number, help
+    echo "# HELP $1 $3"
+    echo "# TYPE $1 gauge"
+    echo "$1 $(( (val >> $2) & 1 ))"
+}
+
+{
+    echo "# HELP rpi_throttled_raw Raw value of vcgencmd get_throttled."
+    echo "# TYPE rpi_throttled_raw gauge"
+    echo "rpi_throttled_raw $val"
+    bit rpi_undervoltage_now 0 "1 if the Pi is under-voltage now."
+    bit rpi_freq_capped_now 1 "1 if the ARM frequency is capped now."
+    bit rpi_throttled_now 2 "1 if the Pi is throttled now."
+    bit rpi_soft_temp_limit_now 3 "1 if the soft temperature limit is active now."
+    bit rpi_undervoltage_occurred 16 "1 if under-voltage has occurred since boot."
+    bit rpi_freq_capped_occurred 17 "1 if ARM frequency capping has occurred since boot."
+    bit rpi_throttled_occurred 18 "1 if throttling has occurred since boot."
+    bit rpi_soft_temp_limit_occurred 19 "1 if the soft temperature limit has occurred since boot."
+    echo "# HELP rpi_throttled_updated_timestamp_seconds When this file was last written."
+    echo "# TYPE rpi_throttled_updated_timestamp_seconds gauge"
+    echo "rpi_throttled_updated_timestamp_seconds $(date +%s)"
+} > "$tmp" || exit 1
+
+chmod 0644 "$tmp"
+mv -f "$tmp" "$out"
+trap - EXIT

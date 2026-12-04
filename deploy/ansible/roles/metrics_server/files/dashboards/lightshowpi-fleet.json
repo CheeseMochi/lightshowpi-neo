@@ -1,0 +1,325 @@
+{
+  "uid": "lsp-fleet",
+  "title": "LightShowPi fleet",
+  "description": "One row per Pi: reachability, uptime, temperature, throttling, Wi-Fi, disk, memory, show units and client light data. Provisioned from deploy/ansible/roles/metrics_server/files/dashboards; edit it there.",
+  "tags": ["lightshowpi"],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {"from": "now-24h", "to": "now"},
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "Pi",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+        "query": {"query": "label_values(up{job=\"node\"}, instance)", "refId": "instance"},
+        "definition": "label_values(up{job=\"node\"}, instance)",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "current": {"selected": true, "text": ["All"], "value": ["$__all"]}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Fleet",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0},
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "state-timeline",
+      "title": "Up history (last heard)",
+      "description": "up{job=\"node\"}: green when Prometheus could scrape the Pi.",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 6, "w": 24, "x": 0, "y": 1},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+          "expr": "up{job=\"node\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}
+          ],
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"showValue": "never", "mergeValues": true, "rowHeight": 0.8, "legend": {"showLegend": false}}
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "$instance",
+      "repeat": "instance",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 7},
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Up",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 3, "x": 0, "y": 8},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "up{job=\"node\",instance=\"$instance\"}", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}
+          ],
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Uptime",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 3, "x": 3, "y": 8},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "time() - node_boot_time_seconds{job=\"node\",instance=\"$instance\"}", "instant": true}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s", "decimals": 0, "color": {"mode": "fixed", "fixedColor": "text"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "CPU temperature",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 8, "w": 6, "x": 6, "y": 8},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "node_thermal_zone_temp{job=\"node\",instance=\"$instance\"}", "legendFormat": "{{type}}"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "min": 20,
+          "color": {"mode": "palette-classic"},
+          "custom": {"thresholdsStyle": {"mode": "line"}},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 70}, {"color": "red", "value": 80}]}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Throttling now",
+      "description": "From vcgencmd get_throttled (rpi-throttled timer). Empty if the Pi has no vcgencmd.",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 8},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_undervoltage_now{instance=\"$instance\"}", "legendFormat": "Under-voltage", "instant": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_throttled_now{instance=\"$instance\"}", "legendFormat": "Throttled", "instant": true},
+        {"refId": "C", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_freq_capped_now{instance=\"$instance\"}", "legendFormat": "Freq capped", "instant": true},
+        {"refId": "D", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_soft_temp_limit_now{instance=\"$instance\"}", "legendFormat": "Soft temp limit", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "OK", "color": "green"}, "1": {"text": "YES", "color": "red"}}}
+          ],
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Show units",
+      "description": "node_systemd_unit_state for lightshowpi* and cloudflared units (state=active).",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 8},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "node_systemd_unit_state{instance=\"$instance\",name=~\"lightshowpi.*|cloudflared.*\",state=\"active\"}", "legendFormat": "{{name}}", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "no units",
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "not active", "color": "red"}, "1": {"text": "active", "color": "green"}}}
+          ],
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 16,
+      "type": "gauge",
+      "title": "Disk free /",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 3, "x": 0, "y": 12},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "100 * node_filesystem_avail_bytes{job=\"node\",instance=\"$instance\",mountpoint=\"/\"} / node_filesystem_size_bytes{job=\"node\",instance=\"$instance\",mountpoint=\"/\"}", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 10}, {"color": "green", "value": 25}]}
+        },
+        "overrides": []
+      },
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 17,
+      "type": "stat",
+      "title": "Memory available",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 3, "x": 3, "y": 12},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "node_memory_MemAvailable_bytes{job=\"node\",instance=\"$instance\"}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "decimals": 0, "color": {"mode": "fixed", "fixedColor": "text"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 18,
+      "type": "stat",
+      "title": "Since boot",
+      "description": "Throttle bits that have been set at some point since the Pi booted.",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 12},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_undervoltage_occurred{instance=\"$instance\"}", "legendFormat": "Under-voltage", "instant": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_throttled_occurred{instance=\"$instance\"}", "legendFormat": "Throttled", "instant": true},
+        {"refId": "C", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_freq_capped_occurred{instance=\"$instance\"}", "legendFormat": "Freq capped", "instant": true},
+        {"refId": "D", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rpi_soft_temp_limit_occurred{instance=\"$instance\"}", "legendFormat": "Soft temp limit", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "never", "color": "green"}, "1": {"text": "YES", "color": "orange"}}}
+          ],
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Last light data",
+      "description": "lightshow_client_last_packet_age_seconds: seconds since the client last received a packet. Clients only.",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 3, "x": 18, "y": 12},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "lightshow_client_last_packet_age_seconds{instance=\"$instance\"}", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "n/a",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 10}, {"color": "red", "value": 60}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Relay mismatch",
+      "description": "lightshow_client_relay_mismatch: relays whose GPIO readback differs from what the show set. Clients only.",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 4, "w": 3, "x": 21, "y": 12},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "sum(lightshow_client_relay_mismatch{instance=\"$instance\"})", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "n/a",
+          "decimals": 0,
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Wi-Fi signal",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 16},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "node_wifi_station_signal_dbm{instance=\"$instance\"}", "legendFormat": "{{device}}"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dBm",
+          "noValue": "no Wi-Fi",
+          "color": {"mode": "palette-classic"},
+          "custom": {"thresholdsStyle": {"mode": "line"}},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": -75}, {"color": "green", "value": -65}]}
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Link drops (carrier changes per hour)",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 16},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "increase(node_network_carrier_changes_total{instance=\"$instance\",device=~\"wlan.*|eth.*|end.*|enx.*\"}[1h])", "legendFormat": "{{device}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "min": 0, "color": {"mode": "palette-classic"}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Light data received",
+      "description": "rate(lightshow_client_packets_total[1m]). Clients only.",
+      "datasource": {"type": "prometheus", "uid": "lsp-prometheus"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 16},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "lsp-prometheus"}, "expr": "rate(lightshow_client_packets_total{instance=\"$instance\"}[1m])", "legendFormat": "packets/s"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "pps", "min": 0, "noValue": "n/a", "color": {"mode": "palette-classic"}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi"}}
+    }
+  ]
+}

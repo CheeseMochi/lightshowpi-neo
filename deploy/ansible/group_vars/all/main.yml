@@ -43,3 +43,8 @@ lsp_web_dist_src: "{{ playbook_dir }}/../../web/dist"
 
 # Groups the service account joins (missing groups are skipped)
 lsp_hw_groups: [gpio, audio, i2c, spi]
+
+# Monitoring (roles/node_exporter, on every Pi). node_exporter reads *.prom files
+# from this directory (Debian's location). It is group-writable by lsp_user's
+# primary group, so the client status writer can drop lightshow_client.prom here.
+node_exporter_textfile_dir: /var/lib/prometheus/node-exporter

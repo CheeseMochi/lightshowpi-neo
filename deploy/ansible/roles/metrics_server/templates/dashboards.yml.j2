@@ -1,0 +1,15 @@
+# {{ ansible_managed }} (roles/metrics_server)
+# Dashboards checked in under roles/metrics_server/files/dashboards/.
+# Edits made in the UI are not saved: change the JSON in the repo instead.
+apiVersion: 1
+
+providers:
+  - name: lightshowpi
+    orgId: 1
+    folder: LightShowPi
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: {{ grafana_dashboards_dir }}

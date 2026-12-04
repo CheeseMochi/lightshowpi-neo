@@ -6,7 +6,8 @@ Run everything from your laptop, in the repo root.
 
 ```
 deploy/
-  ansible/              site.yml + roles: base, conda_env, lightshowpi, cloudflared, gh_runner
+  ansible/              site.yml + roles: base, conda_env, lightshowpi, cloudflared, gh_runner,
+                        node_exporter, metrics_server
   terraform/cloudflare/ tunnel, ingress rules, DNS records, Access app + policy
 cloud/worker/           Cloudflare Worker: public Home page + cloud copy of /api/public
 Makefile                make provision | deploy | runner | tunnel | tunnel-token | test | lint-deploy | cloud
@@ -60,6 +61,8 @@ What runs where:
 | show   | base, conda_env, lightshowpi, cloudflared |
 | server, client | base, conda_env, lightshowpi |
 | bench  | base, gh_runner (its runner labels are `self-hosted, Linux, ARM64, pi-bench`; lightshow crontab entries are commented out) |
+| all of the above | node_exporter (metrics on :9100, `rpi-throttled` timer) |
+| metrics | metrics_server: Prometheus (:9090) and Grafana (:3000). `make monitoring`; see [docs/monitoring.md](../docs/monitoring.md) |
 
 ## Cloud public page (optional)
 

@@ -1,0 +1,11 @@
+---
+# Metrics host (Prometheus + Grafana, roles/metrics_server). Secrets live in
+# group_vars/all/secrets.yml (git-ignored, see secrets.example.yml).
+
+# Grafana `admin` password. Required; Grafana only reads it on its first start,
+# so the role also resets it whenever it changes.
+grafana_admin_password: "{{ vault_grafana_admin_password | default('') }}"
+
+# ntfy topic for alert notifications on your phone (anyone who knows the topic
+# can read it, so pick a long random one). Empty = no contact point.
+grafana_ntfy_topic: "{{ vault_grafana_ntfy_topic | default('') }}"

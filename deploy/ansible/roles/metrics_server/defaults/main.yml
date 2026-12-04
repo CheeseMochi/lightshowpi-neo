@@ -1,0 +1,23 @@
+---
+# Prometheus + Grafana on the metrics host (inventory group `metrics`).
+# Secrets (admin password, ntfy topic) come from group_vars/metrics/main.yml.
+
+# --- Prometheus (Debian package) ---
+prometheus_scrape_interval: 15s
+prometheus_retention_time: 30d
+# Hosts in these groups are scraped on node_exporter_port. The first group a
+# host is in (in this order) becomes its `role` label; `groups` lists them all.
+prometheus_scrape_groups: [show, bench, client, server]
+# Per host, `metrics_scrape_address` in the inventory overrides the scrape
+# address (default: ansible_host, else the inventory name). Use an IP if the
+# metrics host can't resolve .local names.
+
+# --- Grafana (apt.grafana.com) ---
+grafana_keyring_url: https://apt.grafana.com/gpg-full.key
+grafana_repo_uri: https://apt.grafana.com
+grafana_http_port: 3000
+# Must match the uid in files/provisioning/datasource.yml and the dashboard JSON
+grafana_datasource_uid: lsp-prometheus
+grafana_dashboards_dir: /etc/grafana/dashboards/lightshowpi
+# Alert notifications: ntfy topic URL is "{{ grafana_ntfy_server }}/<topic>"
+grafana_ntfy_server: https://ntfy.sh

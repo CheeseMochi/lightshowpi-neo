@@ -1,0 +1,13 @@
+# {{ ansible_managed }} (roles/node_exporter)
+[Unit]
+Description=Write Raspberry Pi throttle bits every {{ rpi_throttled_interval }}
+
+[Timer]
+OnBootSec=15s
+OnActiveSec=5s
+OnUnitActiveSec={{ rpi_throttled_interval }}
+# The default accuracy is 1 minute, which would stretch a 30 s interval
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
