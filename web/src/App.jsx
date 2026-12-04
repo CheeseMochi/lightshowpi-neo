@@ -41,19 +41,18 @@ function usePiRole() {
 
   useEffect(() => {
     if (isCloud) return undefined;
-    let done = false;
-    const finish = (value) => {
-      if (!done) {
-        done = true;
-        setRole(value);
-      }
-    };
-    const timer = setTimeout(() => finish('unknown'), ROLE_TIMEOUT_MS);
+    let cancelled = false;
+    // After the timeout show the normal pages, but a late answer still counts:
+    // a slow client Pi then switches to its dashboard instead of stranding
+    // the neighbor on pages it doesn't serve
+    const timer = setTimeout(() => {
+      if (!cancelled) setRole((current) => current ?? 'unknown');
+    }, ROLE_TIMEOUT_MS);
     system.getHealth()
-      .then((health) => finish(health?.role || 'unknown'))
-      .catch(() => finish('unknown'));
+      .then((health) => { if (!cancelled) setRole(health?.role || 'unknown'); })
+      .catch(() => { if (!cancelled) setRole((current) => current ?? 'unknown'); });
     return () => {
-      done = true;
+      cancelled = true;
       clearTimeout(timer);
     };
   }, [isCloud]);

@@ -21,7 +21,7 @@ The page checks the box every 5 seconds by itself, so there is no need to reload
 
 Under **Checks**, problems come first, each with a suggestion. The checks that passed are folded into one line, "N checks OK". Tap it to see them.
 
-The **Lights** card has one tile per light: **On** (yellow) or **Off**. A red "Relay says on/off" badge means the switch inside the box isn't doing what the show asked. Tell Steve if you see one.
+The **Lights** card has one tile per light: **On** (yellow) or **Off**. A red "Switch is stuck on/off" badge means the switch inside the box isn't doing what the show asked. Tell Steve if you see one.
 
 ## The buttons
 
@@ -29,7 +29,7 @@ The **Lights** card has one tile per light: **On** (yellow) or **Off**. A red "R
 - **Test the lights**: pick **Flash all** (every light blinks together) or **One at a time** (each light turns on in turn). The show pauses for about 10 seconds, then comes back by itself. Use it to check that every light still works.
 - **Restart the box**: turns the box off and on again. It asks you first. It takes about 2 minutes, and the lights are off until it's back. Use it if restarting the lights program didn't help.
 
-A message under the banner shows whether each button worked. If it says "That didn't work", read the reason and tell Steve.
+While a button is working, the banner turns blue ("Working on it…"). A message under the banner then shows whether it worked. If it says "That didn't work", it stays until you close it: read the reason and tell Steve. After **Restart the box**, the banner says "The box is restarting" until the box is back.
 
 **Details for Steve** at the bottom is technical information for troubleshooting. You can ignore it.
 

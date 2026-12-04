@@ -40,6 +40,7 @@ export default function AdminApp() {
   }, [authenticated]);
 
   const handleLogin = () => {
+    setRole(undefined);
     setAuthenticated(true);
   };
 

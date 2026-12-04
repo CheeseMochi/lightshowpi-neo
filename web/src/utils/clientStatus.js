@@ -34,13 +34,30 @@ const UNREACHABLE_BANNER = {
   subtitle: "Check it's plugged in and on Wi-Fi. This page keeps trying."
 };
 
+const REBOOTING_BANNER = {
+  tone: 'busy',
+  title: 'The box is restarting',
+  subtitle: 'This takes about 2 minutes. The lights are off until it is back.'
+};
+
 /**
  * doctor.overall ("ok" | "warn" | "fail") -> {tone, title, subtitle}.
- * `unreachable` (the last check failed to arrive) wins over a stale result.
+ *
+ * `state` overrides the doctor result, in this order:
+ * - `rebooting`: a reboot was asked for and the box isn't back yet
+ * - `busy`: an action is running (its label); the show may be stopped on purpose
+ * - `unreachable`: the last check couldn't reach the box (504 / network error)
  */
-export function overallBanner(overall, unreachable = false) {
-  if (unreachable) return UNREACHABLE_BANNER;
+export function overallBanner(overall, state = {}) {
+  if (state.rebooting) return REBOOTING_BANNER;
+  if (state.busy) return { tone: 'busy', title: 'Working on it…', subtitle: state.busy };
+  if (state.unreachable) return UNREACHABLE_BANNER;
   return BANNERS[overall] || UNKNOWN_BANNER;
+}
+
+/** True when an error means the box (or this page's own API) didn't answer. */
+export function isUnreachable(err) {
+  return err?.status === 504 || err?.status === 0;
 }
 
 const CHECK_ORDER = { fail: 0, warn: 1 };
@@ -106,7 +123,7 @@ export function channelTiles(statusFile) {
  */
 export function errorMessage(err) {
   const status = err?.status;
-  if (status === 504 || status === 0) {
+  if (isUnreachable(err)) {
     return "Can't reach the box right now — check it's plugged in and on Wi-Fi.";
   }
   const message = err?.message || '';

@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  overallBanner, sortChecks, channelTiles, errorMessage, actionToast, formatDuration, ago
+  overallBanner, sortChecks, channelTiles, errorMessage, isUnreachable, actionToast,
+  formatDuration, ago
 } from '../utils/clientStatus';
 import '../styles/ClientDashboard.css';
 
 const POLL_MS = 5000;
 const TEST_SECONDS = 10;
 const TOAST_MS = 8000;
+// After a reboot request: show "restarting" until a check succeeds after
+// REBOOT_MIN_MS, or for REBOOT_MAX_MS at most
+const REBOOT_MIN_MS = 20000;
+const REBOOT_MAX_MS = 180000;
 
 const TEST_PATTERNS = [
   { pattern: 'flash', label: 'Flash all', hint: 'All lights blink on and off together' },
@@ -30,7 +35,9 @@ export default function ClientDashboard({
   const [status, setStatus] = useState(null);
   const [doctor, setDoctor] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const [doctorFailed, setDoctorFailed] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  const [rebootAt, setRebootAt] = useState(null);
+  const rebootRef = useRef(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(null); // label of the running action
   const [toast, setToast] = useState(null);
@@ -45,9 +52,15 @@ export default function ClientDashboard({
     if (!mounted.current) return;
     if (s.status === 'fulfilled') setStatus(s.value);
     if (d.status === 'fulfilled') setDoctor(d.value);
-    setDoctorFailed(d.status === 'rejected');
     const failed = [s, d].find((r) => r.status === 'rejected');
+    setUnreachable(Boolean(failed) && isUnreachable(failed.reason));
     setLoadError(failed ? errorMessage(failed.reason) : '');
+    const since = rebootRef.current;
+    if (since !== null && (Date.now() - since > REBOOT_MAX_MS
+        || (d.status === 'fulfilled' && Date.now() - since > REBOOT_MIN_MS))) {
+      rebootRef.current = null;
+      setRebootAt(null);
+    }
     setLoaded(true);
   }, [api]);
 
@@ -82,12 +95,15 @@ export default function ClientDashboard({
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
+  // Good news fades away; failures stay until closed so they can be read out
   const showToast = (next) => {
     setToast(next);
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => {
-      if (mounted.current) setToast(null);
-    }, TOAST_MS);
+    if (next.tone === 'ok') {
+      toastTimer.current = setTimeout(() => {
+        if (mounted.current) setToast(null);
+      }, TOAST_MS);
+    }
   };
 
   /** Run an action, keep buttons disabled meanwhile, then toast and refresh. */
@@ -133,11 +149,17 @@ export default function ClientDashboard({
 
   const reboot = () => {
     setConfirmReboot(false);
-    run('Asking the box to restart…', () => api.reboot(),
-      () => ({ tone: 'ok', text: 'The box is restarting. Give it about 2 minutes.' }));
+    run('Asking the box to restart…', async () => {
+      const result = await api.reboot();
+      rebootRef.current = Date.now();
+      setRebootAt(rebootRef.current);
+      return result;
+    }, () => ({ tone: 'ok', text: 'The box is restarting. Give it about 2 minutes.' }));
   };
 
-  const banner = overallBanner(doctor?.overall, doctorFailed);
+  const banner = overallBanner(doctor?.overall, {
+    rebooting: rebootAt !== null, busy, unreachable
+  });
   const { attention, ok } = sortChecks(doctor?.checks);
   const statusFile = status?.status || null;
   const tiles = channelTiles(statusFile);
@@ -158,7 +180,9 @@ export default function ClientDashboard({
 
       {children}
 
-      {loadError && <div className="client-offline" role="alert">{loadError}</div>}
+      {loadError && !unreachable && rebootAt === null && (
+        <div className="client-offline" role="alert">{loadError}</div>
+      )}
 
       <section className={`client-banner tone-${banner.tone}`} aria-live="polite">
         <span className="banner-dot" aria-hidden="true" />
@@ -173,7 +197,12 @@ export default function ClientDashboard({
           <span className="spinner" aria-hidden="true" /> {busy}
         </div>
       )}
-      {toast && <div className={`client-toast tone-${toast.tone}`} role="status">{toast.text}</div>}
+      {toast && (
+        <div className={`client-toast tone-${toast.tone}`} role="status">
+          <span>{toast.text}</span>
+          <button className="toast-close" onClick={() => setToast(null)} aria-label="Close">×</button>
+        </div>
+      )}
 
       <section className="client-card">
         <h3>What to do</h3>
@@ -267,8 +296,8 @@ export default function ClientDashboard({
                 <span className="light-state">{t.on === true ? 'On' : t.on === false ? 'Off' : '—'}</span>
                 {t.override && <span className="light-note">{t.override}</span>}
                 {t.mismatch && (
-                  <span className="light-warn" title="The relay isn't doing what the show asked">
-                    ⚠ Relay says {t.readback ? 'on' : 'off'}
+                  <span className="light-warn" title="The switch inside the box isn't doing what the show asked">
+                    ⚠ Switch is stuck {t.readback ? 'on' : 'off'}
                   </span>
                 )}
               </div>
