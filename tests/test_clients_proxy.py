@@ -200,6 +200,9 @@ class TestProxy:
         assert str(req.url) == f"http://192.168.1.21:8000/api/client/{path}"
         assert req.headers["X-LSP-Client-Key"] == SHARED_KEY
         assert req.content == b""
+        expected = (clients_mod.DOCTOR_TIMEOUT_S if path == "doctor"
+                    else clients_mod.SHOW_ACTION_TIMEOUT_S)
+        assert upstream.timeouts == [expected]
 
     def test_unlisted_path_is_404_and_not_forwarded(self, api, seeded, upstream):
         for path in ("show", "status/extra", "../devices", "config"):
@@ -219,7 +222,7 @@ class TestProxy:
         res = api.post(f"/api/clients/{seeded['piclient']}/relay-test", json=body)
         assert res.status_code == 409 and res.json() == {"detail": "Relay test running"}
         assert json.loads(upstream.requests[0].content) == body
-        assert upstream.timeouts == [35.0]
+        assert upstream.timeouts == [clients_mod.RELAY_TEST_TIMEOUT_S]
 
     def test_upstream_500_passes_through(self, api, seeded, upstream):
         upstream.handler = lambda r: httpx.Response(500, json={"detail": "boom"})

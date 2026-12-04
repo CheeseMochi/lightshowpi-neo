@@ -47,8 +47,13 @@ CLIENT_KEY_HEADER = "X-LSP-Client-Key"
 # POST bodies are tiny ({"confirm": true}, {"pattern", "seconds"})
 MAX_BODY_BYTES = 4096
 DEFAULT_TIMEOUT_S = 3.0
-# A relay test runs for its ``seconds`` before the client answers
-RELAY_TEST_TIMEOUT_S = 35.0
+# The doctor runs vcgencmd/iw and asks the server's /api/health (2 s timeout)
+DOCTOR_TIMEOUT_S = 8.0
+# systemctl stop waits up to TimeoutStopSec=10 in lightshowpi-client.service
+SHOW_ACTION_TIMEOUT_S = 25.0
+# A relay test waits up to 10 s for the show to stop, runs up to 30 s, finishes
+# its pattern cycle, then starts the show again before the client answers
+RELAY_TEST_TIMEOUT_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -62,10 +67,10 @@ class ClientRoute:
 
 ROUTES: List[ClientRoute] = [
     ClientRoute("GET", "status"),
-    ClientRoute("GET", "doctor"),
-    ClientRoute("POST", "show/restart"),
-    ClientRoute("POST", "show/stop"),
-    ClientRoute("POST", "show/start"),
+    ClientRoute("GET", "doctor", timeout_s=DOCTOR_TIMEOUT_S),
+    ClientRoute("POST", "show/restart", timeout_s=SHOW_ACTION_TIMEOUT_S),
+    ClientRoute("POST", "show/stop", timeout_s=SHOW_ACTION_TIMEOUT_S),
+    ClientRoute("POST", "show/start", timeout_s=SHOW_ACTION_TIMEOUT_S),
     ClientRoute("POST", "reboot", body=True),
     ClientRoute("POST", "relay-test", timeout_s=RELAY_TEST_TIMEOUT_S, body=True),
 ]
