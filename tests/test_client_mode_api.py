@@ -135,12 +135,31 @@ class TestRouterMounting:
                                            public, songs, config_files, devices,
                                            layout, events]
 
-    def test_client_routers_are_a_subset(self):
+    def test_client_has_no_show_routers(self):
         client = main.routers_for(True)
         assert client == main.CLIENT_ROUTERS
-        assert set(client) <= set(main.SERVER_ROUTERS)
+        for module in (config_files, devices):
+            assert module in client
         for module in (lightshow, schedules, songs, buttons, public):
             assert module not in client
+
+    def test_devices_work_without_a_monitor(self, monkeypatch, tmp_path):
+        """The client lifespan sets a device store but no monitor."""
+        from api.core.auth import get_current_user, require_admin
+        from api.services.devices import DeviceStore
+        database = Database(str(tmp_path / "api.db"))
+        database.initialize_schema()
+        monkeypatch.setattr(devices, "_store", DeviceStore(database))
+        monkeypatch.setattr(devices, "_monitor", None)
+        app = self.client_app()
+        admin = {"username": "admin", "id": 1, "role": "admin"}
+        app.dependency_overrides[require_admin] = lambda: admin
+        app.dependency_overrides[get_current_user] = lambda: admin
+        client = TestClient(app)
+        res = client.get("/api/devices/status")
+        assert res.status_code == 200
+        assert res.json()["monitor"]["running"] is False
+        assert client.post("/api/devices/probe").status_code == 503
 
     @pytest.mark.parametrize("path", SHOW_PATHS)
     def test_show_routes_are_not_mounted_on_a_client(self, path):
