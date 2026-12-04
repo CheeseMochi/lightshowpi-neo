@@ -1,0 +1,197 @@
+---
+# Client hosts only (included from main.yml): the client show unit, polkit
+# rule, Wi-Fi power save and hardware watchdog. Toggles in group_vars/client.
+
+- name: Check lsp_client_boot
+  ansible.builtin.assert:
+    that: lsp_client_boot in ['cron', 'systemd']
+    fail_msg: "lsp_client_boot must be 'cron' or 'systemd' (got '{{ lsp_client_boot }}')"
+    quiet: true
+
+# --- Client show unit ---------------------------------------------------------
+
+- name: Install lightshowpi-client.service
+  ansible.builtin.template:
+    src: lightshowpi-client.service.j2
+    dest: /etc/systemd/system/lightshowpi-client.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: lightshowpi_client_unit
+  notify: Reload systemd
+
+- name: Load the client unit before enabling it
+  ansible.builtin.meta: flush_handlers
+
+# Cron mode: the @reboot cron entry starts the show; the unit is installed but
+# not enabled. Its running state is left alone (the API may have restarted
+# the show through it; the next boot goes back to cron).
+- name: Client unit disabled at boot (lsp_client_boot = cron)
+  ansible.builtin.systemd_service:
+    name: lightshowpi-client.service
+    enabled: false
+  when: lsp_client_boot == 'cron'
+
+- name: Hand the show over to systemd (lsp_client_boot = systemd)
+  when: lsp_client_boot == 'systemd'
+  block:
+    - name: Check whether the client unit is running
+      ansible.builtin.command: systemctl is-active lightshowpi-client.service
+      register: lightshowpi_client_active
+      changed_when: false
+      failed_when: false
+
+    # A cron-started show would hold the GPIO lines ('GPIO busy') and the sACN
+    # port next to the unit's show, so stop it before the unit takes over.
+    - name: Stop a cron-started client show
+      ansible.builtin.command: "{{ lsp_repo_dir }}/bin/stop_lightshow_client"
+      become: true
+      become_user: "{{ lsp_user }}"
+      environment:
+        SYNCHRONIZED_LIGHTS_HOME: "{{ lsp_repo_dir }}"
+        PATH: "{{ conda_env_prefix }}/bin:/usr/local/bin:/usr/bin:/bin"
+      when: lightshowpi_client_active.stdout | trim != 'active'
+      changed_when: true
+
+    - name: Restart the client show after a unit change
+      ansible.builtin.systemd_service:
+        name: lightshowpi-client.service
+        state: restarted
+      when:
+        - lightshowpi_client_unit is changed
+        - lightshowpi_client_active.stdout | trim == 'active'
+
+    - name: Client unit enabled and running
+      ansible.builtin.systemd_service:
+        name: lightshowpi-client.service
+        enabled: true
+        state: started
+
+# --- polkit: the API may manage only the client unit, and reboot --------------
+
+- name: Polkit rule for {{ lsp_user }}
+  when: lsp_client_polkit | bool
+  block:
+    # polkitd on Debian 12+, policykit-1 before that
+    - name: Install polkit
+      ansible.builtin.apt:
+        name: "{{ 'polkitd' if (ansible_facts['distribution_major_version'] | int) >= 12 else 'policykit-1' }}"
+        state: present
+
+    - name: Read the polkit version
+      ansible.builtin.command: pkaction --version
+      register: lightshowpi_pkaction
+      changed_when: false
+      failed_when: false
+
+    - name: Warn when polkit is too old for JavaScript rules
+      ansible.builtin.debug:
+        msg: >-
+          polkit '{{ lightshowpi_pkaction.stdout | default('') | trim }}' does not read
+          /etc/polkit-1/rules.d (needs 0.106+). The API won't be able to restart the
+          client unit or reboot until polkit is upgraded (Debian 12 or later).
+      when: >-
+        lightshowpi_pkaction.rc != 0
+        or (lightshowpi_pkaction.stdout | regex_search('[0-9][0-9.]*') | default('0', true))
+           is version('0.106', '<')
+
+    # polkitd watches rules.d and reloads on change; no restart needed
+    - name: Install /etc/polkit-1/rules.d/50-lightshowpi.rules
+      ansible.builtin.template:
+        src: 50-lightshowpi.rules.j2
+        dest: /etc/polkit-1/rules.d/50-lightshowpi.rules
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: Remove the polkit rule (lsp_client_polkit off)
+  ansible.builtin.file:
+    path: /etc/polkit-1/rules.d/50-lightshowpi.rules
+    state: absent
+  when: not (lsp_client_polkit | bool)
+
+# --- Wi-Fi power save off -----------------------------------------------------
+
+- name: Wi-Fi power save off
+  when: lsp_wifi_powersave_off | bool
+  block:
+    - name: Check for NetworkManager
+      ansible.builtin.stat:
+        path: /etc/NetworkManager/conf.d
+      register: lightshowpi_nm_conf
+
+    - name: Warn when NetworkManager is missing
+      ansible.builtin.debug:
+        msg: "No /etc/NetworkManager/conf.d (pre-bookworm dhcpcd?): Wi-Fi power save left alone."
+      when: not lightshowpi_nm_conf.stat.exists
+
+    # Applies to every Wi-Fi connection when it (re)connects, i.e. at the next boot
+    - name: NetworkManager drop-in (wifi.powersave = 2, disabled)
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/conf.d/lightshowpi-wifi-powersave.conf
+        content: |
+          # {{ ansible_managed }}
+          # LightShowPi Neo: Wi-Fi power save off (2 = disable). Power save
+          # adds latency and drops on the Pi's Wi-Fi.
+          [connection]
+          wifi.powersave = 2
+        owner: root
+        group: root
+        mode: "0644"
+      register: lightshowpi_wifi_dropin
+      when: lightshowpi_nm_conf.stat.exists
+
+    # Now, without restarting NetworkManager (that would cut an SSH session
+    # running over Wi-Fi). Best effort: no iw or no wlan0 is fine.
+    - name: Turn Wi-Fi power save off now
+      ansible.builtin.command: iw dev wlan0 set power_save off
+      when: lightshowpi_wifi_dropin is changed
+      changed_when: true
+      failed_when: false
+
+# --- Hardware watchdog --------------------------------------------------------
+
+- name: Hardware watchdog (reboots the Pi on a kernel or systemd hang)
+  when: lsp_hw_watchdog | bool
+  block:
+    # Bookworm moved the firmware config to /boot/firmware
+    - name: Find config.txt
+      ansible.builtin.stat:
+        path: /boot/firmware/config.txt
+      register: lightshowpi_firmware_config
+
+    # After the last [all] so a model filter section ([pi4], [cm5]...) can't
+    # swallow it; at the end when there is no [all]
+    - name: Enable the watchdog in config.txt (needs a reboot)
+      ansible.builtin.lineinfile:
+        path: "{{ '/boot/firmware/config.txt' if lightshowpi_firmware_config.stat.exists else '/boot/config.txt' }}"
+        regexp: '^#?\s*dtparam=watchdog='
+        line: dtparam=watchdog=on
+        insertafter: '^\[all\]\s*$'
+      register: lightshowpi_watchdog_dtparam
+
+    - name: Create /etc/systemd/system.conf.d
+      ansible.builtin.file:
+        path: /etc/systemd/system.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # 15 s is the bcm2835 watchdog's maximum
+    - name: Let systemd pet the hardware watchdog (RuntimeWatchdogSec=15)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system.conf.d/lightshowpi-watchdog.conf
+        content: |
+          # {{ ansible_managed }}
+          [Manager]
+          RuntimeWatchdogSec=15
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reexec systemd
+
+    - name: Reboot needed for the watchdog
+      ansible.builtin.debug:
+        msg: "dtparam=watchdog=on was added: reboot {{ inventory_hostname }} to turn the hardware watchdog on."
+      when: lightshowpi_watchdog_dtparam is changed
