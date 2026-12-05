@@ -5,6 +5,7 @@ import Songs from './Songs';
 import ChangePassword from './ChangePassword';
 import ConfigEditor from './ConfigEditor';
 import Devices from './Devices';
+import Clients from './Clients';
 import Activity from './Activity';
 import Insights from './Insights';
 import '../styles/Dashboard.css';
@@ -19,6 +20,7 @@ export default function Dashboard({ onLogout }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [showDevices, setShowDevices] = useState(false);
+  const [showClients, setShowClients] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [showInsights, setShowInsights] = useState(false);
   const [buttonStatus, setButtonStatus] = useState(null);
@@ -160,6 +162,10 @@ export default function Dashboard({ onLogout }) {
 
   if (showDevices) {
     return <Devices onBack={() => setShowDevices(false)} onLogout={onLogout} />;
+  }
+
+  if (showClients) {
+    return <Clients onBack={() => setShowClients(false)} />;
   }
 
   if (showActivity) {
@@ -320,6 +326,13 @@ export default function Dashboard({ onLogout }) {
               className="btn btn-secondary btn-large"
             >
               Devices
+            </button>
+
+            <button
+              onClick={() => setShowClients(true)}
+              className="btn btn-secondary btn-large"
+            >
+              Clients
             </button>
 
             <button

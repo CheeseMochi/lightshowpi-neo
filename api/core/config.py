@@ -8,7 +8,7 @@ settings while maintaining backward compatibility.
 import os
 import sys
 import logging
-from typing import Optional
+from typing import Dict, Optional
 
 # Add parent directory to path to import existing modules
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
@@ -80,6 +80,9 @@ class APIConfig:
         self.client_supervise = self._get_bool('client', 'supervise', False)
         self.client_status_file = (self._get_str('client', 'status_file', '').strip()
                                    or '/dev/shm/lightshowpi/client_status.json')
+        self.client_status_enabled = self._get_bool('client', 'status_enabled', False)
+        # The doctor asks the main show Pi's /api/health whether it is playing
+        self.server_api_port = self._get_int('client', 'server_api_port', self.port)
 
         # Expose underlying configuration manager
         self.config = self.cm.config
@@ -88,6 +91,16 @@ class APIConfig:
         self.audio_processing = self.cm.audio_processing
 
         log.info(f"API configuration loaded (enabled={self.enabled}, port={self.port})")
+
+    def server_health_url(self) -> str:
+        """The main show Pi's ``/api/health`` URL for the doctor ('' if no host).
+
+        ``[client] server_host``, else ``[network] server``; port
+        ``[client] server_api_port`` (default: this Pi's ``[api] port``).
+        """
+        from api.services.doctor import server_health_url
+        host = (self.server_host or self._get_str('network', 'server', '')).strip()
+        return server_health_url(host, self.server_api_port) or ''
 
     def _get_bool(self, section: str, key: str, default: bool) -> bool:
         """Get boolean config value with fallback."""
@@ -134,6 +147,41 @@ class APIConfig:
             bool: True if client mode
         """
         return self.networking_mode() in CLIENT_MODES
+
+    def client_keys(self) -> Dict[str, str]:
+        """
+        Keys this server uses to call each client Pi's API (X-LSP-Client-Key).
+
+        Read from the ``LSP_CLIENT_KEYS`` environment variable (never from a
+        config file), formatted ``name=key,name2=key2``. A name is a device's
+        name, address or short hostname in the devices registry, matched
+        case-insensitively, so names are lower-cased here. Each entry splits on
+        its first ``=``; entries without a name or key are skipped. Clients with
+        no entry fall back to ``client_key`` (one shared key), see
+        :meth:`client_key_for`.
+
+        Returns:
+            dict: lower-cased name -> key (empty when unset)
+        """
+        keys: Dict[str, str] = {}
+        for entry in os.environ.get('LSP_CLIENT_KEYS', '').split(','):
+            name, sep, key = entry.partition('=')
+            name, key = name.strip().lower(), key.strip()
+            if sep and name and key:
+                keys[name] = key
+        return keys
+
+    def client_key_for(self, *names: Optional[str]) -> str:
+        """
+        The key for a client known by any of ``names`` (name, address, ...):
+        the first match in :meth:`client_keys`, else the shared ``client_key``
+        (empty when neither is set).
+        """
+        keys = self.client_keys()
+        for name in names:
+            if name and name.strip().lower() in keys:
+                return keys[name.strip().lower()]
+        return self.client_key
 
     def networking_mode(self) -> str:
         """

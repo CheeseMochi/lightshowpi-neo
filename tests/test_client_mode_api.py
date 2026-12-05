@@ -17,8 +17,9 @@ from api import main
 from api.core.config import APIConfig
 from api.core.database import Database
 from api.routers import (
-    buttons, config_files, devices, lightshow, public, schedules, songs,
+    buttons, clients, config_files, devices, lightshow, public, schedules, songs,
 )
+from api.routers import client as client_routes
 from api.services import lightshow_manager as lightshow_manager_module
 from api.services import test_mode_manager as test_mode_module
 
@@ -28,7 +29,8 @@ SERVICES = ("LightshowManager", "ButtonManagerService", "TestModeManager",
 SHOW_PATHS = ["/api/lightshow/status", "/api/schedules", "/api/songs",
               "/api/buttons/status", "/api/test/status", "/api/public/now-playing",
               "/api/layout"]
-CLIENT_PATHS = ["/api/config/files", "/api/devices", "/api/events"]
+CLIENT_PATHS = ["/api/config/files", "/api/devices", "/api/events",
+                "/api/client/status", "/api/client/doctor"]
 
 
 def api_config(tmp_path, networking):
@@ -43,15 +45,19 @@ def isolated(monkeypatch, tmp_path):
     """Run the lifespan without side effects; restore every global it sets."""
     for name in ("db", "auth_manager", "api_config", "lightshow_manager",
                  "scheduler_service", "button_manager", "test_mode_manager",
-                 "device_monitor", "cloud_publisher"):
+                 "device_monitor", "cloud_publisher", "client_supervisor",
+                 "client_supervisor_task"):
         monkeypatch.setattr(main, name, getattr(main, name))
     for module, name in ((config_files, "_config_dir"), (devices, "_store"),
                          (devices, "_monitor"), (lightshow, "_database"),
+                         (clients, "_config"),
                          (public, "_api_config"), (songs, "_config"),
                          (buttons, "_button_manager"),
                          (schedules, "_scheduler_service"),
                          (lightshow_manager_module, "_lightshow_manager"),
-                         (test_mode_module, "_test_mode_manager")):
+                         (test_mode_module, "_test_mode_manager"),
+                         (client_routes, "_config"), (client_routes, "_supervisor"),
+                         (client_routes, "_probe_factory"), (client_routes, "_relay_runner")):
         monkeypatch.setattr(module, name, getattr(module, name))
 
     monkeypatch.setattr(main, "configure_secret_key", lambda: None)
@@ -110,6 +116,85 @@ class TestClientLifespan:
         run_lifespan(monkeypatch, api_config(tmp_path, "sacn_client"))
         stray.stop.assert_not_called()
 
+    def fake_supervisor(self, monkeypatch):
+        """Replace ClientSupervisor; record its constructor args and watchdog runs."""
+        seen = {"instances": [], "runs": 0, "cancelled": 0}
+
+        class FakeSupervisor:
+            def __init__(self, supervise=False, on_action=None, **kwargs):
+                self.supervise = supervise
+                self.on_action = on_action
+                seen["instances"].append(self)
+
+            async def run(self, interval=5.0, status_file=None):
+                seen["runs"] += 1
+                seen["status_file"] = status_file
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    seen["cancelled"] += 1
+                    raise
+
+        monkeypatch.setattr(main, "ClientSupervisor", FakeSupervisor)
+        return seen
+
+    def client_config(self, tmp_path, supervise):
+        override = tmp_path / "client.cfg"
+        override.write_text("[network]\nnetworking = sacn_client\n"
+                            f"[client]\nsupervise = {supervise}\n"
+                            "status_file = /dev/shm/test-status.json\n")
+        return APIConfig(str(override))
+
+    @pytest.mark.parametrize("supervise", [True, False])
+    def test_client_supervisor_and_watchdog(self, monkeypatch, tmp_path, isolated, supervise):
+        seen = self.fake_supervisor(monkeypatch)
+        during = {}
+
+        def check():
+            # let the watchdog task start
+            during["supervisor"] = client_routes._supervisor
+            during["task"] = main.client_supervisor_task
+
+        async def cycle():
+            async with main.lifespan(FastAPI()):
+                check()
+                await asyncio.sleep(0)
+
+        monkeypatch.setattr(main, "get_api_config", lambda: self.client_config(tmp_path, supervise))
+        asyncio.run(cycle())
+        assert len(seen["instances"]) == 1
+        sup = seen["instances"][0]
+        assert sup.supervise is supervise
+        assert sup.on_action is main.record_client_action
+        assert during["supervisor"] is sup
+        assert (during["task"] is not None) is supervise
+        assert seen["runs"] == (1 if supervise else 0)
+        assert seen["cancelled"] == (1 if supervise else 0)
+        if supervise:
+            assert seen["status_file"] == "/dev/shm/test-status.json"
+        # Shutdown unsets the routes and the task
+        assert client_routes._supervisor is None
+        assert main.client_supervisor_task is None
+
+    def test_server_has_no_client_supervisor(self, monkeypatch, tmp_path, isolated):
+        seen = self.fake_supervisor(monkeypatch)
+        monkeypatch.setattr(main, "DeviceStore", Mock())
+        run_lifespan(monkeypatch, api_config(tmp_path, "sacn_server"))
+        assert seen["instances"] == []
+        assert client_routes._supervisor is None
+
+    def test_record_client_action(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(main.event_log, "record", lambda *a, **k: calls.append((a, k)))
+        main.record_client_action({"action": "restart", "ok": True,
+                                   "reason": "watchdog: show not running", "detail": "x"})
+        main.record_client_action({"action": "stop", "ok": False, "reason": "api: elf",
+                                   "detail": ""})
+        assert calls[0] == (("client_action",), {"source": "watchdog", "action": "restart",
+                                                 "ok": True, "reason": "watchdog: show not running",
+                                                 "detail": "x"})
+        assert calls[1][1]["source"] == "api"
+
     def test_server_starts_and_stops_everything(self, monkeypatch, tmp_path, isolated):
         monkeypatch.setattr(main, "DeviceStore", Mock())
         run_lifespan(monkeypatch, api_config(tmp_path, "sacn_server"))
@@ -130,17 +215,17 @@ class TestRouterMounting:
         return app
 
     def test_server_routers_unchanged(self):
-        from api.routers import events, layout, test_mode
+        from api.routers import clients, events, layout, test_mode
         assert main.routers_for(False) == [lightshow, schedules, buttons, test_mode,
                                            public, songs, config_files, devices,
-                                           layout, events]
+                                           layout, events, clients]
 
     def test_client_has_no_show_routers(self):
         client = main.routers_for(True)
         assert client == main.CLIENT_ROUTERS
         for module in (config_files, devices):
             assert module in client
-        for module in (lightshow, schedules, songs, buttons, public):
+        for module in (lightshow, schedules, songs, buttons, public, clients):
             assert module not in client
 
     def test_devices_work_without_a_monitor(self, monkeypatch, tmp_path):

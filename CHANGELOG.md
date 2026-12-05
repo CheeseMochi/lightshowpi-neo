@@ -13,6 +13,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds (default 15, Prometheus's scrape interval). The status JSON in
   `/dev/shm` still updates every `status_interval`. This cuts the textfile
   writes from about 86,000 a day to under 6,000.
+- **Client dashboard in the web UI**: on a client Pi (`/api/health` role
+  `client`), every page is a phone-friendly dashboard behind login, for
+  operator and admin accounts. It shows a green/amber/red banner from the
+  lightshow doctor, the checks that need a look (with hints, passing ones
+  folded into "N checks OK"), one tile per light with expected on/off and a
+  warning when the relay readback disagrees, and the buttons **Restart lights
+  program**, **Test the lights** (flash all or one at a time, 10 s) and
+  **Restart the box** (with a confirm dialog). It polls every 5 s while the
+  tab is visible. Technical details sit in a collapsed "Details for Steve"
+  section. On the server, a new **Clients** screen in the admin dashboard
+  lists the client Pis and opens the same dashboard through the
+  `/api/clients/{id}` proxy. Operator accounts on a server see "This account
+  can only manage a client box" instead of the admin dashboard. Devices shows
+  "last heard" for client Pis, and Activity labels `client_action` events.
+  How-to for the neighbor: [docs/howto/client-box.md](docs/howto/client-box.md).
+- **Admin proxy to client Pi APIs** (server/standalone, admin only):
+  `GET /api/clients` lists the client Pis from Devices with their last probe
+  status and whether a key is set (never the key). A fixed allowlist,
+  `/api/clients/{id}/status`, `doctor`, `show/restart|stop|start`, `reboot`
+  and `relay-test`, forwards to the client's `/api/client/*` on port 8000 with
+  `X-LSP-Client-Key`. The host comes only from Devices. Per-client keys come
+  from `LSP_CLIENT_KEYS=name=key,...` in the server's `api.env` (Ansible renders
+  it from `vault_lsp_client_keys`), with `LSP_CLIENT_KEY`/`[client] client_key`
+  as a shared fallback. A client that doesn't answer in 3 s (35 s for a relay
+  test) gives 504; a key the client refuses gives 502. `httpx` is now a runtime
+  dependency.
+- **Client Pi status file and Prometheus metrics** (off by default): with
+  `[client] status_enabled = True`, a network client writes
+  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
+  age, expected on/off per channel, overrides, GPIO readback of the relay
+  pins) from its own thread, so it keeps updating when packets stop.
+  `metrics_textfile_dir` also writes `lightshow_client.prom` for
+  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
+  client's channels off after N seconds without frames (0 = off, relays hold
+  their last state as before).
+- **Monitoring with Prometheus and Grafana** (Ansible, optional; the show
+  doesn't depend on it, and `node_exporter_enabled: false` on a host leaves
+  that Pi out):
+  `make monitoring` installs `prometheus-node-exporter` on every Pi, with the
+  `wifi` and `systemd` collectors (`lightshowpi*`, `cloudflared*`, `ssh*`
+  units only) and a textfile directory
+  (`/run/lightshowpi/node-exporter`, in RAM so metrics never write to the SD
+  card, recreated at boot by tmpfiles.d, writable by the show user's group),
+  plus an `rpi-throttled` timer that exports the `vcgencmd get_throttled`
+  bits every 30 s (`rpi_undervoltage_now` etc.). Hosts in a new `metrics`
+  inventory group get Prometheus (30-day retention, targets generated from
+  the inventory) and Grafana with a provisioned "LightShowPi fleet" dashboard
+  (a row per Pi) and alerts for a Pi down, under-voltage, relay mismatch,
+  low disk and a hot CPU, sent to an ntfy topic on your phone. New vault
+  keys `vault_grafana_admin_password` and `vault_grafana_ntfy_topic`. See
+  `docs/monitoring.md`.
 - **Client show under systemd, with a supervisor**: Ansible installs
   `lightshowpi-client.service` on client Pis. It has `Restart=always` and
   cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
@@ -39,15 +90,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules, songs, buttons, test mode, layout and the public page return 404.
   `/api/health` adds `role` (`client`, `server` or `standalone`) and
   `networking`. Server and standalone Pis are unchanged.
-- **Client Pi status file and Prometheus metrics** (off by default): with
-  `[client] status_enabled = True`, a network client writes
-  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
-  age, expected on/off per channel, overrides, GPIO readback of the relay
-  pins) from its own thread, so it keeps updating when packets stop.
-  `metrics_textfile_dir` also writes `lightshow_client.prom` for
-  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
-  client's channels off after N seconds without frames (0 = off, relays hold
-  their last state as before).
+- **Lightshow doctor and client control routes** (client Pis only): new
+  `/api/client/*` routes for the neighbor's operator account, an admin, or
+  the main show Pi with `X-LSP-Client-Key`. `GET status` shows how the show
+  runs plus its status file. `GET doctor` runs plain-English checks: the show
+  process, a frozen show, signal from the main show (red only while the
+  server says it's playing), reaching the server, relays read back vs
+  expected, Wi-Fi signal/drops/power save, undervoltage and throttling, CPU
+  temperature, disk, clock sync, memory and a recent reboot. The checks read
+  node_exporter on localhost:9100 when it runs, else `/proc`, `/sys`,
+  `vcgencmd`, `iw` and `timedatectl`. `POST show/restart|stop|start`,
+  `POST reboot` (`{"confirm": true}`) and `POST relay-test` (stops the show,
+  runs a test pattern for up to 30 s, always starts the show again). The
+  client supervisor is now wired in: its watchdog runs when `[client]
+  supervise = True`, and every restart, stop, start, reboot and relay test is
+  a `client_action` event. New optional `[client] server_host` /
+  `server_api_port` tell the doctor where the main show Pi's API is.
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.

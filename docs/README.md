@@ -18,11 +18,13 @@ LightShowPi Neo creates light shows synced to music on a Raspberry Pi 3, 4 or 5.
 - [Add buttons](howto/buttons.md)
 - [Schedule the show](howto/scheduling.md)
 - [Multi-Pi shows](howto/multi-pi.md)
+- [The client box page](howto/client-box.md): a how-to for the neighbor who hosts a client Pi
 - Public page, Cloudflare tunnel and cloud Worker: [deploy/README.md](../deploy/README.md)
 
 ## Running it
 
 - [Maintenance](maintenance.md): updates, backups, seasonal checklist, security
+- [Monitoring](monitoring.md): Prometheus and Grafana dashboard for every Pi, alerts on your phone
 - [Troubleshooting](troubleshooting.md): where the logs are, debugging step by step, common problems, known issues
 - [FAQ](faq.md)
 

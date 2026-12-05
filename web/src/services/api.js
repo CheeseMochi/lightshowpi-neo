@@ -346,6 +346,85 @@ export const devices = {
 };
 
 // =============================================================================
+// Client Pis API (admin, server only): proxied to each client's /api/client
+// =============================================================================
+
+const clientPath = (id, path) => `/clients/${encodeURIComponent(id)}/${path}`;
+
+export const clients = {
+  async list() {
+    return apiRequest('/clients', { cache: 'no-store' });
+  },
+
+  async status(id) {
+    return apiRequest(clientPath(id, 'status'), { cache: 'no-store' });
+  },
+
+  async doctor(id) {
+    return apiRequest(clientPath(id, 'doctor'), { cache: 'no-store' });
+  },
+
+  async restartShow(id) {
+    return apiRequest(clientPath(id, 'show/restart'), { method: 'POST' });
+  },
+
+  async stopShow(id) {
+    return apiRequest(clientPath(id, 'show/stop'), { method: 'POST' });
+  },
+
+  async startShow(id) {
+    return apiRequest(clientPath(id, 'show/start'), { method: 'POST' });
+  },
+
+  async reboot(id) {
+    return apiRequest(clientPath(id, 'reboot'), {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true })
+    });
+  },
+
+  async relayTest(id, body) {
+    return apiRequest(clientPath(id, 'relay-test'), {
+      method: 'POST',
+      body: JSON.stringify(body || {})
+    });
+  }
+};
+
+/** The ClientDashboard adapter for one client, through the server's proxy. */
+export function clientProxyAdapter(id) {
+  return {
+    status: () => clients.status(id),
+    doctor: () => clients.doctor(id),
+    restartShow: () => clients.restartShow(id),
+    stopShow: () => clients.stopShow(id),
+    startShow: () => clients.startShow(id),
+    reboot: () => clients.reboot(id),
+    relayTest: (body) => clients.relayTest(id, body)
+  };
+}
+
+// =============================================================================
+// This client Pi's own API (operator or admin, client Pis only): /api/client
+// =============================================================================
+
+const post = (path, body) => apiRequest(path, {
+  method: 'POST',
+  ...(body === undefined ? {} : { body: JSON.stringify(body) })
+});
+
+/** The ClientDashboard adapter for the Pi serving this page. */
+export const localClient = {
+  status: () => apiRequest('/client/status', { cache: 'no-store' }),
+  doctor: () => apiRequest('/client/doctor', { cache: 'no-store' }),
+  restartShow: () => post('/client/show/restart'),
+  stopShow: () => post('/client/show/stop'),
+  startShow: () => post('/client/show/start'),
+  reboot: () => post('/client/reboot', { confirm: true }),
+  relayTest: (body) => post('/client/relay-test', body || {})
+};
+
+// =============================================================================
 // Test mode API (relay test buttons)
 // =============================================================================
 

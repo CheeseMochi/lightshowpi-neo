@@ -6,6 +6,19 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Lightshow doctor on client Pis**: a client Pi's API answers under
+  `/api/client/` with plain-English health checks (is the show running, is it
+  getting signal from the main show, Wi-Fi, power supply, temperature, relays
+  and more), plus restart, stop, start, a relay test and reboot. The neighbor
+  hosting a client gets an operator account
+  (`python -m api.manage create-user <name> --role operator`). See
+  [the lightshow doctor](docs/troubleshooting.md#client-pi-the-lightshow-doctor).
+- **A web page for the client box**: open `http://<client>.local:8000` on a
+  phone and log in to see a green, amber or red banner, what needs a look,
+  which lights are on, and big buttons to restart the lights program, test
+  the lights or restart the box. Admins open the same page for any client from
+  **Clients** in the server's dashboard. See
+  [The client box page](docs/howto/client-box.md).
 - **Repeating colour groups along a strip**: `pattern_type = GROUP` repeats a
   short group of coloured lights (say red, white, green) all the way along an
   LED strip or Nanoleaf set, so every stretch of a whole-house strip shows the
@@ -72,6 +85,12 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   operator` makes a limited login for helpers. For now operators can only log
   in and change their own password; everything else stays admin-only. Existing
   users are admins, so nothing changes for you or the button manager.
+- **Reach client Pis from the server**: admins can check a client Pi's status
+  and doctor, restart, stop or start its show, run a relay test or reboot it
+  through the server's API (`/api/clients`), without logging in to the client.
+  Give each client a key in the Ansible vault (`vault_lsp_client_keys`), or set
+  `LSP_CLIENT_KEYS=name=key,...` in the server's `api.env`. See "Client API" in
+  `deploy/README.md`.
 
 ### 🐛 Notable Fixes
 
