@@ -65,6 +65,8 @@ EVENT_TYPES = (
     "show_start", "show_stop", "song_start", "song_end", "skip", "error",
     "button_press", "api_action", "config_change", "test_mode",
     "sequence_upload", "sequence_delete",
+    # Client Pi: show restart/stop/start/reboot/gave_up (supervisor) and relay_test
+    "client_action",
 )
 
 _FALSE = ("0", "false", "no", "off")

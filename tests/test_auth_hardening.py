@@ -418,7 +418,28 @@ class TestManageRoles:
 OPERATOR_ALLOWED = {
     "GET /api/auth/me",
     "POST /api/auth/password",
+    # Client Pi control (api/routers/client.py, mounted only on clients)
+    "GET /api/client/status",
+    "GET /api/client/doctor",
+    "POST /api/client/show/restart",
+    "POST /api/client/show/stop",
+    "POST /api/client/show/start",
+    "POST /api/client/reboot",
+    "POST /api/client/relay-test",
 }
+
+
+def client_app():
+    """An app with the client-mode routers (main.app mounts the server's in tests)."""
+    from fastapi import FastAPI
+    app = FastAPI()
+    main.mount_routers(app, client=True)
+    return app
+
+
+def client_protected_operations(app):
+    return [(m.upper(), p) for p, methods in app.openapi()["paths"].items()
+            for m, op in methods.items() if op.get("security")]
 
 
 def token_for(username, role=None):
@@ -511,7 +532,28 @@ class TestRoles:
 
     def test_allowed_set_is_real(self):
         ops = {f"{m} {p}" for m, p in protected_operations()}
+        ops |= {f"{m} {p}" for m, p in client_protected_operations(client_app())}
         assert OPERATOR_ALLOWED <= ops
+
+    def test_operator_is_denied_everything_else_on_a_client(self, client, operator):
+        """The client-mode routers: operators get only the /api/client routes."""
+        from unittest.mock import MagicMock
+        from api.routers import client as client_routes
+        from api.routers import devices
+        app = client_app()
+        for dep in (devices.get_store, client_routes.get_supervisor):
+            app.dependency_overrides[dep] = lambda: MagicMock()
+        c = TestClient(app)
+        ops = client_protected_operations(app)
+        assert ("GET", "/api/config/files") in ops
+        allowed = []
+        for method, path in ops:
+            if f"{method} {path}" in OPERATOR_ALLOWED:
+                continue
+            res = c.request(method, re.sub(r"\{[^}]+\}", "1", path), headers=operator)
+            if res.status_code != 403:
+                allowed.append(f"{method} {path} -> {res.status_code}")
+        assert allowed == []
 
     def test_operator_is_denied_everything_else(self, client, operator):
         # Managers that answer 503 without the lifespan get stubs, so each

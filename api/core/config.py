@@ -80,6 +80,9 @@ class APIConfig:
         self.client_supervise = self._get_bool('client', 'supervise', False)
         self.client_status_file = (self._get_str('client', 'status_file', '').strip()
                                    or '/dev/shm/lightshowpi/client_status.json')
+        self.client_status_enabled = self._get_bool('client', 'status_enabled', False)
+        # The doctor asks the main show Pi's /api/health whether it is playing
+        self.server_api_port = self._get_int('client', 'server_api_port', self.port)
 
         # Expose underlying configuration manager
         self.config = self.cm.config
@@ -88,6 +91,16 @@ class APIConfig:
         self.audio_processing = self.cm.audio_processing
 
         log.info(f"API configuration loaded (enabled={self.enabled}, port={self.port})")
+
+    def server_health_url(self) -> str:
+        """The main show Pi's ``/api/health`` URL for the doctor ('' if no host).
+
+        ``[client] server_host``, else ``[network] server``; port
+        ``[client] server_api_port`` (default: this Pi's ``[api] port``).
+        """
+        from api.services.doctor import server_health_url
+        host = (self.server_host or self._get_str('network', 'server', '')).strip()
+        return server_health_url(host, self.server_api_port) or ''
 
     def _get_bool(self, section: str, key: str, default: bool) -> bool:
         """Get boolean config value with fallback."""
