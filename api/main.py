@@ -38,7 +38,7 @@ from api.models.schemas import (
     UserLogin, AuthConfig, CurrentUser, PasswordChange, Token, SystemHealth, LightshowState
 )
 from api.routers import lightshow, schedules, buttons, test_mode, public, events
-from api.routers import config_files, devices, layout, songs
+from api.routers import clients, config_files, devices, layout, songs
 from api.routers import client as client_router
 from api.services.client_supervisor import ClientSupervisor
 from api.services.device_monitor import DeviceMonitor
@@ -242,6 +242,8 @@ def _start_server_services(app: FastAPI) -> None:
     )
     devices.set_monitor(device_monitor)
     device_monitor.start()
+    # Admin proxy to the client Pis' APIs (keys from LSP_CLIENT_KEYS / LSP_CLIENT_KEY)
+    clients.set_config(api_config)
     # Push the public show data to the cloud page ([api] cloud_url; blank = off)
     cloud_publisher = start_cloud_publisher(api_config, lambda: scheduler_service)
 
@@ -312,7 +314,7 @@ if cors_origins:
 
 # Routers mounted on a server or standalone Pi, in include order
 SERVER_ROUTERS = [lightshow, schedules, buttons, test_mode, public, songs,
-                  config_files, devices, layout, events]
+                  config_files, devices, layout, events, clients]
 # A client Pi plays another Pi's show (started by cron or a systemd unit), so it
 # gets no show control, schedules, songs, buttons, test mode, layout or public
 # page: a smaller surface. Client-only routers go at the end of this list.

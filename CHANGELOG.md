@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Admin proxy to client Pi APIs** (server/standalone, admin only):
+  `GET /api/clients` lists the client Pis from Devices with their last probe
+  status and whether a key is set (never the key). A fixed allowlist,
+  `/api/clients/{id}/status`, `doctor`, `show/restart|stop|start`, `reboot`
+  and `relay-test`, forwards to the client's `/api/client/*` on port 8000 with
+  `X-LSP-Client-Key`. The host comes only from Devices. Per-client keys come
+  from `LSP_CLIENT_KEYS=name=key,...` in the server's `api.env` (Ansible renders
+  it from `vault_lsp_client_keys`), with `LSP_CLIENT_KEY`/`[client] client_key`
+  as a shared fallback. A client that doesn't answer in 3 s (35 s for a relay
+  test) gives 504; a key the client refuses gives 502. `httpx` is now a runtime
+  dependency.
+- **Client Pi status file and Prometheus metrics** (off by default): with
+  `[client] status_enabled = True`, a network client writes
+  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
+  age, expected on/off per channel, overrides, GPIO readback of the relay
+  pins) from its own thread, so it keeps updating when packets stop.
+  `metrics_textfile_dir` also writes `lightshow_client.prom` for
+  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
+  client's channels off after N seconds without frames (0 = off, relays hold
+  their last state as before).
 - **Monitoring with Prometheus and Grafana** (Ansible, optional; the show
   doesn't depend on it, and `node_exporter_enabled: false` on a host leaves
   that Pi out):

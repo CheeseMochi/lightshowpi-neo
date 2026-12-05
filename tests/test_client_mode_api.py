@@ -17,7 +17,7 @@ from api import main
 from api.core.config import APIConfig
 from api.core.database import Database
 from api.routers import (
-    buttons, config_files, devices, lightshow, public, schedules, songs,
+    buttons, clients, config_files, devices, lightshow, public, schedules, songs,
 )
 from api.routers import client as client_routes
 from api.services import lightshow_manager as lightshow_manager_module
@@ -50,6 +50,7 @@ def isolated(monkeypatch, tmp_path):
         monkeypatch.setattr(main, name, getattr(main, name))
     for module, name in ((config_files, "_config_dir"), (devices, "_store"),
                          (devices, "_monitor"), (lightshow, "_database"),
+                         (clients, "_config"),
                          (public, "_api_config"), (songs, "_config"),
                          (buttons, "_button_manager"),
                          (schedules, "_scheduler_service"),
@@ -214,17 +215,17 @@ class TestRouterMounting:
         return app
 
     def test_server_routers_unchanged(self):
-        from api.routers import events, layout, test_mode
+        from api.routers import clients, events, layout, test_mode
         assert main.routers_for(False) == [lightshow, schedules, buttons, test_mode,
                                            public, songs, config_files, devices,
-                                           layout, events]
+                                           layout, events, clients]
 
     def test_client_has_no_show_routers(self):
         client = main.routers_for(True)
         assert client == main.CLIENT_ROUTERS
         for module in (config_files, devices):
             assert module in client
-        for module in (lightshow, schedules, songs, buttons, public):
+        for module in (lightshow, schedules, songs, buttons, public, clients):
             assert module not in client
 
     def test_devices_work_without_a_monitor(self, monkeypatch, tmp_path):

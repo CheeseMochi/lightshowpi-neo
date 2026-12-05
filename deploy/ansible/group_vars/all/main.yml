@@ -69,3 +69,7 @@ lsp_hw_watchdog: false
 # api.env as LSP_CLIENT_KEY. Per host from vault_lsp_client_keys, else one shared
 # vault_lsp_client_key; empty writes nothing.
 lsp_client_key: "{{ (vault_lsp_client_keys | default({})).get(inventory_hostname) | default(vault_lsp_client_key | default(''), true) }}"
+# Server/show hosts call the client Pis' APIs (/api/clients): api.env gets
+# LSP_CLIENT_KEYS (each vault_lsp_client_keys entry under its inventory hostname
+# and its ansible_host) and the shared vault_lsp_client_key as LSP_CLIENT_KEY.
+lsp_is_client_caller: "{{ 'server' in group_names or 'show' in group_names }}"

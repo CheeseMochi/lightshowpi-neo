@@ -79,6 +79,12 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   operator` makes a limited login for helpers. For now operators can only log
   in and change their own password; everything else stays admin-only. Existing
   users are admins, so nothing changes for you or the button manager.
+- **Reach client Pis from the server**: admins can check a client Pi's status
+  and doctor, restart, stop or start its show, run a relay test or reboot it
+  through the server's API (`/api/clients`), without logging in to the client.
+  Give each client a key in the Ansible vault (`vault_lsp_client_keys`), or set
+  `LSP_CLIENT_KEYS=name=key,...` in the server's `api.env`. See "Client API" in
+  `deploy/README.md`.
 
 ### 🐛 Notable Fixes
 
