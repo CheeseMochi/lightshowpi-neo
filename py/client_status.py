@@ -338,18 +338,23 @@ class StatusWriter(threading.Thread):
     :param interval: seconds between writes
     :param metrics_textfile_dir: directory for ``lightshow_client.prom``, or
         empty/None for no metrics
+    :param metrics_interval: minimum seconds between ``.prom`` rewrites.
+        Prometheus scrapes every 15 s, so writing it every second only wears
+        the disk the textfile directory sits on.
     :param readback: optional callable returning per-channel GPIO levels
     """
 
     def __init__(self, stats, channels, status_file, interval=1.0,
                  metrics_textfile_dir=None, readback=None,
-                 clock=time.monotonic, wall=time.time):
+                 clock=time.monotonic, wall=time.time, metrics_interval=15.0):
         super(StatusWriter, self).__init__(name="client-status", daemon=True)
         self.stats = stats
         self.channels = channels
         self.status_file = status_file
         self.interval = max(0.1, float(interval))
         self.metrics_textfile_dir = metrics_textfile_dir or None
+        self.metrics_interval = max(0.0, float(metrics_interval))
+        self._last_prom_mono = None
         self.readback = readback
         self.clock = clock
         self.wall = wall
@@ -372,8 +377,9 @@ class StatusWriter(threading.Thread):
                                   running=running, clock=self.clock,
                                   wall=self.wall, boot_id=self.boot_id)
             atomic_write(self.status_file, json.dumps(status, sort_keys=True) + "\n")
-            if self.prom_path:
+            if self.prom_path and self._prom_due(running):
                 atomic_write(self.prom_path, render_prometheus(status))
+                self._last_prom_mono = self.clock()
         except Exception as err:
             message = "%s: %s" % (type(err).__name__, err)
             if message != self._last_error:
@@ -385,6 +391,12 @@ class StatusWriter(threading.Thread):
             self._last_error = None
         self.writes += 1
         return True
+
+    def _prom_due(self, running):
+        """True when the .prom file should be rewritten (always on the final write)."""
+        if not running or self._last_prom_mono is None:
+            return True
+        return self.clock() - self._last_prom_mono >= self.metrics_interval
 
     def run(self):
         while not self._stop_event.is_set():
