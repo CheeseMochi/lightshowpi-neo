@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules, songs, buttons, test mode, layout and the public page return 404.
   `/api/health` adds `role` (`client`, `server` or `standalone`) and
   `networking`. Server and standalone Pis are unchanged.
+- **Client Pi status file and Prometheus metrics** (off by default): with
+  `[client] status_enabled = True`, a network client writes
+  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
+  age, expected on/off per channel, overrides, GPIO readback of the relay
+  pins) from its own thread, so it keeps updating when packets stop.
+  `metrics_textfile_dir` also writes `lightshow_client.prom` for
+  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
+  client's channels off after N seconds without frames (0 = off, relays hold
+  their last state as before).
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.

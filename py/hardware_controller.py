@@ -98,6 +98,10 @@ class LEDManager(BaseManager):
     pass
 
 class Hardware(object):
+    # Client status counters and the silence blackout (client_status.py).
+    # None = off, the default: receive_and_process then runs as before.
+    client_stats = None
+    silence_blackout = None
 
     def __init__(self, param_config=None):
         self.cm = configuration_manager.Configuration(param_config=param_config)
@@ -592,6 +596,8 @@ class Hardware(object):
         if hasattr(self.network, 'receive_control_message'):
             ctrl_msg = self.network.receive_control_message()
             if ctrl_msg:
+                if self.client_stats is not None:
+                    self.client_stats.record_control(ctrl_msg.get('type'))
                 # Handle different control message types
                 if ctrl_msg.get('type') == 'overrides':
                     # Apply override configuration
@@ -605,8 +611,15 @@ class Hardware(object):
         # Receive data (sACN or legacy)
         data = self.network.receive()
         if not data:
-            # sACN: invalid, out-of-order or someone else's packet
+            # sACN: invalid, out-of-order or someone else's packet; or a
+            # receive timeout (only set when [client] silence_blackout_s > 0)
+            if self.client_stats is not None or self.silence_blackout is not None:
+                self._no_frame()
             return
+        if self.client_stats is not None:
+            self.client_stats.record_packet()
+        if self.silence_blackout is not None:
+            self.silence_blackout.frame()
         temp_override = True
 
         if isinstance(data[0], (int, np.integer)):
@@ -657,6 +670,49 @@ class Hardware(object):
                 level = 0
             self.set_light(pin, temp_override, level)
 
+
+    def _no_frame(self):
+        """receive() gave no frame: count it and apply the silence blackout."""
+        if getattr(self.network, 'rx_timed_out', False):
+            self.network.rx_timed_out = False
+        elif self.client_stats is not None:
+            self.client_stats.record_bad()
+        if self.silence_blackout is not None and self.silence_blackout.check():
+            logging.warning("no frames from the server for %.1f s: turning all channels off",
+                            self.silence_blackout.timeout_s)
+            self.turn_off_lights()
+            if self.client_stats is not None:
+                self.client_stats.record_blackout()
+
+    def read_relay_levels(self):
+        """Read back the GPIO level of each channel's output line.
+
+        Returns a list (0-based pin index) of 0/1, or None for channels that
+        can't be read (PWM, PiGlow, expander pins >= 65). Returns None when
+        GPIO isn't the real lgpio backend (the mock always reads 0) or isn't
+        initialized. Called from the client status writer thread.
+
+        TODO(Pi): verify that lgpio.gpio_read on a line claimed as output
+        returns the driven level, and that it is safe next to the show's
+        writes from the main thread.
+        """
+        if getattr(wiringpi, '__name__', '') != 'gpio_adapter':
+            return None
+        lgpio = getattr(wiringpi, 'lgpio', None)
+        handle = getattr(wiringpi, '_chip_handle', None)
+        if lgpio is None or handle is None:
+            return None
+        levels = []
+        for channel in self.channels:
+            pin = channel.pin_number
+            if channel.pwm or getattr(channel, 'piglow', False) or pin >= 65:
+                levels.append(None)
+                continue
+            try:
+                levels.append(int(lgpio.gpio_read(handle, wiringpi._translate_pin(pin))))
+            except Exception:
+                levels.append(None)
+        return levels
 
     def clean_up(self):
         """
@@ -726,6 +782,10 @@ class Channel(object):
         self.pwm_off = pwm_max * int(active_low_mode)
 
         self.inout = 'Not set'
+        self.piglow = piglow
+        # Value last passed to the pin (after active_low and overrides);
+        # read by the client status writer
+        self.last_output = None
         self.always_on = False
         self.always_off = False
         self.inverted = False
@@ -802,6 +862,7 @@ class Channel(object):
             if self.inverted:
                 brightness = 1 - brightness
 
+        self.last_output = brightness
         self.action(brightness)
 
 
