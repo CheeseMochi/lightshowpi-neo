@@ -44,6 +44,9 @@ def _render(template, **context):
         trim_blocks=True,
         undefined=jinja2.StrictUndefined,
     )
+    # Ansible's bool filter, as the templates use it
+    env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
+    env.filters["dirname"] = os.path.dirname
     context.setdefault("ansible_managed", "Ansible managed")
     return env.get_template(template.name).render(**context)
 
@@ -205,6 +208,43 @@ def test_scrape_config_lists_each_pi_once_with_role_labels():
     assert by_instance["piserver-neo"]["labels"]["groups"] == "server,show"
 
 
+def test_scrape_config_leaves_out_hosts_with_monitoring_off():
+    text = _render(
+        METRICS / "templates" / "prometheus.yml.j2",
+        prometheus_scrape_groups=["show", "client"],
+        prometheus_scrape_interval="15s",
+        groups={"show": ["piserver-neo"], "client": ["piclient"]},
+        hostvars={"piserver-neo": {"node_exporter_enabled": False},
+                  "piclient": {"node_exporter_enabled": True}},
+    )
+    node = next(j for j in yaml.safe_load(text)["scrape_configs"] if j["job_name"] == "node")
+    assert [sc["labels"]["instance"] for sc in node["static_configs"]] == ["piclient"]
+
+
+def test_textfile_dir_is_in_ram_and_recreated_at_boot():
+    all_vars = _load_yaml(ROLES.parent / "group_vars" / "all" / "main.yml")
+    assert all_vars["node_exporter_textfile_dir"].startswith("/run/")
+    assert all_vars["node_exporter_enabled"] is True
+    text = _render(
+        NODE / "templates" / "lightshowpi-node-exporter.tmpfiles.j2",
+        node_exporter_textfile_dir="/run/lightshowpi/node-exporter",
+        node_exporter_textfile_group_resolved="scroce",
+    )
+    lines = [line.split() for line in text.splitlines() if line and not line.startswith("#")]
+    assert lines == [["d", "/run/lightshowpi", "0755", "root", "root", "-"],
+                     ["d", "/run/lightshowpi/node-exporter", "2775", "root", "scroce", "-"]]
+
+
+def test_node_exporter_role_has_an_off_switch():
+    tasks = _load_yaml(NODE / "tasks" / "main.yml")
+    conditions = [str(t.get("when")) for t in tasks]
+    assert any("node_exporter_enabled" in c and "not" not in c for c in conditions)
+    off = next(t for t in tasks if "not (node_exporter_enabled" in str(t.get("when")))
+    names = " ".join(t["name"] for t in off["block"])
+    assert "Stop and disable node_exporter" in names
+    assert "Stop and disable the rpi-throttled timer" in names
+
+
 def test_scrape_config_with_no_hosts_is_still_valid_yaml():
     text = _render(
         METRICS / "templates" / "prometheus.yml.j2",
@@ -223,7 +263,8 @@ def test_scrape_config_with_no_hosts_is_still_valid_yaml():
 def _textfile_group(override, passwd, group, lsp_user="scroce"):
     """Evaluate the role's set_fact expression with plain Jinja (dict2items stubbed)."""
     tasks = _load_yaml(NODE / "tasks" / "main.yml")
-    task = next(t for t in tasks if "ansible.builtin.set_fact" in t)
+    flat = [t for top in tasks for t in (top.get("block") or [top])]
+    task = next(t for t in flat if "ansible.builtin.set_fact" in t)
     expression = task["ansible.builtin.set_fact"]["node_exporter_textfile_group_resolved"]
     env = jinja2.Environment()
     env.filters["dict2items"] = lambda d: [{"key": k, "value": v} for k, v in d.items()]
@@ -247,14 +288,14 @@ def test_node_exporter_args_enable_the_extra_collectors():
     defaults = _load_yaml(NODE / "defaults" / "main.yml")
     text = _render(
         NODE / "templates" / "prometheus-node-exporter.default.j2",
-        node_exporter_textfile_dir="/var/lib/prometheus/node-exporter",
+        node_exporter_textfile_dir="/run/lightshowpi/node-exporter",
         **{k: v for k, v in defaults.items() if k.startswith("node_exporter_")},
     )
     args_line = next(line for line in text.splitlines() if line.startswith("ARGS="))
     args = args_line.removeprefix('ARGS="').removesuffix('"').split()
     assert "--collector.wifi" in args
     assert "--collector.systemd" in args
-    assert "--collector.textfile.directory=/var/lib/prometheus/node-exporter" in args
+    assert "--collector.textfile.directory=/run/lightshowpi/node-exporter" in args
     assert "--collector.systemd.unit-include=(lightshowpi|cloudflared|ssh).*" in args
     assert all(a.startswith("--") for a in args)
 
