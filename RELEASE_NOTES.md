@@ -68,6 +68,10 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   `[api] turnstile_site_key` and `turnstile_secret_key` and logins through the
   Cloudflare tunnel get a Cloudflare Turnstile check. Logins on your home
   network don't. See "Turnstile on the admin login" in `deploy/README.md`.
+- **Operator accounts**: `python -m api.manage create-user <name> --role
+  operator` makes a limited login for helpers. For now operators can only log
+  in and change their own password; everything else stays admin-only. Existing
+  users are admins, so nothing changes for you or the button manager.
 
 ### 🐛 Notable Fixes
 
