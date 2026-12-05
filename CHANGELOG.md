@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Client dashboard in the web UI**: on a client Pi (`/api/health` role
+  `client`), every page is a phone-friendly dashboard behind login, for
+  operator and admin accounts. It shows a green/amber/red banner from the
+  lightshow doctor, the checks that need a look (with hints, passing ones
+  folded into "N checks OK"), one tile per light with expected on/off and a
+  warning when the relay readback disagrees, and the buttons **Restart lights
+  program**, **Test the lights** (flash all or one at a time, 10 s) and
+  **Restart the box** (with a confirm dialog). It polls every 5 s while the
+  tab is visible. Technical details sit in a collapsed "Details for Steve"
+  section. On the server, a new **Clients** screen in the admin dashboard
+  lists the client Pis and opens the same dashboard through the
+  `/api/clients/{id}` proxy. Operator accounts on a server see "This account
+  can only manage a client box" instead of the admin dashboard. Devices shows
+  "last heard" for client Pis, and Activity labels `client_action` events.
+  How-to for the neighbor: [docs/howto/client-box.md](docs/howto/client-box.md).
 - **Admin proxy to client Pi APIs** (server/standalone, admin only):
   `GET /api/clients` lists the client Pis from Devices with their last probe
   status and whether a key is set (never the key). A fixed allowlist,
@@ -70,15 +85,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules, songs, buttons, test mode, layout and the public page return 404.
   `/api/health` adds `role` (`client`, `server` or `standalone`) and
   `networking`. Server and standalone Pis are unchanged.
-- **Client Pi status file and Prometheus metrics** (off by default): with
-  `[client] status_enabled = True`, a network client writes
-  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
-  age, expected on/off per channel, overrides, GPIO readback of the relay
-  pins) from its own thread, so it keeps updating when packets stop.
-  `metrics_textfile_dir` also writes `lightshow_client.prom` for
-  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
-  client's channels off after N seconds without frames (0 = off, relays hold
-  their last state as before).
 - **Lightshow doctor and client control routes** (client Pis only): new
   `/api/client/*` routes for the neighbor's operator account, an admin, or
   the main show Pi with `X-LSP-Client-Key`. `GET status` shows how the show

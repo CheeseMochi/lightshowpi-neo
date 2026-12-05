@@ -39,6 +39,10 @@ Start the client:
 
 Or run `python py/synchronized_lights.py`. In client mode it waits for packets instead of playing music. Clients don't need the API.
 
+## Client web page
+
+With the API running on the client, `http://<client>.local:8000` is a phone-friendly status page with restart, light-test and reboot buttons. The server's admin UI reaches the same page under **Clients**. See [The client box page](client-box.md).
+
 ## Check
 
 On the client, while the server plays (stop the client first, because they share port 5568):

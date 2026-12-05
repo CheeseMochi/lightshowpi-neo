@@ -14,6 +14,7 @@ const TYPE_FILTERS = [
   { value: 'buttons', label: 'Button presses', types: ['button_press'] },
   { value: 'admin', label: 'Admin actions', types: ['api_action', 'config_change', 'sequence_upload', 'sequence_delete'] },
   { value: 'test', label: 'Test mode', types: ['test_mode'] },
+  { value: 'client', label: 'Client Pi actions', types: ['client_action'] },
   { value: 'errors', label: 'Errors', types: ['error'] }
 ];
 
@@ -29,6 +30,7 @@ const TYPE_LABELS = {
   sequence_upload: 'Sequence upload',
   sequence_delete: 'Sequence delete',
   test_mode: 'Test mode',
+  client_action: 'Client Pi',
   error: 'Error'
 };
 
@@ -55,6 +57,15 @@ function describe(event) {
       return [d.user, d.replaced ? 'replaced' : 'new', d.rows && `${d.rows} rows`].filter(Boolean).join(' · ');
     case 'sequence_delete':
       return d.user || '';
+    case 'client_action':
+      return [
+        d.action && String(d.action).replace(/_/g, ' '),
+        d.ok === false ? 'failed' : null,
+        d.pattern,
+        d.reason,
+        d.user,
+        d.error || d.detail
+      ].filter(Boolean).join(' · ');
     case 'error':
       return [d.action, d.message].filter(Boolean).join(': ');
     default:
