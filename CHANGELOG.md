@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **API client mode**: on a client Pi (`[network] networking = client` or
+  `sacn_client`) the API no longer starts the scheduler, show manager, button
+  service, test mode, device monitor or cloud publisher, and never stops the
+  show on shutdown (the client show runs from cron or a systemd unit). It
+  mounts only the config, devices and events routers; show control,
+  schedules, songs, buttons, test mode, layout and the public page return 404.
+  `/api/health` adds `role` (`client`, `server` or `standalone`) and
+  `networking`. Server and standalone Pis are unchanged.
 - **Client Pi status file and Prometheus metrics** (off by default): with
   `[client] status_enabled = True`, a network client writes
   `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
