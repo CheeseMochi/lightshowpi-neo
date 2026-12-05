@@ -44,6 +44,14 @@ lsp_web_dist_src: "{{ playbook_dir }}/../../web/dist"
 # Groups the service account joins (missing groups are skipped)
 lsp_hw_groups: [gpio, audio, i2c, spi]
 
+# Monitoring (roles/node_exporter, on every Pi). node_exporter reads *.prom files
+# from this directory, on /run (RAM: no SD card writes; tmpfiles.d recreates it
+# at boot). It is group-writable by lsp_user's
+# primary group, so the client status writer can drop lightshow_client.prom here.
+node_exporter_textfile_dir: /run/lightshowpi/node-exporter
+# Set false on a host (inventory host var) to leave it out of monitoring: the
+# role then stops and disables node_exporter and the rpi-throttled timer there.
+node_exporter_enabled: true
 # --- Client hosts (roles/lightshowpi/tasks/client.yml; on in group_vars/client) ---
 # How the client show starts at boot:
 #   cron    - the @reboot entry in show_schedule_entries runs bin/start_lightshow_client;

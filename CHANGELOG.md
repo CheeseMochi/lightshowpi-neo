@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Monitoring with Prometheus and Grafana** (Ansible, optional; the show
+  doesn't depend on it, and `node_exporter_enabled: false` on a host leaves
+  that Pi out):
+  `make monitoring` installs `prometheus-node-exporter` on every Pi, with the
+  `wifi` and `systemd` collectors (`lightshowpi*`, `cloudflared*`, `ssh*`
+  units only) and a textfile directory
+  (`/run/lightshowpi/node-exporter`, in RAM so metrics never write to the SD
+  card, recreated at boot by tmpfiles.d, writable by the show user's group),
+  plus an `rpi-throttled` timer that exports the `vcgencmd get_throttled`
+  bits every 30 s (`rpi_undervoltage_now` etc.). Hosts in a new `metrics`
+  inventory group get Prometheus (30-day retention, targets generated from
+  the inventory) and Grafana with a provisioned "LightShowPi fleet" dashboard
+  (a row per Pi) and alerts for a Pi down, under-voltage, relay mismatch,
+  low disk and a hot CPU, sent to an ntfy topic on your phone. New vault
+  keys `vault_grafana_admin_password` and `vault_grafana_ntfy_topic`. See
+  `docs/monitoring.md`.
 - **Client show under systemd, with a supervisor**: Ansible installs
   `lightshowpi-client.service` on client Pis. It has `Restart=always` and
   cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
