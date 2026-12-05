@@ -8,11 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Monitoring with Prometheus and Grafana** (Ansible, optional):
+- **Monitoring with Prometheus and Grafana** (Ansible, optional; the show
+  doesn't depend on it, and `node_exporter_enabled: false` on a host leaves
+  that Pi out):
   `make monitoring` installs `prometheus-node-exporter` on every Pi, with the
   `wifi` and `systemd` collectors (`lightshowpi*`, `cloudflared*`, `ssh*`
   units only) and a textfile directory
-  (`/var/lib/prometheus/node-exporter`, writable by the show user's group),
+  (`/run/lightshowpi/node-exporter`, in RAM so metrics never write to the SD
+  card, recreated at boot by tmpfiles.d, writable by the show user's group),
   plus an `rpi-throttled` timer that exports the `vcgencmd get_throttled`
   bits every 30 s (`rpi_undervoltage_now` etc.). Hosts in a new `metrics`
   inventory group get Prometheus (30-day retention, targets generated from

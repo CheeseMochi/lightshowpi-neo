@@ -17,8 +17,14 @@ node_exporter is light (a few MB of RAM, about one scrape every 15 s), so it is 
 On every Pi:
 
 - node_exporter runs with its default collectors (CPU, memory, disks, network, temperature, time sync, ...) plus `wifi` (signal strength) and `systemd` (state of the `lightshowpi*`, `cloudflared*` and `ssh*` units only).
-- `/var/lib/prometheus/node-exporter` is the textfile directory. Any `*.prom` file in it is exported. It is group-writable by the show user's group, so the client status writer can drop `lightshow_client.prom` there.
+- `/run/lightshowpi/node-exporter` is the textfile directory. Any `*.prom` file in it is exported. It is on `/run`, which is RAM, so metrics never write to the SD card; `/etc/tmpfiles.d/lightshowpi-node-exporter.conf` recreates it at every boot. It is group-writable by the show user's group, so the client status writer can drop `lightshow_client.prom` there. Set `[client] metrics_textfile_dir = /run/lightshowpi/node-exporter` on a client. That file is rewritten at most every `[client] metrics_interval` seconds (15 by default).
 - `rpi-throttled.timer` runs `vcgencmd get_throttled` every 30 s and writes `rpi_throttled.prom`. On a machine without `vcgencmd` it writes nothing.
+
+### The show doesn't depend on monitoring
+
+Prometheus pulls from each Pi; no Pi pushes to it or waits on it. If pibench-server is down, the show, the client API, the doctor page and the dashboards all carry on. You lose the history and the phone alerts, and nothing alerts you that alerting is down.
+
+To leave a Pi out of monitoring, set `node_exporter_enabled: false` on that host in `inventory.yml` and run `make monitoring HOST=<pi>`. That stops and disables node_exporter and the throttle timer there, and Prometheus stops scraping it, so it doesn't alert as down. On a client, also clear `[client] metrics_textfile_dir`. To switch it off on the Pi right away: `sudo systemctl disable --now prometheus-node-exporter rpi-throttled.timer`.
 
 There's no firewall on the Pis, so port 9100 is open to anyone on the same network. It only serves read-only metrics, but keep it off networks you don't trust.
 
@@ -127,8 +133,8 @@ On any Pi:
 ```bash
 systemctl status prometheus-node-exporter rpi-throttled.timer
 curl -s localhost:9100/metrics | grep -E '^(rpi_|node_wifi_station_signal_dbm|node_systemd_unit_state.*lightshowpi)'
-cat /var/lib/prometheus/node-exporter/rpi_throttled.prom
-ls -ld /var/lib/prometheus/node-exporter          # drwxrwsr-x root <show user's group>
+cat /run/lightshowpi/node-exporter/rpi_throttled.prom
+ls -ld /run/lightshowpi/node-exporter          # drwxrwsr-x root <show user's group>
 ```
 
 On the metrics Pi:
