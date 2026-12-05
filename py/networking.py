@@ -120,6 +120,16 @@ class Networking(object):
                 self.network_stream.close()
             sys.exit(1)
 
+    def set_receive_timeout(self, seconds):
+        """Make receive() return None after ``seconds`` without a packet.
+
+        Off by default (the socket blocks); used for the client silence
+        blackout. A timed-out receive sets ``rx_timed_out``.
+        """
+        self.rx_timed_out = False
+        if self.network_stream is not None:
+            self.network_stream.settimeout(seconds)
+
     def close_connection(self):
         """Close the network stream"""
         self.ready = False
@@ -133,7 +143,12 @@ class Networking(object):
         :return: data
         :rtype tuple: np.array | tuple
         """
-        data, address = self.network_stream.recvfrom(self.network_buffer)
+        try:
+            data, address = self.network_stream.recvfrom(self.network_buffer)
+        except socket.timeout:
+            # Only with set_receive_timeout() ([client] silence_blackout_s)
+            self.rx_timed_out = True
+            return None
         try:
             data = pickle.loads(data)
         except Exception as err:  # truncated/garbled packet: lights off for one frame

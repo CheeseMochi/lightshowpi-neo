@@ -92,3 +92,41 @@ def test_stop_never_kills_its_own_callers(home, script):
         ["bash", "-c", 'bash "$1"; exit 0', caller_name, str(home / "bin" / script)],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
     assert result.returncode == 0, f"{script} killed its caller ({result.returncode})"
+
+
+# stop_lightshow_server stops the API on purpose, so it isn't listed
+@pytest.mark.parametrize("script", ["stop_lightshow_client", "stop_music_and_lights"])
+def test_stop_spares_the_api(home, script):
+    """bin/start_api.sh runs the API under `sudo ... bash -c "source .../activate
+    lightshowpi-neo && cd <repo> && python -m api.main"`. That command line holds
+    "lightshowpi" and the repo path, so the `pgrep -f lightshowpi` sweep killed
+    it (and sudo passed the SIGTERM on to the API). The client supervisor calls
+    stop_lightshow_client from inside the API, so the API must survive it."""
+    home, env = home
+    api = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)",
+         f"bash -c source activate lightshowpi-neo && cd {home} && python -m api.main"],
+        cwd=home, env=env)
+    try:
+        subprocess.run(["bash", str(home / "bin" / script)], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        assert api.poll() is None, f"{script} killed the API"
+    finally:
+        api.kill()
+        api.wait()
+
+
+def test_stop_stops_the_systemd_client_unit(home, tmp_path):
+    """With lsp_client_boot: systemd, a killed client comes back (Restart=always),
+    so the stop script stops lightshowpi-client.service first, without a prompt."""
+    home, env = home
+    calls = tmp_path / "systemctl.log"
+    fake = Path(env["PATH"].split(":")[0]) / "systemctl"
+    fake.write_text(f'#!/bin/bash\necho "$*" >> "{calls}"\nexit 0\n')
+    fake.chmod(0o755)
+    subprocess.run(["bash", str(home / "bin" / "stop_lightshow_client")], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   timeout=60, check=True)
+    lines = calls.read_text().splitlines()
+    assert "is-active --quiet lightshowpi-client.service" in lines
+    assert "--no-ask-password stop lightshowpi-client.service" in lines

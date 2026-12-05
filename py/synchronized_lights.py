@@ -88,6 +88,7 @@ from numpy import where, clip, round, nan_to_num
 
 import Platform
 import audio_timing
+import client_status
 import fft
 import networking
 from prepostshow import PrePostShow
@@ -1169,6 +1170,8 @@ class Lightshow(object):
 
         print
 
+        writer = self.start_client_status()
+
         try:
             while True:
                 hc.receive_and_process()
@@ -1177,7 +1180,63 @@ class Lightshow(object):
             log.info("CTRL<C> pressed, stopping")
             print("stopping")
 
+            # stop the writer before GPIO teardown (readback reads the pins)
+            writer = self.stop_client_status(writer)
             hc.clean_up()
+
+        finally:
+            # SIGTERM/SIGINT arrive as SystemExit; atexit cleans up after this
+            self.stop_client_status(writer)
+
+    @staticmethod
+    def start_client_status():
+        """Set up the optional [client] status writer and silence blackout.
+
+        Returns the running StatusWriter, or None when status is off. Both are
+        off by default, leaving the client loop exactly as before.
+        """
+        client_cfg = getattr(cm, 'client', None)
+        if client_cfg is None:
+            return None
+
+        writer = None
+        stats = None
+        if client_cfg.status_enabled:
+            stats = client_status.ClientStats(mode=cm.network.networking)
+            writer = client_status.StatusWriter(
+                stats, hc.channels, client_cfg.status_file,
+                interval=client_cfg.status_interval,
+                metrics_textfile_dir=client_cfg.metrics_textfile_dir,
+                readback=hc.read_relay_levels)
+            hc.client_stats = stats
+            writer.start()
+            log.info("client status: writing %s every %.1f s%s",
+                     client_cfg.status_file, client_cfg.status_interval,
+                     " (+ metrics in %s)" % client_cfg.metrics_textfile_dir
+                     if client_cfg.metrics_textfile_dir else "")
+
+        if client_cfg.silence_blackout_s > 0:
+            set_timeout = getattr(hc.network, 'set_receive_timeout', None)
+            if callable(set_timeout):
+                set_timeout(1.0)
+                hc.silence_blackout = client_status.SilenceBlackout(
+                    client_cfg.silence_blackout_s)
+                log.info("client silence blackout: all channels off after %.1f s "
+                         "without frames", client_cfg.silence_blackout_s)
+            else:
+                log.warning("silence_blackout_s is set but this network mode "
+                            "has no receive timeout; ignoring it")
+        return writer
+
+    @staticmethod
+    def stop_client_status(writer):
+        """Stop the status writer (final ``running: false`` write). Returns None."""
+        if writer is not None:
+            try:
+                writer.stop()
+            except Exception:
+                log.exception("could not stop the client status writer")
+        return None
 
     def ambient_mode(self):
         """Ambient mode - hold lights steady without playing music

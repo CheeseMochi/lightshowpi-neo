@@ -76,7 +76,8 @@ class Database:
                     username TEXT UNIQUE NOT NULL,
                     password_hash TEXT NOT NULL,
                     allowed_ips TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    role TEXT NOT NULL DEFAULT 'admin'
                 )
             """)
 
@@ -238,6 +239,14 @@ class Database:
                 """)
                 conn.commit()
                 log.info("Migration completed: mode column added to schedule table")
+
+            # Migration: users.role (admin|operator). Users from before roles
+            # existed were all admins, so the default keeps them admins.
+            cursor.execute("PRAGMA table_info(users)")
+            if 'role' not in [col[1] for col in cursor.fetchall()]:
+                log.info("Migrating users table: adding role column (existing users are admins)")
+                cursor.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'")
+                conn.commit()
 
     def insert_default_data(self):
         """Insert default data if tables are empty."""

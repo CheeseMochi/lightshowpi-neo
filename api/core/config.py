@@ -17,6 +17,9 @@ from configuration_manager import Configuration
 
 log = logging.getLogger(__name__)
 
+# [network] networking modes in which this Pi is a client of another Pi's show
+CLIENT_MODES = ("client", "sacn_client")
+
 
 class APIConfig:
     """
@@ -67,9 +70,16 @@ class APIConfig:
 
         # Load client settings (for client Pis)
         self.client_id = self._get_str('client', 'client_id', '')
-        self.client_key = self._get_str('client', 'client_key', '')
+        # LSP_CLIENT_KEY (from /etc/lightshowpi/api.env, set by Ansible) wins
+        # over the config file, so the key needn't sit in overrides.cfg
+        self.client_key = (os.environ.get('LSP_CLIENT_KEY', '').strip()
+                           or self._get_str('client', 'client_key', '').strip())
         self.server_host = self._get_str('client', 'server_host', '')
         self.server_port = self._get_int('client', 'server_port', 8001)
+        # Client show watchdog (api/services/client_supervisor.py): off by default
+        self.client_supervise = self._get_bool('client', 'supervise', False)
+        self.client_status_file = (self._get_str('client', 'status_file', '').strip()
+                                   or '/dev/shm/lightshowpi/client_status.json')
 
         # Expose underlying configuration manager
         self.config = self.cm.config
@@ -123,9 +133,27 @@ class APIConfig:
         Returns:
             bool: True if client mode
         """
-        # [network] networking: off, server, serverjson, client, sacn_server, sacn_client
-        mode = str(getattr(self.cm.network, "networking", "off") or "off").strip().lower()
-        return mode in ("client", "sacn_client")
+        return self.networking_mode() in CLIENT_MODES
+
+    def networking_mode(self) -> str:
+        """
+        The ``[network] networking`` mode, lower-cased (``off`` when unset).
+
+        One of off, server, serverjson, client, sacn_server, sacn_client.
+        """
+        return str(getattr(self.cm.network, "networking", "off") or "off").strip().lower()
+
+    def role(self) -> str:
+        """
+        This Pi's role in a networked show: ``client``, ``server`` or
+        ``standalone`` (networking off).
+        """
+        mode = self.networking_mode()
+        if mode in CLIENT_MODES:
+            return "client"
+        if mode == "off":
+            return "standalone"
+        return "server"
 
     def update_state(self, key: str, value: str):
         """

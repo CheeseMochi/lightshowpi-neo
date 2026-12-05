@@ -21,6 +21,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   low disk and a hot CPU, sent to an ntfy topic on your phone. New vault
   keys `vault_grafana_admin_password` and `vault_grafana_ntfy_topic`. See
   `docs/monitoring.md`.
+- **Client show under systemd, with a supervisor**: Ansible installs
+  `lightshowpi-client.service` on client Pis. It has `Restart=always` and
+  cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
+  enables the unit and drops the `@reboot` cron start; the default, `cron`,
+  changes nothing. A polkit rule lets the show user restart only that unit and
+  reboot the Pi, so the API needs no sudo. Client Pis also get Wi-Fi power save
+  off and the hardware watchdog (`RuntimeWatchdogSec=15`). The new
+  `api/services/client_supervisor.py` (not wired in yet) tells whether the show
+  is managed by the unit, adopted from cron, duplicated or stopped. It restarts
+  the show through systemd or the scripts, and its optional watchdog
+  (`[client] supervise`) restarts a stopped or hung show, at most 3 times in
+  10 minutes. It waits 2 minutes after the API starts before starting a
+  stopped show, so the cron `@reboot` start isn't doubled. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
+  `[client] client_key`.
+- `bin/stop_lightshow_client` now stops `lightshowpi-client.service` before
+  killing the show, which systemd would otherwise start again. It also spares
+  the API: its `pgrep -f lightshowpi` sweep used to kill the
+  `bin/start_api.sh` wrapper, and with it the API.
+- **API client mode**: on a client Pi (`[network] networking = client` or
+  `sacn_client`) the API no longer starts the scheduler, show manager, button
+  service, test mode, device monitor or cloud publisher, and never stops the
+  show on shutdown (the client show runs from cron or a systemd unit). It
+  mounts only the config, devices and events routers; show control,
+  schedules, songs, buttons, test mode, layout and the public page return 404.
+  `/api/health` adds `role` (`client`, `server` or `standalone`) and
+  `networking`. Server and standalone Pis are unchanged.
+- **Client Pi status file and Prometheus metrics** (off by default): with
+  `[client] status_enabled = True`, a network client writes
+  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
+  age, expected on/off per channel, overrides, GPIO readback of the relay
+  pins) from its own thread, so it keeps updating when packets stop.
+  `metrics_textfile_dir` also writes `lightshow_client.prom` for
+  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
+  client's channels off after N seconds without frames (0 = off, relays hold
+  their last state as before).
 - **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
   GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
   each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.
@@ -298,6 +333,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   second) instead of on every audio chunk.
 
 ### Security
+- **Operator role, default-deny**: users now have a role, `admin` or
+  `operator` (new `users.role` column, added on startup; existing users,
+  including the button manager's `admin`, stay admins). The role is read from
+  the database on every request, so `set-role` and deleting a user take
+  effect on the next request (deleted users get 401). Every existing route is
+  admin-only: operators get 403 everywhere except `GET /api/auth/me` (new:
+  `{username, role}`) and `POST /api/auth/password`. Login responses and
+  tokens include the role. New CLI commands: `python -m api.manage
+  create-user <name> --role operator` (prompts, or `--password-stdin`),
+  `set-role <name> admin|operator` and `list-users`. Routes for operators
+  will use the new `require_operator` dependency.
 - **Cloudflare Turnstile on the admin login** (optional, off by default). With
   `[api] turnstile_site_key` and `turnstile_secret_key` set, logins that come
   through the Cloudflare tunnel (any request carrying Cloudflare's `CF-Connecting-IP` header) must pass

@@ -104,6 +104,13 @@ class Token(BaseModel):
     """JWT token response."""
     access_token: str
     token_type: str = "bearer"
+    role: Optional[str] = None  # admin | operator
+
+
+class CurrentUser(BaseModel):
+    """The logged-in user (GET /api/auth/me)."""
+    username: str
+    role: str  # admin | operator
 
 
 # Client models
@@ -324,6 +331,10 @@ class SystemHealth(BaseModel):
     lightshow_state: LightshowState
     database_ok: bool
     clients_online: int
+    # This Pi's role: "client" | "server" | "standalone" (networking off)
+    role: str = "standalone"
+    # [network] networking mode (off, server, client, sacn_server, sacn_client, ...)
+    networking: str = "off"
 
 
 class SystemEvent(BaseModel):

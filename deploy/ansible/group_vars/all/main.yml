@@ -48,3 +48,20 @@ lsp_hw_groups: [gpio, audio, i2c, spi]
 # from this directory (Debian's location). It is group-writable by lsp_user's
 # primary group, so the client status writer can drop lightshow_client.prom here.
 node_exporter_textfile_dir: /var/lib/prometheus/node-exporter
+# --- Client hosts (roles/lightshowpi/tasks/client.yml; on in group_vars/client) ---
+# How the client show starts at boot:
+#   cron    - the @reboot entry in show_schedule_entries runs bin/start_lightshow_client;
+#             lightshowpi-client.service is installed but disabled
+#   systemd - lightshowpi-client.service is enabled (Restart=always) and the
+#             @reboot start_lightshow_client entry is removed from the crontab
+lsp_client_boot: cron
+# polkit rule: lsp_user may start/stop/restart lightshowpi-client.service and reboot
+lsp_client_polkit: false
+# NetworkManager drop-in: wifi.powersave = 2 (off)
+lsp_wifi_powersave_off: false
+# dtparam=watchdog=on + systemd RuntimeWatchdogSec=15 (reboot to turn on)
+lsp_hw_watchdog: false
+# Key the server uses to call this client's API (X-LSP-Client-Key), written to
+# api.env as LSP_CLIENT_KEY. Per host from vault_lsp_client_keys, else one shared
+# vault_lsp_client_key; empty writes nothing.
+lsp_client_key: "{{ (vault_lsp_client_keys | default({})).get(inventory_hostname) | default(vault_lsp_client_key | default(''), true) }}"

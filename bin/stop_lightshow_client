@@ -24,6 +24,18 @@ fi
 
 echo "Stopping LightShowPi Client..."
 
+# A client run by lightshowpi-client.service (Ansible lsp_client_boot:
+# systemd) would be started again by systemd (Restart=always) after the kills
+# below, so stop the unit itself. The polkit rule lets the show user do that
+# without sudo; --no-ask-password never prompts.
+if command -v systemctl >/dev/null 2>&1 \
+        && systemctl is-active --quiet lightshowpi-client.service 2>/dev/null; then
+    echo "Stopping lightshowpi-client.service..."
+    systemctl --no-ask-password stop lightshowpi-client.service 2>/dev/null \
+        || sudo -n systemctl stop lightshowpi-client.service 2>/dev/null \
+        || echo "⚠ Could not stop lightshowpi-client.service (polkit rule missing?)" >&2
+fi
+
 # By script name first: start_lightshow_client (and the @reboot cron job)
 # runs "python py/synchronized_lights.py" with a relative path, which the
 # $SYNCHRONIZED_LIGHTS_HOME path match below misses. A client that survives
@@ -35,9 +47,10 @@ for OUTPUT in $(pgrep -f "synchronized_lights.py"); do
     fi
 done
 
-# Kill any other lightshowpi processes under $SYNCHRONIZED_LIGHTS_HOME
+# Kill any other lightshowpi processes under $SYNCHRONIZED_LIGHTS_HOME,
+# except the API (the client supervisor runs this script from inside it)
 for OUTPUT in $(pgrep -f lightshowpi); do
-    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT} && ! lsp_is_api ${OUTPUT}; then
         out=`ps -p ${OUTPUT} -o cmd`
 
         # Kill lightshowpi processes

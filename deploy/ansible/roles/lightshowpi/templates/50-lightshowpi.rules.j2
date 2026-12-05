@@ -1,0 +1,31 @@
+// {{ ansible_managed }}
+//
+// LightShowPi Neo: let {{ lsp_user }} (the API's user) start, stop and restart
+// lightshowpi-client.service and reboot the Pi, without sudo or a password.
+// Nothing else is granted: other units, other verbs and other users fall
+// through to the normal polkit rules.
+//
+// This is a JavaScript rules file, read by polkit 0.106 and later (Debian 12
+// bookworm ships 122). Older polkit (0.105, Debian 11 bullseye) only reads
+// .pkla files from /etc/polkit-1/localauthority and ignores this file; the
+// Ansible run warns when it finds such a version.
+//
+// Check:  pkaction --version
+//         sudo -u {{ lsp_user }} systemctl --no-ask-password restart lightshowpi-client.service
+polkit.addRule(function(action, subject) {
+    if (subject.user != "{{ lsp_user }}") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "lightshowpi-client.service") {
+        var verb = action.lookup("verb");
+        if (verb == "start" || verb == "stop" || verb == "restart") {
+            return polkit.Result.YES;
+        }
+    }
+    if (action.id == "org.freedesktop.login1.reboot" ||
+        action.id == "org.freedesktop.login1.reboot-multiple-sessions") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
