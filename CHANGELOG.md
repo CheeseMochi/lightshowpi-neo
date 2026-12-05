@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Client metrics written every 15 s, not every second**: the client's
+  `lightshow_client.prom` now rewrites at most every `[client] metrics_interval`
+  seconds (default 15, Prometheus's scrape interval). The status JSON in
+  `/dev/shm` still updates every `status_interval`. This cuts the textfile
+  writes from about 86,000 a day to under 6,000.
 - **Client dashboard in the web UI**: on a client Pi (`/api/health` role
   `client`), every page is a phone-friendly dashboard behind login, for
   operator and admin accounts. It shows a green/amber/red banner from the

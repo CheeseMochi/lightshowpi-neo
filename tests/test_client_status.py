@@ -305,6 +305,43 @@ class TestAtomicWrite:
         assert "lightshow_client_up 0" in (prom_dir / "lightshow_client.prom").read_text()
         assert writer.writes >= 1
 
+    def test_prom_rewritten_at_most_every_metrics_interval(self, tmp_path, monkeypatch):
+        now = [100.0]
+        prom_dir = tmp_path / "prom"
+        writer = client_status.StatusWriter(client_status.ClientStats(), make_channels(1),
+                                            str(tmp_path / "status.json"),
+                                            metrics_textfile_dir=str(prom_dir),
+                                            metrics_interval=15.0, clock=lambda: now[0])
+        prom_writes = []
+        real_write = client_status.atomic_write
+
+        def counting_write(path, text):
+            if path.endswith(".prom"):
+                prom_writes.append(now[0])
+            return real_write(path, text)
+
+        monkeypatch.setattr(client_status, "atomic_write", counting_write)
+        for _ in range(15):          # 15 one-second status writes
+            assert writer.write_once() is True
+            now[0] += 1.0
+        assert len(prom_writes) == 1
+        assert writer.writes == 15   # the JSON still updates every tick
+        now[0] = 115.0
+        writer.write_once()
+        assert prom_writes == [100.0, 115.0]
+        writer.write_once(running=False)   # the final write always lands
+        assert prom_writes == [100.0, 115.0, 115.0]
+        assert "lightshow_client_up 0" in (prom_dir / "lightshow_client.prom").read_text()
+
+    def test_metrics_interval_zero_writes_every_time(self, tmp_path):
+        writer = client_status.StatusWriter(client_status.ClientStats(), make_channels(1),
+                                            str(tmp_path / "s.json"),
+                                            metrics_textfile_dir=str(tmp_path / "p"),
+                                            metrics_interval=0, clock=lambda: 5.0)
+        assert writer._prom_due(True) is True
+        writer.write_once()
+        assert writer._prom_due(True) is True
+
 
 # --- Prometheus text format ----------------------------------------------
 
@@ -485,15 +522,18 @@ class TestConfig:
         assert client.status_file == "/dev/shm/lightshowpi/client_status.json"
         assert client.status_interval == 1.0
         assert client.metrics_textfile_dir == ""
+        assert client.metrics_interval == 15.0
         assert client.silence_blackout_s == 0.0
 
     def test_values_read(self):
         client = config_with("[client]\nstatus_enabled = True\nstatus_interval = 2.5\n"
                              "metrics_textfile_dir = /var/lib/prom\n"
+                             "metrics_interval = 30\n"
                              "silence_blackout_s = 30\n")
         assert client.status_enabled is True
         assert client.status_interval == 2.5
         assert client.metrics_textfile_dir == "/var/lib/prom"
+        assert client.metrics_interval == 30.0
         assert client.silence_blackout_s == 30.0
 
     def test_garbage_values_fall_back(self):
@@ -544,7 +584,8 @@ def sl():
 class TestStartClientStatus:
     def _setup(self, sl, monkeypatch, **client):
         values = dict(status_enabled=False, status_file="", status_interval=0.1,
-                      metrics_textfile_dir="", silence_blackout_s=0.0)
+                      metrics_textfile_dir="", metrics_interval=15.0,
+                      silence_blackout_s=0.0)
         values.update(client)
         cm = SimpleNamespace(client=SimpleNamespace(**values),
                              network=SimpleNamespace(networking="sacn_client"))

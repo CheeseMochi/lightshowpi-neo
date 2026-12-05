@@ -689,6 +689,9 @@ class Configuration(object):
         clnt["status_interval"] = interval if interval > 0 else 1.0
         clnt["metrics_textfile_dir"] = self._safe_get(
             'client', 'metrics_textfile_dir', self.config.get, '').strip()
+        metrics_interval = self._safe_get(
+            'client', 'metrics_interval', self.config.getfloat, 15.0)
+        clnt["metrics_interval"] = metrics_interval if metrics_interval >= 0 else 15.0
         blackout = self._safe_get('client', 'silence_blackout_s', self.config.getfloat, 0.0)
         clnt["silence_blackout_s"] = blackout if blackout > 0 else 0.0
 

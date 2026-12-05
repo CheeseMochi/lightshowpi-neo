@@ -1207,6 +1207,7 @@ class Lightshow(object):
                 stats, hc.channels, client_cfg.status_file,
                 interval=client_cfg.status_interval,
                 metrics_textfile_dir=client_cfg.metrics_textfile_dir,
+                metrics_interval=getattr(client_cfg, "metrics_interval", 15.0),
                 readback=hc.read_relay_levels)
             hc.client_stats = stats
             writer.start()
