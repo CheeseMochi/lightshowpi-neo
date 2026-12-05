@@ -8,15 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Client Pi status file and Prometheus metrics** (off by default): with
-  `[client] status_enabled = True`, a network client writes
-  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
-  age, expected on/off per channel, overrides, GPIO readback of the relay
-  pins) from its own thread, so it keeps updating when packets stop.
-  `metrics_textfile_dir` also writes `lightshow_client.prom` for
-  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
-  client's channels off after N seconds without frames (0 = off, relays hold
-  their last state as before).
+- **Monitoring with Prometheus and Grafana** (Ansible, optional; the show
+  doesn't depend on it, and `node_exporter_enabled: false` on a host leaves
+  that Pi out):
+  `make monitoring` installs `prometheus-node-exporter` on every Pi, with the
+  `wifi` and `systemd` collectors (`lightshowpi*`, `cloudflared*`, `ssh*`
+  units only) and a textfile directory
+  (`/run/lightshowpi/node-exporter`, in RAM so metrics never write to the SD
+  card, recreated at boot by tmpfiles.d, writable by the show user's group),
+  plus an `rpi-throttled` timer that exports the `vcgencmd get_throttled`
+  bits every 30 s (`rpi_undervoltage_now` etc.). Hosts in a new `metrics`
+  inventory group get Prometheus (30-day retention, targets generated from
+  the inventory) and Grafana with a provisioned "LightShowPi fleet" dashboard
+  (a row per Pi) and alerts for a Pi down, under-voltage, relay mismatch,
+  low disk and a hot CPU, sent to an ntfy topic on your phone. New vault
+  keys `vault_grafana_admin_password` and `vault_grafana_ntfy_topic`. See
+  `docs/monitoring.md`.
 - **Client show under systemd, with a supervisor**: Ansible installs
   `lightshowpi-client.service` on client Pis. It has `Restart=always` and
   cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
@@ -24,11 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes nothing. A polkit rule lets the show user restart only that unit and
   reboot the Pi, so the API needs no sudo. Client Pis also get Wi-Fi power save
   off and the hardware watchdog (`RuntimeWatchdogSec=15`). The new
-  `api/services/client_supervisor.py` tells whether the show
+  `api/services/client_supervisor.py` (not wired in yet) tells whether the show
   is managed by the unit, adopted from cron, duplicated or stopped. It restarts
   the show through systemd or the scripts, and its optional watchdog
   (`[client] supervise`) restarts a stopped or hung show, at most 3 times in
-  10 minutes. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
+  10 minutes. It waits 2 minutes after the API starts before starting a
+  stopped show, so the cron `@reboot` start isn't doubled. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
   `[client] client_key`.
 - `bin/stop_lightshow_client` now stops `lightshowpi-client.service` before
   killing the show, which systemd would otherwise start again. It also spares
@@ -42,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules, songs, buttons, test mode, layout and the public page return 404.
   `/api/health` adds `role` (`client`, `server` or `standalone`) and
   `networking`. Server and standalone Pis are unchanged.
+- **Client Pi status file and Prometheus metrics** (off by default): with
+  `[client] status_enabled = True`, a network client writes
+  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
+  age, expected on/off per channel, overrides, GPIO readback of the relay
+  pins) from its own thread, so it keeps updating when packets stop.
+  `metrics_textfile_dir` also writes `lightshow_client.prom` for
+  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
+  client's channels off after N seconds without frames (0 = off, relays hold
+  their last state as before).
 - **Lightshow doctor and client control routes** (client Pis only): new
   `/api/client/*` routes for the neighbor's operator account, an admin, or
   the main show Pi with `X-LSP-Client-Key`. `GET status` shows how the show

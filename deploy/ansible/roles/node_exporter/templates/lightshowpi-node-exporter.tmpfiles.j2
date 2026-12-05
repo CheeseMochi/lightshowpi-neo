@@ -1,0 +1,7 @@
+# {{ ansible_managed }} (roles/node_exporter)
+# The node_exporter textfile directory lives on /run (tmpfs, RAM) so the
+# per-15 s client metrics and per-30 s throttle bits never write to the SD
+# card. /run is empty after a reboot: systemd-tmpfiles recreates it early in
+# boot, before node_exporter and the show start.
+d {{ node_exporter_textfile_dir | dirname }} 0755 root root -
+d {{ node_exporter_textfile_dir }} 2775 root {{ node_exporter_textfile_group_resolved }} -
