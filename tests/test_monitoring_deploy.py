@@ -374,3 +374,14 @@ def test_rpi_throttled_script_without_vcgencmd_writes_nothing(tmp_path):
     result, out_dir = _run_script(tmp_path, empty_bin)
     assert result.returncode == 0
     assert list(out_dir.iterdir()) == []
+
+
+def test_task_files_never_use_ansible_managed():
+    """ansible_managed exists only inside the template module; in a task's
+    copy content it fails with "'ansible_managed' is undefined"."""
+    offenders = [
+        str(path.relative_to(ROLES))
+        for path in ROLES.glob("*/tasks/*.yml")
+        if "ansible_managed" in path.read_text()
+    ]
+    assert offenders == []

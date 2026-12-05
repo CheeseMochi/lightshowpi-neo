@@ -130,7 +130,7 @@
       ansible.builtin.copy:
         dest: /etc/NetworkManager/conf.d/lightshowpi-wifi-powersave.conf
         content: |
-          # {{ ansible_managed }}
+          # Managed by Ansible (roles/lightshowpi/tasks/client.yml); local edits are overwritten
           # LightShowPi Neo: Wi-Fi power save off (2 = disable). Power save
           # adds latency and drops on the Pi's Wi-Fi.
           [connection]
@@ -183,7 +183,7 @@
       ansible.builtin.copy:
         dest: /etc/systemd/system.conf.d/lightshowpi-watchdog.conf
         content: |
-          # {{ ansible_managed }}
+          # Managed by Ansible (roles/lightshowpi/tasks/client.yml); local edits are overwritten
           [Manager]
           RuntimeWatchdogSec=15
         owner: root
