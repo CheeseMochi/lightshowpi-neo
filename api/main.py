@@ -8,6 +8,7 @@ This backend is OPTIONAL - LightShowPi can run without it using the
 traditional CLI/cron/button control methods.
 """
 
+import asyncio
 import os
 import sys
 import time
@@ -38,6 +39,8 @@ from api.models.schemas import (
 )
 from api.routers import lightshow, schedules, buttons, test_mode, public, events
 from api.routers import clients, config_files, devices, layout, songs
+from api.routers import client as client_router
+from api.services.client_supervisor import ClientSupervisor
 from api.services.device_monitor import DeviceMonitor
 from api.services.devices import DeviceStore
 from api.services.lightshow_manager import LightshowManager
@@ -63,6 +66,8 @@ button_manager = None
 test_mode_manager = None
 device_monitor = None
 cloud_publisher = None
+client_supervisor = None
+client_supervisor_task = None
 
 # API version
 API_VERSION = "0.9.1"
@@ -118,6 +123,7 @@ async def lifespan(app: FastAPI):
                  f"(networking={api_config.networking_mode()})")
         config_files.set_config_dir(api_config.cm.config_dir)
         devices.set_store(DeviceStore(db))
+        _start_client_services()
     else:
         _start_server_services(app)
 
@@ -127,8 +133,48 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     log.info("Shutting down LightShowPi Neo API...")
-    if not client_mode:
+    if client_mode:
+        await _stop_client_services()
+    else:
         _stop_server_services()
+
+
+def record_client_action(entry: dict) -> None:
+    """Supervisor hook: every restart/stop/start/reboot/give-up becomes a ``client_action`` event."""
+    reason = str(entry.get("reason") or "")
+    event_log.record("client_action",
+                     source="watchdog" if reason.startswith("watchdog") else "api",
+                     action=entry.get("action"), ok=entry.get("ok"),
+                     reason=reason, detail=entry.get("detail"))
+
+
+def _start_client_services() -> None:
+    """
+    Client Pi: the show supervisor (and its watchdog when ``[client] supervise``)
+    and the /api/client routes. Never starts the show itself.
+    """
+    global client_supervisor, client_supervisor_task
+    client_supervisor = ClientSupervisor(supervise=api_config.client_supervise,
+                                         on_action=record_client_action)
+    client_router.configure(api_config, client_supervisor)
+    if api_config.client_supervise:
+        client_supervisor_task = asyncio.create_task(
+            client_supervisor.run(status_file=api_config.client_status_file))
+        log.info("Client show watchdog started")
+
+
+async def _stop_client_services() -> None:
+    """Stop the watchdog (the show keeps running) and unset the client routes."""
+    global client_supervisor, client_supervisor_task
+    task, client_supervisor_task = client_supervisor_task, None
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+    client_router.configure(None, None)
+    client_supervisor = None
 
 
 def _start_server_services(app: FastAPI) -> None:
@@ -272,7 +318,7 @@ SERVER_ROUTERS = [lightshow, schedules, buttons, test_mode, public, songs,
 # A client Pi plays another Pi's show (started by cron or a systemd unit), so it
 # gets no show control, schedules, songs, buttons, test mode, layout or public
 # page: a smaller surface. Client-only routers go at the end of this list.
-CLIENT_ROUTERS = [config_files, devices, events]
+CLIENT_ROUTERS = [config_files, devices, events, client_router]
 
 
 def routers_for(client: bool) -> list:

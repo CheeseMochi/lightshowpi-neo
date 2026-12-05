@@ -1,0 +1,16 @@
+# {{ ansible_managed }} (roles/node_exporter)
+[Unit]
+Description=Write Raspberry Pi throttle bits for node_exporter
+Documentation=https://github.com/CheeseMochi/lightshowpi-neo/blob/main/docs/monitoring.md
+
+[Service]
+Type=oneshot
+User={{ node_exporter_throttled_user }}
+# video: vcgencmd needs /dev/vchiq (/dev/vcio on a Pi 5).
+# The textfile group lets it write into the setgid textfile directory.
+SupplementaryGroups=video {{ node_exporter_textfile_group_resolved }}
+ExecStart=/usr/local/bin/rpi-throttled-textfile {{ node_exporter_textfile_dir }}
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ node_exporter_textfile_dir }}

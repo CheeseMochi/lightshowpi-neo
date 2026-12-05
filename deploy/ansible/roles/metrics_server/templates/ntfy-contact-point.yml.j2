@@ -1,0 +1,24 @@
+# {{ ansible_managed }} (roles/metrics_server)
+# Grafana alerting: send every alert to ntfy (phone). ntfy's built-in
+# "grafana" template turns Grafana's webhook JSON into a readable message.
+# Removing this file does not delete the contact point from Grafana's database.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: ntfy
+    receivers:
+      - uid: lsp-ntfy
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: "{{ grafana_ntfy_server }}/{{ grafana_ntfy_topic }}?template=grafana"
+          httpMethod: POST
+
+policies:
+  - orgId: 1
+    receiver: ntfy
+    group_by: [grafana_folder, alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

@@ -23,6 +23,7 @@ LightShowPi Neo creates light shows synced to music on a Raspberry Pi 3, 4 or 5.
 ## Running it
 
 - [Maintenance](maintenance.md): updates, backups, seasonal checklist, security
+- [Monitoring](monitoring.md): Prometheus and Grafana dashboard for every Pi, alerts on your phone
 - [Troubleshooting](troubleshooting.md): where the logs are, debugging step by step, common problems, known issues
 - [FAQ](faq.md)
 

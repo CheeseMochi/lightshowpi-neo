@@ -104,6 +104,49 @@ Work from the bottom up. Each step rules out everything below it.
 | Worked, then stopped after a password change | Update `buttons.env`. |
 | GPIO busy | Another button manager or show holds the pins: `bin/stop_buttons.sh`, then `python py/buttonmanager.py --cleanup`. Two schedulers (web UI and cron) starting shows at once also cause it. |
 
+## Client Pi: the lightshow doctor
+
+On a client Pi (`[network] networking = client` or `sacn_client`, with the API
+enabled) the API answers under `/api/client/`. The doctor runs plain-English
+checks for whoever hosts the client: is the show running or frozen, is it
+getting signal from the main show (only red while the main show says it's
+playing), can it reach the main show Pi, do the relays read back what the show
+asked for, plus Wi-Fi signal/drops/power save, undervoltage, CPU temperature,
+disk, clock sync, memory and a recent reboot. It reads node_exporter
+(localhost:9100) when that runs, else `/proc`, `/sys`, `vcgencmd`, `iw` and
+`timedatectl`. A relay that is welded shut reads back fine: if a light is on
+when it should be off, unplug that outlet and plug it back in.
+
+Give the neighbor an operator account on the client Pi (run from the repo, in
+the show's conda env):
+
+```bash
+python -m api.manage create-user <name> --role operator
+```
+
+| Route | What it does |
+|---|---|
+| `GET /api/client/status` | How the show runs (`managed`, `adopted`, `duplicate`, `stopped`), the watchdog, the status file, hostname and uptime |
+| `GET /api/client/doctor` | `{overall, checks, generated_at}`; each check has `status` ok/warn/fail/skip, `summary` and `hint` |
+| `POST /api/client/show/restart`, `/show/stop`, `/show/start` | Supervisor actions (systemd unit when installed, else the scripts) |
+| `POST /api/client/reboot` | Body `{"confirm": true}`; reboots about 2 s later (202) |
+| `POST /api/client/relay-test` | Body `{"pattern": "flash"\|"step"\|"all_on"\|"all_off", "seconds": 1-30}`; stops the show, runs the test, always starts the show again (409 while one runs) |
+
+They take an operator or admin token, or the header `X-LSP-Client-Key` with
+the client key (`LSP_CLIENT_KEY` in `/etc/lightshowpi/api.env`, or `[client]
+client_key`). Set `[client] server_host` (and `server_api_port` if the main
+Pi's API isn't on this Pi's `[api] port`) so the doctor can ask the main Pi
+whether the show is playing; `[client] status_enabled = True` gives it the
+status file; `[client] supervise = True` turns on the watchdog. Every restart,
+stop, start, reboot and relay test is a `client_action` event in the activity
+log.
+
+```bash
+TOK=$(curl -s -X POST http://piclient:8000/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"username":"<name>","password":"<password>"}' | jq -r .access_token)
+curl -s -H "Authorization: Bearer $TOK" http://piclient:8000/api/client/doctor | jq
+```
+
 ## Hardware self-tests (Pi only)
 
 ```bash

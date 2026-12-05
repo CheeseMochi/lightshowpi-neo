@@ -1,7 +1,8 @@
 ---
 # LightShowPi Neo - full provisioning.
 #   ansible-playbook site.yml --limit <host|group>
-# Tags: base, conda_env, lightshowpi, show_schedule, gh_runner, cloudflared
+# Tags: base, conda_env, lightshowpi, show_schedule, gh_runner, cloudflared,
+#       node_exporter, metrics_server (monitoring = both)
 
 - name: Base system packages and groups
   hosts: show:server:client:bench
@@ -72,3 +73,24 @@
       ansible.builtin.import_role:
         name: conda_env
       tags: [gh_runner, conda_env]
+
+# Last, so lsp_user (ghrunner on bench hosts) exists for the textfile group.
+- name: Prometheus node_exporter on every Pi
+  hosts: show:server:client:bench
+  become: true
+  tasks:
+    - name: Apply node_exporter role
+      ansible.builtin.import_role:
+        name: node_exporter
+      tags: [node_exporter, monitoring]
+
+# Only hosts in the `metrics` inventory group (pibench-server). Hosts not in
+# it are untouched, so `make provision HOST=<show Pi>` only adds node_exporter.
+- name: Prometheus and Grafana on the metrics host
+  hosts: metrics
+  become: true
+  tasks:
+    - name: Apply metrics_server role
+      ansible.builtin.import_role:
+        name: metrics_server
+      tags: [metrics_server, monitoring]

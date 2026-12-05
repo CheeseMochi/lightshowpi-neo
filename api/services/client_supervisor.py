@@ -107,6 +107,7 @@ class ClientSupervisor:
                  max_restarts: int = 3,
                  window_s: float = 600.0,
                  grace_s: Optional[float] = None,
+                 startup_grace_s: float = 120.0,
                  on_action: Optional[Callable[[Dict[str, Any]], None]] = None,
                  history: int = 50):
         self.repo_dir = repo_dir or os.environ.get("SYNCHRONIZED_LIGHTS_HOME") or os.getcwd()
@@ -122,6 +123,11 @@ class ClientSupervisor:
         self.window_s = window_s
         # After any action, give the show this long to come up before judging it
         self.grace_s = stale_after_s if grace_s is None else grace_s
+        # Right after the API starts (e.g. at boot), a stopped show may simply not
+        # have been started yet: cron's "@reboot sleep 30; start_lightshow_client"
+        # would then start a second show beside the watchdog's (GPIO busy).
+        self.startup_grace_s = startup_grace_s
+        self._started_mono = clock()
         self.on_action = on_action
         self.actions: deque = deque(maxlen=history)
         self.gave_up = False
@@ -351,6 +357,10 @@ class ClientSupervisor:
         reason = ""
         if d["state"] == "stopped":
             if not self.wanted:
+                return result
+            if (self._last_action_mono is None
+                    and now - self._started_mono < self.startup_grace_s):
+                result.update(action="grace", reason="waiting for the boot start")
                 return result
             reason = "show not running"
         else:

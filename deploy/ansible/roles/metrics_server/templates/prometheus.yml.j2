@@ -1,0 +1,41 @@
+# {{ ansible_managed }} (roles/metrics_server)
+# Targets are generated from the Ansible inventory: every host in
+# prometheus_scrape_groups ({{ prometheus_scrape_groups | join(', ') }}), once each,
+# except hosts with node_exporter_enabled: false (left out of monitoring).
+# `instance` is the inventory name, so up{instance="piclient"} works.
+global:
+  scrape_interval: {{ prometheus_scrape_interval }}
+  evaluation_interval: {{ prometheus_scrape_interval }}
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: node
+    static_configs:
+{% set ns = namespace(hosts=[]) %}
+{% for g in prometheus_scrape_groups %}
+{% for h in groups[g] | default([]) %}
+{% if h not in ns.hosts and (hostvars[h].node_exporter_enabled | default(true) | bool) %}
+{% set ns.hosts = ns.hosts + [h] %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for h in ns.hosts | sort %}
+{% set hv = hostvars[h] %}
+{% set m = namespace(of=[]) %}
+{% for g in prometheus_scrape_groups %}
+{% if h in groups[g] | default([]) %}
+{% set m.of = m.of + [g] %}
+{% endif %}
+{% endfor %}
+      - targets: ["{{ hv.metrics_scrape_address | default(hv.ansible_host | default(h)) }}:{{ node_exporter_port | default(9100) }}"]
+        labels:
+          instance: "{{ h }}"
+          role: "{{ m.of | first }}"
+          groups: "{{ m.of | sort | join(',') }}"
+{% endfor %}
+{% if not ns.hosts %}
+      - targets: []
+{% endif %}
