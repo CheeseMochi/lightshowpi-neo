@@ -41,7 +41,14 @@
     job: >-
       export SYNCHRONIZED_LIGHTS_HOME={{ lsp_repo_dir }} PATH={{ conda_env_prefix }}/bin:$PATH;
       cd {{ lsp_repo_dir }} && ({{ item.job }}) >> {{ lsp_repo_dir }}/logs/cron.log 2>&1
-    state: "{{ 'present' if show_schedule_enabled | bool else 'absent' }}"
+    # With lsp_client_boot: systemd, lightshowpi-client.service starts the
+    # client, so the @reboot start_lightshow_client entry is removed (a second
+    # client would hold the GPIO lines and the sACN port)
+    state: >-
+      {{ 'present' if (show_schedule_enabled | bool and not (
+           (lsp_client_boot | default('cron')) == 'systemd'
+           and (item.special_time | default('')) == 'reboot'
+           and 'start_lightshow_client' in item.job)) else 'absent' }}
   loop: "{{ show_schedule_entries }}"
   loop_control:
     label: "{{ item.name }}"

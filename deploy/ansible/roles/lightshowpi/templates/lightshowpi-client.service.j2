@@ -1,0 +1,48 @@
+# {{ ansible_managed }}
+# Network client show (receives light data from the server). Installed on
+# client hosts; enabled only when lsp_client_boot is "systemd" (otherwise the
+# @reboot cron entry starts the show and this unit stays disabled).
+#
+# The API (same user) may start/stop/restart this unit without sudo through
+# /etc/polkit-1/rules.d/50-lightshowpi.rules. Keep the show in its own unit:
+# a show spawned by lightshowpi-api.service would die with every API restart.
+[Unit]
+Description=LightShowPi Neo network client (receives light data)
+Documentation=https://github.com/CheeseMochi/lightshowpi-neo
+After=network-online.target
+Wants=network-online.target
+# Wi-Fi drops and a missing server are normal on a client: never stop retrying
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User={{ lsp_user }}
+Group={{ lsp_user }}
+SupplementaryGroups=gpio audio
+
+Environment="SYNCHRONIZED_LIGHTS_HOME={{ lsp_repo_dir }}"
+Environment="PATH={{ conda_env_prefix }}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+WorkingDirectory={{ lsp_repo_dir }}
+
+# Lights off and GPIO released before and after (the "-" ignores failures)
+ExecStartPre=-{{ conda_env_prefix }}/bin/python py/hardware_controller.py --state=cleanup
+# Directly in the foreground: bin/start_lightshow_client backgrounds the show
+ExecStart={{ conda_env_prefix }}/bin/python py/synchronized_lights.py
+ExecStopPost=-{{ conda_env_prefix }}/bin/python py/hardware_controller.py --state=cleanup
+
+Restart=always
+RestartSec=5
+# SIGTERM to the show first, then SIGKILL to anything left after TimeoutStopSec
+KillMode=mixed
+TimeoutStopSec=10
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lightshowpi-client
+
+NoNewPrivileges=true
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target

@@ -70,9 +70,16 @@ class APIConfig:
 
         # Load client settings (for client Pis)
         self.client_id = self._get_str('client', 'client_id', '')
-        self.client_key = self._get_str('client', 'client_key', '')
+        # LSP_CLIENT_KEY (from /etc/lightshowpi/api.env, set by Ansible) wins
+        # over the config file, so the key needn't sit in overrides.cfg
+        self.client_key = (os.environ.get('LSP_CLIENT_KEY', '').strip()
+                           or self._get_str('client', 'client_key', '').strip())
         self.server_host = self._get_str('client', 'server_host', '')
         self.server_port = self._get_int('client', 'server_port', 8001)
+        # Client show watchdog (api/services/client_supervisor.py): off by default
+        self.client_supervise = self._get_bool('client', 'supervise', False)
+        self.client_status_file = (self._get_str('client', 'status_file', '').strip()
+                                   or '/dev/shm/lightshowpi/client_status.json')
 
         # Expose underlying configuration manager
         self.config = self.cm.config

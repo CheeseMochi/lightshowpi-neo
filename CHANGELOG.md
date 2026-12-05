@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Client show under systemd, with a supervisor**: Ansible installs
+  `lightshowpi-client.service` on client Pis. It has `Restart=always` and
+  cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
+  enables the unit and drops the `@reboot` cron start; the default, `cron`,
+  changes nothing. A polkit rule lets the show user restart only that unit and
+  reboot the Pi, so the API needs no sudo. Client Pis also get Wi-Fi power save
+  off and the hardware watchdog (`RuntimeWatchdogSec=15`). The new
+  `api/services/client_supervisor.py` (not wired in yet) tells whether the show
+  is managed by the unit, adopted from cron, duplicated or stopped. It restarts
+  the show through systemd or the scripts, and its optional watchdog
+  (`[client] supervise`) restarts a stopped or hung show, at most 3 times in
+  10 minutes. It waits 2 minutes after the API starts before starting a
+  stopped show, so the cron `@reboot` start isn't doubled. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
+  `[client] client_key`.
+- `bin/stop_lightshow_client` now stops `lightshowpi-client.service` before
+  killing the show, which systemd would otherwise start again. It also spares
+  the API: its `pgrep -f lightshowpi` sweep used to kill the
+  `bin/start_api.sh` wrapper, and with it the API.
 - **API client mode**: on a client Pi (`[network] networking = client` or
   `sacn_client`) the API no longer starts the scheduler, show manager, button
   service, test mode, device monitor or cloud publisher, and never stops the
