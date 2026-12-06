@@ -56,7 +56,7 @@ There's no firewall on the Pis, so port 9100 is open to anyone on the same netwo
 
    ```bash
    make monitoring                      # node_exporter on every Pi + Prometheus/Grafana on the metrics Pi
-   make monitoring HOST=piclient        # just one Pi
+   make monitoring HOST=piclient-neo        # just one Pi
    ASK_VAULT=1 make monitoring          # if secrets.yml is vault-encrypted
    ```
 
@@ -94,7 +94,7 @@ From node_exporter (standard names):
 
 | Metric | Meaning |
 |---|---|
-| `up{job="node",instance="piclient"}` | 1 if Prometheus reached the Pi on the last scrape: the "last heard" history |
+| `up{job="node",instance="piclient-neo"}` | 1 if Prometheus reached the Pi on the last scrape: the "last heard" history |
 | `node_boot_time_seconds` | uptime is `time() - node_boot_time_seconds` |
 | `node_thermal_zone_temp` | CPU temperature, °C |
 | `node_wifi_station_signal_dbm` | Wi-Fi signal |

@@ -91,7 +91,7 @@ export default function Clients({ onBack }) {
                   <strong>{c.name}</strong>
                   <br />
                   <span className="client-list-meta">
-                    {c.address || 'no address'} · last heard {ago(c.last_seen)}
+                    {c.hostname ? `${c.hostname} (${c.address})` : (c.address || 'no address')} · last heard {ago(c.last_seen)}
                   </span>
                   {!c.has_key && (
                     <>

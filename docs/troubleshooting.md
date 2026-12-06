@@ -142,9 +142,9 @@ stop, start, reboot and relay test is a `client_action` event in the activity
 log.
 
 ```bash
-TOK=$(curl -s -X POST http://piclient:8000/api/auth/login -H 'Content-Type: application/json' \
+TOK=$(curl -s -X POST http://piclient-neo:8000/api/auth/login -H 'Content-Type: application/json' \
   -d '{"username":"<name>","password":"<password>"}' | jq -r .access_token)
-curl -s -H "Authorization: Bearer $TOK" http://piclient:8000/api/client/doctor | jq
+curl -s -H "Authorization: Bearer $TOK" http://piclient-neo:8000/api/client/doctor | jq
 ```
 
 ## Hardware self-tests (Pi only)

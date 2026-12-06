@@ -5,7 +5,7 @@ A **client box** is a small Pi that switches some of the Christmas lights. It ge
 ## Open the page
 
 1. Join the same Wi-Fi as the box.
-2. On your phone, open **http://piclient.local:8000**. Use the box's own name if it's different. If `.local` doesn't work on your phone, use its IP address, e.g. `http://192.168.1.22:8000`.
+2. On your phone, open **http://piclient-neo.local:8000**. Use the box's own name if it's different. If `.local` doesn't work on your phone, use its IP address, e.g. `http://192.168.1.22:8000`.
 3. Log in with the username and password Steve gave you.
 
 The page checks the box every 5 seconds by itself, so there is no need to reload it.

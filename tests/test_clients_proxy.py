@@ -125,6 +125,34 @@ class TestClientKeys:
         assert FakeConfig(SHARED_KEY).client_key_for("other") == SHARED_KEY
         assert FakeConfig("").client_key_for("other") == ""
 
+    def test_short_hostnames_match_both_ways(self, monkeypatch):
+        # What Ansible writes on a server: inventory hostname + ansible_host
+        monkeypatch.setenv("LSP_CLIENT_KEYS",
+                           "piclient=one,piclient-neo.local=two,pibench-client=three")
+        config = FakeConfig("")
+        assert config.client_key_for("piclient-neo") == "two"
+        assert config.client_key_for("Neighbor", "http://PiClient-Neo.local:8000/") == "two"
+        assert config.client_key_for("pibench-client.local") == "three"
+        assert config.client_key_for("piclient.lan") == "one"
+
+    def test_exact_match_beats_short_hostname(self, monkeypatch):
+        monkeypatch.setenv("LSP_CLIENT_KEYS", "box.local=short,box.lan=exact")
+        assert FakeConfig("").client_key_for("box.lan") == "exact"
+
+    def test_ips_and_display_names_never_match_loosely(self, monkeypatch):
+        monkeypatch.setenv("LSP_CLIENT_KEYS", "192.168.1.21=ip,piclient=one")
+        config = FakeConfig(SHARED_KEY)
+        assert config.client_key_for("192.168.1.2") == SHARED_KEY
+        assert config.client_key_for("192.168.1.21:8000") == "ip"
+        assert config.client_key_for("Client piclient") == SHARED_KEY
+
+    def test_ip_only_device_finds_its_key_through_the_monitors_hostname(self, monkeypatch):
+        monkeypatch.setenv("LSP_CLIENT_KEYS", "piclient=one,piclient-neo.local=one")
+        device = {"name": "Client 192.168.104.166", "address": "192.168.104.166",
+                  "info": {"hostname": "piclient-neo.local"}}
+        assert clients_mod.key_for(FakeConfig(""), device) == "one"
+        assert clients_mod.key_for(FakeConfig(""), dict(device, info=None)) == ""
+
     def test_key_names_include_short_hostname_not_ip_prefix(self):
         assert clients_mod.key_names({"name": "Client piclient.local",
                                       "address": "piclient.local"}) == \

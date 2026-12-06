@@ -81,12 +81,12 @@ starts the show, and the unit is installed but disabled. To move a client to sys
 variable on the host in `inventory.yml` and deploy:
 
 ```yaml
-        piclient:
+        piclient-neo:
           lsp_client_boot: systemd
 ```
 
 ```bash
-make deploy HOST=piclient        # lightshowpi role + show schedule; removes the @reboot start entry
+make deploy HOST=piclient-neo        # lightshowpi role + show schedule; removes the @reboot start entry
 ```
 
 The run stops the cron-started show and then starts the unit. To go back, set `cron` and deploy

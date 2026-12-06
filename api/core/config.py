@@ -5,7 +5,9 @@ Extends the existing configuration_manager to add API-specific
 settings while maintaining backward compatibility.
 """
 
+import ipaddress
 import os
+import re
 import sys
 import logging
 from typing import Dict, Optional
@@ -19,6 +21,29 @@ log = logging.getLogger(__name__)
 
 # [network] networking modes in which this Pi is a client of another Pi's show
 CLIENT_MODES = ("client", "sacn_client")
+
+
+def _short_host(name: Optional[str]) -> str:
+    """
+    A client name reduced to its short hostname for key matching: lower-cased,
+    without scheme, path, port or trailing dot, cut at the first label
+    (``http://PiClient-Neo.local:8000/`` -> ``piclient-neo``). IP addresses
+    are kept whole; empty for blank or multi-word names.
+    """
+    host = (name or "").strip().lower()
+    host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", host).split("/")[0]
+    if host.startswith("["):
+        return host
+    if host.count(":") == 1:
+        host = host.split(":")[0]
+    host = host.rstrip(".")
+    if not host or " " in host:
+        return ""
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        return host.split(".")[0]
 
 
 class APIConfig:
@@ -181,6 +206,16 @@ class APIConfig:
         for name in names:
             if name and name.strip().lower() in keys:
                 return keys[name.strip().lower()]
+        # No exact match: compare short hostnames on both sides, so a key listed
+        # as piclient-neo.local also matches a device named piclient-neo or at
+        # http://piclient-neo.local:8000 (and the other way round)
+        by_host: Dict[str, str] = {}
+        for listed, key in keys.items():
+            by_host.setdefault(_short_host(listed), key)
+        for name in names:
+            host = _short_host(name)
+            if host and host in by_host:
+                return by_host[host]
         return self.client_key
 
     def networking_mode(self) -> str:

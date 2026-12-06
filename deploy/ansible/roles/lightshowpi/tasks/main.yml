@@ -38,6 +38,23 @@
     quiet: true
   when: "'client' in group_names"
 
+# Keys are looked up by inventory hostname: renaming a client host without
+# renaming its vault_lsp_client_keys entry would silently drop its key
+- name: Check this client has a key when per-client keys are in use
+  ansible.builtin.assert:
+    that:
+      - lsp_client_key | length > 0
+    fail_msg: >-
+      vault_lsp_client_keys has no entry named {{ inventory_hostname }} (it has:
+      {{ (vault_lsp_client_keys | default({})).keys() | join(', ') }}) and there is no
+      shared vault_lsp_client_key. Rename the vault entry to match the inventory
+      host, or the server can't reach this client's API.
+    quiet: true
+  when:
+    - "'client' in group_names"
+    - lsp_enable_api | default(false) | bool
+    - (vault_lsp_client_keys | default({})) | length > 0
+
 - name: Check the client keys the server uses (LSP_CLIENT_KEYS, unquoted in api.env)
   ansible.builtin.assert:
     that:

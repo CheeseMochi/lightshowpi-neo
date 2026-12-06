@@ -2,7 +2,7 @@
 # Targets are generated from the Ansible inventory: every host in
 # prometheus_scrape_groups ({{ prometheus_scrape_groups | join(', ') }}), once each,
 # except hosts with node_exporter_enabled: false (left out of monitoring).
-# `instance` is the inventory name, so up{instance="piclient"} works.
+# `instance` is the inventory name, so up{instance="piclient-neo"} works.
 global:
   scrape_interval: {{ prometheus_scrape_interval }}
   evaluation_interval: {{ prometheus_scrape_interval }}

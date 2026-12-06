@@ -110,6 +110,7 @@ class ClientPi(BaseModel):
     id: int
     name: str
     address: Optional[str] = None
+    hostname: Optional[str] = None
     port: int = CLIENT_API_PORT
     role: Optional[str] = None
     enabled: bool = True
@@ -127,8 +128,12 @@ def is_client_pi(device: dict) -> bool:
 
 
 def key_names(device: dict) -> List[str]:
-    """Names a client's key may be listed under: name, address, short hostname."""
+    """Names a client's key may be listed under: name, the hostname the device
+    monitor found for it, address and short hostname."""
     names = [device.get("name") or ""]
+    hostname = ((device.get("info") or {}).get("hostname") or "").strip()
+    if hostname:
+        names.append(hostname)
     address = (device.get("address") or "").strip()
     if address:
         names.append(address)
@@ -146,6 +151,7 @@ def key_for(config: APIConfig, device: dict) -> str:
 def _summary(config: APIConfig, device: dict) -> ClientPi:
     return ClientPi(
         id=device["id"], name=device["name"], address=device.get("address"),
+        hostname=(device.get("info") or {}).get("hostname"),
         role=device.get("role"), enabled=bool(device.get("enabled", True)),
         reachable=device.get("last_ok"), last_seen=device.get("last_seen"),
         last_checked=device.get("last_checked"), last_error=device.get("last_error"),
