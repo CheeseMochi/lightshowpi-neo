@@ -436,6 +436,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **One Devices entry per client Pi, named by its hostname.** A client Pi
+  added by hand and also listed in `ip_clients`/`sacn_address` showed up
+  twice, and the IP-only entry said "No client key set". The config sync now
+  merges the two (keeping the hand-added name and notes) and takes over a
+  hand-added Pi at a config address instead of adding a second row. Adding or
+  moving a Pi to an address that's already listed is refused. The device
+  monitor resolves the names in `LSP_CLIENT_KEYS` (e.g. `piclient-neo.local`)
+  in its own thread. A Pi listed by IP gets that hostname, which the key
+  lookup uses, and a generated name like "Client 192.168.104.166" becomes
+  `piclient-neo`. Key lookup also matches short hostnames, so
+  `piclient-neo` finds a key listed as `piclient-neo.local`. The deploy
+  fails clearly when per-client keys are set but none matches the client's
+  inventory name, e.g. after renaming the host.
 - The show now runs as the show user (the owner of the repo, in the `gpio`
   and `audio` groups) on every path, never as root. The `bin/` start and
   stop scripts no longer use `sudo` (lgpio needs only the `gpio` group), so a

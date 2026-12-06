@@ -239,6 +239,7 @@ def _start_server_services(app: FastAPI) -> None:
         enabled=api_config.devices_enabled,
         version=API_VERSION,
         start_time=app.state.start_time,
+        client_names=lambda: api_config.client_keys().keys(),
     )
     devices.set_monitor(device_monitor)
     device_monitor.start()

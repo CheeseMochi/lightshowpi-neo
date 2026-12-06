@@ -146,6 +146,13 @@ class TestClientKeys:
         assert config.client_key_for("192.168.1.21:8000") == "ip"
         assert config.client_key_for("Client piclient") == SHARED_KEY
 
+    def test_ip_only_device_finds_its_key_through_the_monitors_hostname(self, monkeypatch):
+        monkeypatch.setenv("LSP_CLIENT_KEYS", "piclient=one,piclient-neo.local=one")
+        device = {"name": "Client 192.168.104.166", "address": "192.168.104.166",
+                  "info": {"hostname": "piclient-neo.local"}}
+        assert clients_mod.key_for(FakeConfig(""), device) == "one"
+        assert clients_mod.key_for(FakeConfig(""), dict(device, info=None)) == ""
+
     def test_key_names_include_short_hostname_not_ip_prefix(self):
         assert clients_mod.key_names({"name": "Client piclient.local",
                                       "address": "piclient.local"}) == \
