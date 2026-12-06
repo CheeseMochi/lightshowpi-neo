@@ -20,6 +20,8 @@ import numpy as np
 import sys
 from collections import namedtuple
 
+from network_keepalive import Keepalive
+
 # Named tuples for sending more deliberate messages over the network
 # There's got to be a better solution than putting these at global scope in networking.py
 # If I make them part of the Networking class, pickling fails
@@ -61,6 +63,10 @@ class Networking(object):
     to send or receive data to/from lightshowpi network enabled raspberry pi(s).
     """
 
+    # Off until __init__ sets the real one (also for objects made without it)
+    _keepalive = Keepalive(0, lambda: None)
+    _last_packet = None
+
     def __init__(self, cm):
         self.cm = cm
 
@@ -75,6 +81,14 @@ class Networking(object):
         self.ready = False
 
         self.network_stream = None
+
+        # Server: resend the last frame when nothing was sent for a while
+        # ([network] keepalive_interval; 0 = off; see network_keepalive.py)
+        interval = getattr(cm.network, 'keepalive_interval', 0.0) if is_server_mode(
+            self.networking) else 0.0
+        self._keepalive = Keepalive(interval, self._resend_last)
+        self._last_packet = None
+
         self.setup()
 
     def setup(self):
@@ -133,6 +147,7 @@ class Networking(object):
     def close_connection(self):
         """Close the network stream"""
         self.ready = False
+        self._keepalive.stop()
         if self.network_stream:
             self.network_stream.close()
             self.network_stream = None
@@ -168,39 +183,53 @@ class Networking(object):
 
         :type args: list | tuple
         """
-        # Check if network stream is still available (may be None during shutdown)
-        if self.network_stream is None:
-            log.debug("Network stream closed, skipping broadcast")
-            return
-
-        if self.networking == "server":
-            try:
-                data = pickle.dumps(args)
-                if self.ip_clients[0] != '':
-                    for ip_client in self.ip_clients:
-                        self.network_stream.sendto(data, (ip_client, self.port))
-                else:
-                    self.network_stream.sendto(data, ('<broadcast>', self.port))
-            except OSError as err:
-                self._log_send_error(err)
-
-        if self.networking == "serverjson":
-            payload = args[0] if args else None
-            if isinstance(payload, BcastArray):
-                payload = payload.array
-            elif isinstance(payload, (BcastPin, BcastOverrides)):
-                # JSON clients only understand brightness arrays
+        with self._keepalive.lock:
+            # Check if network stream is still available (may be None during shutdown)
+            if self.network_stream is None:
+                log.debug("Network stream closed, skipping broadcast")
                 return
-            try:
-                data = list(map(str, [(round(float(item), 3)) for item in payload]))
-                j_data = json.dumps({'data':(data)})
-                if self.ip_clients[0] != '':
-                    for ip_client in self.ip_clients:
-                        self.network_stream.sendto(bytes(j_data, 'utf-8'), (ip_client, self.port))
-                else:
-                    self.network_stream.sendto(bytes(j_data, 'utf-8'), ('<broadcast>', self.port))
-            except OSError as err:
-                self._log_send_error(err)
+
+            payload = args[0] if args else None
+            if self.networking == "server":
+                data = pickle.dumps(args)
+            elif self.networking == "serverjson":
+                if isinstance(payload, BcastArray):
+                    payload = payload.array
+                elif isinstance(payload, (BcastPin, BcastOverrides)):
+                    # JSON clients only understand brightness arrays
+                    return
+                try:
+                    levels = list(map(str, [(round(float(item), 3)) for item in payload]))
+                except (TypeError, ValueError) as err:
+                    log.warning("serverjson: can't send %r: %s", type(payload), err)
+                    return
+                data = bytes(json.dumps({'data': (levels)}), 'utf-8')
+            else:
+                return
+
+            self._send_packet(data)
+            # Overrides are a setting, not a frame: the keepalive repeats frames
+            if not isinstance(payload, BcastOverrides):
+                self._last_packet = data
+                self._keepalive.sent()
+
+    def _send_packet(self, data):
+        """Send one encoded packet to every client (or the broadcast address)."""
+        if self.network_stream is None:
+            return
+        try:
+            if self.ip_clients[0] != '':
+                for ip_client in self.ip_clients:
+                    self.network_stream.sendto(data, (ip_client, self.port))
+            else:
+                self.network_stream.sendto(data, ('<broadcast>', self.port))
+        except OSError as err:
+            self._log_send_error(err)
+
+    def _resend_last(self):
+        """Keepalive: send the last frame again, byte for byte."""
+        if self._last_packet is not None:
+            self._send_packet(self._last_packet)
 
     @staticmethod
     def _log_send_error(err):
