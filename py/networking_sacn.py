@@ -35,6 +35,7 @@ from collections import namedtuple
 import numpy as np
 
 import networking
+from network_keepalive import Keepalive
 
 # Import existing E1.31 packet implementation
 from e131packet import E131Packet
@@ -50,6 +51,10 @@ class SACNNetworking(object):
     1. Data plane (sACN): High-frequency brightness updates
     2. Control plane (JSON/UDP): Low-frequency configuration changes
     """
+
+    # Off until __init__ sets the real one (also for objects made without it)
+    _keepalive = Keepalive(0, lambda: None)
+    _last_packet = None
 
     def __init__(self, cm):
         """Initialize sACN networking with control plane.
@@ -94,6 +99,13 @@ class SACNNetworking(object):
         self.num_channels = cm.hardware.gpio_len
         # Client: apply per-song overrides sent by the server (same as networking.py)
         self.get_overrides = bool(getattr(cm.network, 'get_overrides', False))
+
+        # Server: resend the last frame when nothing was sent for a while
+        # ([network] keepalive_interval; 0 = off). E1.31 receivers drop a source
+        # after 2.5 s of silence, so 1 s keeps them (and our clients) holding.
+        interval = getattr(cm.network, 'keepalive_interval', 0.0) if networking.is_server_mode(
+            self.networking) else 0.0
+        self._keepalive = Keepalive(interval, self._resend_last)
 
         self.setup()
 
@@ -228,6 +240,7 @@ class SACNNetworking(object):
     def close_connection(self):
         """Close both data and control streams"""
         self.ready = False
+        self._keepalive.stop()
 
         if self.network_stream:
             self.network_stream.close()
@@ -257,20 +270,27 @@ class SACNNetworking(object):
                                      always_on=payload.always_on,
                                      inverted=payload.inverted)
             return
-        if isinstance(payload, networking.BcastPin):
-            if 0 <= payload.pin < len(self._levels):
-                self._levels[payload.pin] = payload.brightness
-            levels = self._levels
-        else:
-            if isinstance(payload, networking.BcastArray):
-                payload = payload.array
-            levels = np.asarray(payload, dtype='float32').ravel()
-            if len(levels) == len(self._levels):
-                self._levels[:] = levels
+        with self._keepalive.lock:
+            if isinstance(payload, networking.BcastPin):
+                if 0 <= payload.pin < len(self._levels):
+                    self._levels[payload.pin] = payload.brightness
+                levels = self._levels
             else:
-                self._levels = levels.copy()
+                if isinstance(payload, networking.BcastArray):
+                    payload = payload.array
+                levels = np.asarray(payload, dtype='float32').ravel()
+                if len(levels) == len(self._levels):
+                    self._levels[:] = levels
+                else:
+                    self._levels = levels.copy()
 
-        self.send_levels(levels)
+            self.send_levels(levels)
+            if self.network_stream is not None:
+                self._keepalive.sent()
+
+    def _resend_last(self):
+        """Keepalive: send the last frame (``_levels``) again."""
+        self.send_levels(self._levels)
 
     def send_levels(self, brightness_array):
         """Encode levels (0.0-1.0) as DMX (0-255) and send them as E1.31."""

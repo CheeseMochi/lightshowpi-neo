@@ -117,10 +117,11 @@ groups:
               conditions:
                 - evaluator: {type: gt, params: [0]}
 
-      # Paused: packet age only means something while the server is playing,
-      # and there is no "server is playing" metric yet, so this would fire all
-      # day outside show hours. Unpause it (isPaused: false) once there is one,
-      # and AND it with that metric.
+      # Paused: with the server keepalive ([network] keepalive_interval) packet
+      # age stays low all the time the server's show runs, static patterns
+      # included. But there is no "server is playing" metric yet, so outside
+      # show hours this would fire all day. Unpause it (isPaused: false) once
+      # there is one, and AND it with that metric.
       - uid: lsp-client-no-packets
         title: Client receiving no packets
         isPaused: true

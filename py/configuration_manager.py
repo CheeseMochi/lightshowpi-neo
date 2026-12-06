@@ -642,6 +642,13 @@ class Configuration(object):
         ntwrk["universe_boundary"] = self.config.getint('network', 'universe_boundary', fallback=512)
         ntwrk["enable_multicast"] = self.config.getboolean('network', 'enable_multicast', fallback=False)
         ntwrk["sacn_priority"] = self.config.getint('network', 'sacn_priority', fallback=100)
+        # Server: resend the last frame after this many seconds without a send
+        # (0 = off). Lets clients tell a static pattern from a dead server.
+        try:
+            keepalive = self.config.getfloat('network', 'keepalive_interval', fallback=1.0)
+        except ValueError:
+            keepalive = 1.0
+        ntwrk["keepalive_interval"] = max(0.0, keepalive)
 
         if len(self.config.get('network', 'channels')) == 0:
             channels = [_ for _ in range(self.gpio_len)]
