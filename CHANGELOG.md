@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Server keepalive** (`[network] keepalive_interval`, default 1 s, 0 = off).
+  The server sends only when lights change, so during a static stretch (a
+  postshow pattern held for minutes) clients heard nothing and couldn't tell
+  it from a dead server. It now resends its last frame after that many
+  seconds without a send:
+  - on the legacy transport (`server`, `serverjson`), byte for byte;
+  - on sACN, as a full frame, which also keeps E1.31 receivers that drop a
+    silent source after 2.5 s holding.
+
+  The client's packet age now stays low during static patterns. It runs only
+  while the show process does: between songs, after a stop and after a
+  one-shot `--state` nothing is sent. So `[client] silence_blackout_s` stays
+  0 by default; turn it on only above the longest such gap.
 - **Client metrics written every 15 s, not every second**: the client's
   `lightshow_client.prom` now rewrites at most every `[client] metrics_interval`
   seconds (default 15, Prometheus's scrape interval). The status JSON in
