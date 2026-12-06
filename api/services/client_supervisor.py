@@ -40,20 +40,16 @@ import time
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from api.services.show_processes import default_runner, find_show_pids
+
 log = logging.getLogger(__name__)
 
 UNIT = "lightshowpi-client.service"
-SHOW_SCRIPT = "synchronized_lights.py"
 DEFAULT_STATUS_FILE = "/dev/shm/lightshowpi/client_status.json"
 BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
 
 # Unit states in which systemd itself is (re)starting or stopping the show
 UNIT_TRANSITIONAL = ("activating", "deactivating", "reloading")
-
-
-def default_runner(argv: Sequence[str], timeout: float = 60.0) -> subprocess.CompletedProcess:
-    """Run argv, capture text output, never raise on a non-zero exit."""
-    return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout)
 
 
 def default_spawner(argv: Sequence[str], log_path: Optional[str] = None) -> Any:
@@ -142,33 +138,8 @@ class ClientSupervisor:
         return self.runner(list(argv), timeout=timeout)
 
     def _show_pids(self) -> List[int]:
-        """PIDs of running shows: python processes running synchronized_lights.py.
-
-        Children of a matched process (same command line) are not counted
-        separately, and shells or pgrep that merely mention the name are skipped.
-        """
-        try:
-            res = self._run(["ps", "-eo", "pid=,ppid=,args="], timeout=10)
-        except Exception as e:  # noqa: BLE001 - discovery must never raise
-            log.warning("ps failed: %s", e)
-            return []
-        procs = {}
-        for line in (getattr(res, "stdout", "") or "").splitlines():
-            parts = line.split(None, 2)
-            if len(parts) < 3:
-                continue
-            try:
-                pid, ppid = int(parts[0]), int(parts[1])
-            except ValueError:
-                continue
-            args = parts[2]
-            if pid == self.own_pid or SHOW_SCRIPT not in args:
-                continue
-            exe = os.path.basename(args.split()[0])
-            if not exe.startswith("python"):
-                continue
-            procs[pid] = ppid
-        return sorted(pid for pid, ppid in procs.items() if ppid not in procs)
+        """PIDs of running shows (see :func:`show_processes.find_show_pids`)."""
+        return find_show_pids(self._run, exclude=(self.own_pid,))
 
     def _unit_info(self) -> Dict[str, Any]:
         info = {"unit_installed": False, "unit_active": False,

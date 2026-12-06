@@ -436,6 +436,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **The server API sees a show cron started.** It used to report idle, its
+  Stop did nothing, and its Start launched a second show on the same GPIO.
+  The API now adopts a running `synchronized_lights.py` it didn't start (or
+  cron's playlist loop between songs):
+  - status, `/api/health` and the dashboard say playing, with the song the
+    show writes to the state file and "Started by: cron or by hand";
+  - Start (web UI, schedule, buttons) is refused with 409 while it runs;
+  - Stop ends it with `bin/stop_music_and_lights`, which now accepts
+    `LSP_STOP_KEEP_BUTTONS=1` so the button manager keeps running;
+  - an API restart (a deploy) never stops it.
+
+  Show discovery is shared with the client supervisor
+  (`api/services/show_processes.py`).
 - **One Devices entry per client Pi, named by its hostname.** A client Pi
   added by hand and also listed in `ip_clients`/`sacn_address` showed up
   twice, and the IP-only entry said "No client key set". The config sync now

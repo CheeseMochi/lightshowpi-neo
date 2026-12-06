@@ -217,6 +217,13 @@ export default function Dashboard({ onLogout }) {
               </span>
             </div>
 
+            {status?.started_outside_api && (
+              <div className="status-item">
+                <span className="label">Started by:</span>
+                <span className="value">cron or by hand (Stop works; Start waits until it's stopped)</span>
+              </div>
+            )}
+
             {status?.current_song && (
               <div className="status-item">
                 <span className="label">Current Song:</span>

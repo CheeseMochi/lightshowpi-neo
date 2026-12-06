@@ -1,7 +1,8 @@
 #!/bin/bash
 #
 # Ensure that all the music and lights are off
-# Stops: synchronized_lights.py + buttonmanager.py (but not API/web)
+# Stops: synchronized_lights.py + buttonmanager.py (but not API/web;
+# LSP_STOP_KEEP_BUTTONS=1 spares buttonmanager.py)
 #
 # Author: Todd Giles (todd.giles@gmail.com)
 # Modifications: Chris Usey (chris.usey@gmail.com), Sean Millar (sean.millar@gmail.com)
@@ -47,8 +48,11 @@ for OUTPUT in $(pgrep -f "bash .*bin/start_(music_and_lights|playlist_loop|playl
 done
 
 # Show and button processes by script name: catches relative paths and the
-# conda python, which the path match below misses
-for pattern in "synchronized_lights.py" "buttonmanager.py"; do
+# conda python, which the path match below misses. LSP_STOP_KEEP_BUTTONS=1
+# (the API stopping a cron-started show) leaves the button manager running.
+patterns="synchronized_lights.py buttonmanager.py"
+[ "${LSP_STOP_KEEP_BUTTONS:-0}" = "1" ] && patterns="synchronized_lights.py"
+for pattern in $patterns; do
     for OUTPUT in $(pgrep -f "$pattern"); do
         if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
             echo "Killing ${pattern} (PID ${OUTPUT})"

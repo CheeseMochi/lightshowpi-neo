@@ -203,7 +203,8 @@ class TestClientLifespan:
         isolated["SchedulerService"].return_value.start.assert_called_once()
         isolated["DeviceMonitor"].return_value.start.assert_called_once()
         isolated["SchedulerService"].return_value.stop.assert_called_once()
-        isolated["LightshowManager"].return_value.stop.assert_called_once_with(graceful=True)
+        isolated["LightshowManager"].return_value.stop.assert_called_once_with(
+            graceful=True, include_adopted=False)  # never a cron-started show
 
 
 @pytest.mark.unit
