@@ -252,6 +252,8 @@ class LightshowStatus(BaseModel):
     playlist: Optional[str] = None
     elapsed_time: Optional[float] = None
     total_time: Optional[float] = None
+    # True for a show this API didn't start (cron, by hand): adopted, not owned
+    started_outside_api: bool = False
     schedule_enabled: bool
     next_scheduled_event: Optional[str] = None  # ISO 8601 datetime
     next_scheduled_action: Optional[str] = None  # "start" or "stop"

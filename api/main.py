@@ -269,9 +269,9 @@ def _stop_server_services() -> None:
         test_mode_manager.shutdown()
         set_test_mode_manager(None)
 
-    # Stop lightshow if running
+    # Stop the show this API started; one cron started keeps running
     if lightshow_manager:
-        lightshow_manager.stop(graceful=True)
+        lightshow_manager.stop(graceful=True, include_adopted=False)
 
 
 # Create FastAPI app

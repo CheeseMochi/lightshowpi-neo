@@ -3,6 +3,13 @@ Lightshow Manager Service
 
 Manages the synchronized_lights.py subprocess and provides
 control methods for the lightshow.
+
+A show this API didn't start (cron's ``bin/start_music_and_lights``, or one run
+by hand) is *adopted*: status reports it as playing, with the song the show
+writes to the state file; Start is refused while it runs, so there is never a
+second show on the GPIO; Stop ends it with ``bin/stop_music_and_lights``
+(leaving the button manager running). API shutdown never stops an adopted
+show.
 """
 
 import os
@@ -12,7 +19,7 @@ import subprocess
 import logging
 import time
 from collections import deque
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Callable
 from threading import Event, Thread, Lock
 
 # Add py directory to path
@@ -21,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
 import event_log
 from api.core.config import APIConfig
 from api.models.schemas import LightshowState
+from api.services.show_processes import default_runner, find_show_pids, show_loop_pid
 
 log = logging.getLogger(__name__)
 
@@ -70,13 +78,18 @@ class LightshowManager:
     """
 
     OUTPUT_TAIL_LINES = 15
+    # How long a look for an adopted show is reused (status is polled often)
+    ADOPTED_CACHE_S = 2.0
 
-    def __init__(self, config: APIConfig):
+    def __init__(self, config: APIConfig, runner: Callable[..., Any] = default_runner,
+                 proc_dir: str = "/proc"):
         """
         Initialize lightshow manager.
 
         Args:
             config: API configuration instance
+            runner: runs ps and the stop script (injected in tests)
+            proc_dir: where to read a process's command line (Linux /proc)
         """
         self.config = config
         self.process: Optional[subprocess.Popen] = None
@@ -112,6 +125,13 @@ class LightshowManager:
         self.synchronized_lights_script = os.path.join(
             self.home, "py", "synchronized_lights.py"
         )
+
+        # Shows started outside this API (cron, by hand)
+        self._runner = runner
+        self._proc_dir = proc_dir
+        self.stop_script = os.path.join(self.home, "bin", "stop_music_and_lights")
+        self._adopted_at: Optional[float] = None
+        self._adopted: Optional[Dict[str, Any]] = None
 
         log.info("LightshowManager initialized")
 
@@ -187,6 +207,13 @@ class LightshowManager:
             if self.is_test_mode_active():
                 log.warning("Cannot start lightshow while test mode is active")
                 self.error_message = "Test mode is active - exit test mode first"
+                return False
+
+            # Never a second show next to one cron started (GPIO, audio)
+            found = None if self.process else self.adopted_show(fresh=True)
+            if found:
+                self.error_message = self._adopted_message(found)
+                log.warning(self.error_message)
                 return False
 
             try:
@@ -387,7 +414,7 @@ class LightshowManager:
                 and not self._stop_event.is_set())
 
     def stop(self, graceful: bool = True, source: str = "api",
-             user: Optional[str] = None) -> bool:
+             user: Optional[str] = None, include_adopted: bool = True) -> bool:
         """
         Stop the lightshow (and the playlist loop, so no next song starts).
 
@@ -395,11 +422,23 @@ class LightshowManager:
             graceful: If True, send SIGTERM; if False, send SIGKILL
             source: Who asked, for the event log (api, schedule, button)
             user: Username, for the event log
+            include_adopted: Also stop a show started outside the API (cron).
+                False on API shutdown, which must leave such a show running.
 
         Returns:
             bool: True if stopped successfully
         """
         was_running = self.process is not None or self._looping()
+        if not was_running and include_adopted:
+            found = self.adopted_show(fresh=True)
+            if found:
+                ok = self._stop_adopted(found)
+                if ok:
+                    record_event("show_stop", source=source, user=user, adopted=True)
+                else:
+                    record_event("error", source=source, user=user, action="stop",
+                                 message=self.error_message)
+                return ok
         ok = self._stop(graceful)
         if was_running:
             if ok:
@@ -478,13 +517,55 @@ class LightshowManager:
             log.error(f"Failed to send skip signal: {e}")
             return False
 
-    def is_running(self) -> bool:
+    def adopted_show(self, fresh: bool = False) -> Optional[Dict[str, Any]]:
         """
-        Check if lightshow process is running.
+        A show running that this API didn't start, or None.
 
         Returns:
-            bool: True if process is running
+            dict: ``pids`` (show processes) and ``loop_pid`` (cron's playlist
+            loop, alive between songs too), or None when neither runs
         """
+        now = time.monotonic()
+        if (not fresh and self._adopted_at is not None
+                and now - self._adopted_at < self.ADOPTED_CACHE_S):
+            return self._adopted
+        me = os.getpid()
+        own = self.process.pid if self.process else None
+        pids = find_show_pids(self._runner, exclude=[p for p in (me, own) if p],
+                              exclude_children_of=me)
+        loop = show_loop_pid(self.home, self._proc_dir)
+        found = {"pids": pids, "loop_pid": loop} if (pids or loop) else None
+        self._adopted_at, self._adopted = now, found
+        return found
+
+    def _adopted_message(self, found: Dict[str, Any]) -> str:
+        pid = (found["pids"] or [found["loop_pid"]])[0]
+        return (f"A show started outside the web UI (cron or by hand) is already "
+                f"running (PID {pid}). Stop it first.")
+
+    def _stop_adopted(self, found: Dict[str, Any]) -> bool:
+        """Stop a show this API didn't start, with the same script cron uses."""
+        log.info("Stopping a show started outside the API: %s", found)
+        env = dict(os.environ, LSP_STOP_KEEP_BUTTONS="1")
+        try:
+            res = self._runner([self.stop_script], timeout=60, env=env, cwd=self.home)
+            detail = ((getattr(res, "stdout", "") or "") + (getattr(res, "stderr", "") or ""))
+        except Exception as e:  # noqa: BLE001 - reported below
+            detail = str(e)
+        left = self.adopted_show(fresh=True)
+        with self.lock:
+            if left and left["pids"]:
+                self.error_message = ("Could not stop the show started outside the API "
+                                      f"(PID {left['pids'][0]}): {detail.strip()[-200:]}")
+                log.error(self.error_message)
+                return False
+            self.state = LightshowState.STOPPED
+            self.current_song = None
+            self.error_message = None
+        return True
+
+    def _own_running(self) -> bool:
+        """True while the show this API started (or its playlist loop) runs."""
         # Between songs of a looping playlist the show is still running
         if self._looping():
             return True
@@ -503,6 +584,15 @@ class LightshowManager:
 
         return True
 
+    def is_running(self) -> bool:
+        """
+        Check if a show is running: this API's, or one it adopted (cron).
+
+        Returns:
+            bool: True if a show is running
+        """
+        return self._own_running() or self.adopted_show() is not None
+
     def get_status(self) -> Dict[str, Any]:
         """
         Get current lightshow status.
@@ -511,9 +601,11 @@ class LightshowManager:
             dict: Status information
         """
         # Update state based on process status
-        running = self.is_running()
+        own = self._own_running()
+        adopted = None if own else self.adopted_show()
+        running = own or adopted is not None
 
-        if not running and self.state == LightshowState.PLAYING:
+        if not own and self.state == LightshowState.PLAYING:
             self.state = LightshowState.IDLE
 
         song_title = None
@@ -538,8 +630,14 @@ class LightshowManager:
         current_song = song_title or (self.current_song if running else None)
 
         state = self.state.value
-        if not running and self.is_test_mode_active():
+        if adopted is not None:
+            state = LightshowState.PLAYING.value
+        elif not running and self.is_test_mode_active():
             state = LightshowState.TEST_MODE.value
+
+        pid = self.process.pid if self.process else None
+        if adopted is not None:
+            pid = (adopted["pids"] or [adopted["loop_pid"]])[0]
 
         return {
             "state": state,
@@ -550,8 +648,9 @@ class LightshowManager:
             "mode": self.current_mode,
             "elapsed_time": elapsed_time,
             "total_time": total_time,
-            "error_message": self.error_message,
-            "pid": self.process.pid if self.process else None
+            "error_message": None if adopted is not None else self.error_message,
+            "pid": pid,
+            "started_outside_api": adopted is not None,
         }
 
     def restart(self, source: str = "api", user: Optional[str] = None) -> bool:
@@ -576,9 +675,9 @@ class LightshowManager:
         return self.start(playlist=playlist, mode=mode, source=source, user=user)
 
     def cleanup(self):
-        """Clean up resources."""
+        """Clean up resources (never a show started outside the API)."""
         if self.process:
-            self.stop(graceful=True)
+            self.stop(graceful=True, include_adopted=False)
 
 
 # Global instance

@@ -41,6 +41,7 @@ def manager():
     mgr.start.return_value = True
     mgr.stop.return_value = True
     mgr.error_message = None
+    mgr.adopted_show.return_value = None
     mgr.get_status.return_value = _status()
     return mgr
 
@@ -100,6 +101,14 @@ class TestStopStartSchedule:
         response = client.post("/api/lightshow/start", json={"resume_schedule": True})
         assert response.status_code == 200
         scheduler.resume.assert_called_once_with(by="tester")
+
+    def test_start_says_409_while_a_cron_show_runs(self, client, manager, scheduler):
+        manager.adopted_show.return_value = {"pids": [702], "loop_pid": 700}
+        response = client.post("/api/lightshow/start", json={"resume_schedule": True})
+        assert response.status_code == 409
+        assert "already running" in response.json()["detail"]
+        manager.start.assert_not_called()
+        scheduler.resume.assert_not_called()
 
     def test_start_without_resume_schedule(self, client, scheduler):
         response = client.post("/api/lightshow/start", json={"resume_schedule": False})

@@ -138,6 +138,14 @@ async def start_lightshow(
             detail="Test mode is active - exit test mode before starting the lightshow"
         )
 
+    # A show cron (or someone) started is running: never start a second one
+    if manager.adopted_show(fresh=True):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A show started outside the web UI (cron or by hand) is already "
+                   "running - stop it first"
+        )
+
     # Start the lightshow with optional mode and playlist
     success = manager.start(
         mode=request.mode.value if request.mode else None,
@@ -317,6 +325,7 @@ async def get_status(
         "playlist": status_info.get("current_playlist"),
         "elapsed_time": status_info.get("elapsed_time"),
         "total_time": status_info.get("total_time"),
+        "started_outside_api": bool(status_info.get("started_outside_api")),
         "schedule_enabled": schedule_enabled,
         "next_scheduled_event": next_event["time"] if next_event else None,
         "next_scheduled_action": next_event["action"] if next_event else None,
