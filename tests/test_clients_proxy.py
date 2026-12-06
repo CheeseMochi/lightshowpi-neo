@@ -187,9 +187,17 @@ class TestList:
         assert res.status_code == 200
         assert [c["has_key"] for c in res.json()] == [False, False]
 
-    def test_operator_is_forbidden(self, store, seeded):
+    def test_operators_manage_every_client_box(self, store, seeded):
+        # Any neighbor with an operator login keeps any box running
         api = make_client(store, FakeConfig(SHARED_KEY),
                           user={"username": "elf", "id": 2, "role": "operator"})
+        res = api.get("/api/clients")
+        assert res.status_code == 200
+        assert len(res.json()) == 2
+
+    def test_users_without_a_role_are_forbidden(self, store, seeded):
+        api = make_client(store, FakeConfig(SHARED_KEY),
+                          user={"username": "ghost", "id": 3, "role": "viewer"})
         assert api.get("/api/clients").status_code == 403
         assert api.post(f"/api/clients/{seeded['piclient']}/reboot",
                         json={"confirm": True}).status_code == 403

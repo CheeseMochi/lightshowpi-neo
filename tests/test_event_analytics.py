@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import event_log
-from api.core.auth import get_current_user
+from api.core.auth import get_current_user, require_operator
 from api.routers import events as events_router
 from api.services import event_analytics as ea
 
@@ -143,6 +143,7 @@ def client(events_db):
     app = FastAPI()
     app.include_router(events_router.router)
     app.dependency_overrides[get_current_user] = lambda: {"username": "tester", "id": 1}
+    app.dependency_overrides[require_operator] = lambda: {"username": "tester", "id": 1}
     return TestClient(app)
 
 
@@ -203,6 +204,7 @@ class TestEndpoints:
         app = FastAPI()
         app.include_router(events_router.router)
         app.dependency_overrides[get_current_user] = lambda: {"username": "t"}
+        app.dependency_overrides[require_operator] = lambda: {"username": "t"}
         c = TestClient(app)
         assert c.get("/api/events").json()["total"] == 0
         assert c.get("/api/analytics/summary").json()["plays"] == 0
@@ -214,4 +216,5 @@ class TestEndpoints:
         app = FastAPI()
         app.include_router(events_router.router)
         app.dependency_overrides[get_current_user] = lambda: {"username": "t"}
+        app.dependency_overrides[require_operator] = lambda: {"username": "t"}
         assert TestClient(app).get("/api/events").status_code == 503

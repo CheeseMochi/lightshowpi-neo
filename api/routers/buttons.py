@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from api.core.auth import get_current_user
+from api.core.auth import require_operator
 from api.services.button_manager import ButtonManagerService, ButtonAction
 
 router = APIRouter(prefix="/api/buttons", tags=["buttons"])
@@ -60,7 +60,7 @@ class ButtonActionResponse(BaseModel):
 @router.get("/status", response_model=ButtonStatusResponse)
 async def get_button_status(
     manager: ButtonManagerService = Depends(get_button_manager),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """Get current button manager status.
 
@@ -74,7 +74,7 @@ async def get_button_status(
 @router.get("/health", response_model=ButtonHealthResponse)
 async def get_button_health(
     manager: ButtonManagerService = Depends(get_button_manager),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """Check button manager health and detect stuck buttons.
 
@@ -89,7 +89,7 @@ async def get_button_health(
 async def skip_song(
     repeat: bool = Query(False, description="Repeat mode's automatic next song, not a press"),
     manager: ButtonManagerService = Depends(get_button_manager),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """Trigger skip button action (play next song).
 
@@ -114,7 +114,7 @@ async def skip_song(
 @router.post("/repeat/toggle", response_model=ButtonActionResponse)
 async def toggle_repeat(
     manager: ButtonManagerService = Depends(get_button_manager),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """Toggle repeat mode on/off.
 
@@ -135,7 +135,7 @@ async def toggle_repeat(
 @router.post("/audio/toggle", response_model=ButtonActionResponse)
 async def toggle_audio(
     manager: ButtonManagerService = Depends(get_button_manager),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """Toggle audio relay on/off.
 
