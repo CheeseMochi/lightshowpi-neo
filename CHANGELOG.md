@@ -18,16 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the API (`PartOf` removed), and the show stop scripts leave it
   running. The dashboard warns when it isn't running
   (`/api/buttons/status` `daemon_running`).
+- **Operators can run the show and every client box from the admin site.**
+  An operator account on the server (e.g. a neighbor, behind Cloudflare
+  Access) now gets the admin dashboard instead of "This account can only
+  manage a client box". It can:
+  - start, stop, skip and restart the show, and use the button actions;
+  - see the schedule, Activity and Insights;
+  - open **Clients** and manage every client box through the proxy.
 
-### Fixed
-- **Web UI audio toggle now switches the relay.** It only flipped a flag in
-  the API. The API and the button manager now share `audio_on` in
-  `config/state.cfg`, so web presses switch the relay (within 0.5 s) and
-  physical presses and the auto-shutoff show up in the web UI, however the
-  show was started.
-- The button manager switches the relay off on SIGTERM (`systemctl stop`) and
-  exits non-zero after a crash, so `Restart=on-failure` brings it back.
-
+  Config, devices, schedule and song editing and test mode stay admin-only:
+  the dashboard hides them and the API answers 403 (`OPERATOR_ALLOWED` in
+  `tests/test_auth_hardening.py`). Setup: add the email to `admin_emails`,
+  `make tunnel`, and create the operator on the server. See
+  [docs/howto/client-box.md](docs/howto/client-box.md).
 - **Server keepalive** (`[network] keepalive_interval`, default 1 s, 0 = off).
   The server sends only when lights change, so during a static stretch (a
   postshow pattern held for minutes) clients heard nothing and couldn't tell
@@ -469,6 +472,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **Web UI audio toggle now switches the relay.** It only flipped a flag in
+  the API. The API and the button manager now share `audio_on` in
+  `config/state.cfg`, so web presses switch the relay (within 0.5 s) and
+  physical presses and the auto-shutoff show up in the web UI, however the
+  show was started.
+- The button manager switches the relay off on SIGTERM (`systemctl stop`) and
+  exits non-zero after a crash, so `Restart=on-failure` brings it back.
 - **The server API sees a show cron started.** It used to report idle, its
   Stop did nothing, and its Start launched a second show on the same GPIO.
   The API now adopts a running `synchronized_lights.py` it didn't start (or

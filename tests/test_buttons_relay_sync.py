@@ -19,7 +19,7 @@ if 'gpiozero' not in sys.modules:
     sys.modules['gpiozero'] = MagicMock()
 
 import buttonmanager  # noqa: E402
-from api.core.auth import get_current_user  # noqa: E402
+from api.core.auth import require_operator  # noqa: E402
 from api.routers import buttons  # noqa: E402
 from api.services.button_manager import ButtonAction, ButtonManagerService  # noqa: E402
 from api.services.show_processes import find_button_manager_pids  # noqa: E402
@@ -278,7 +278,7 @@ def test_status_endpoint_includes_daemon_running():
     app = FastAPI()
     buttons._button_manager = make_service(pids=[])
     app.include_router(buttons.router)
-    app.dependency_overrides[get_current_user] = lambda: {"username": "t", "id": 1}
+    app.dependency_overrides[require_operator] = lambda: {"username": "t", "id": 1, "role": "operator"}
     res = TestClient(app).get("/api/buttons/status")
     assert res.status_code == 200
     assert res.json()['daemon_running'] is False
