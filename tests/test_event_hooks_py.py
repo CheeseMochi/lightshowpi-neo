@@ -102,7 +102,7 @@ class TestButtonPressEvents:
         blocker.write_text("x")
         event_log.configure(enabled=True, db_path=str(blocker / "e.db"))
         bm.songbutton(buttons)  # must not raise
-        bm.cm.update_state.assert_called_with('play_now', -1)
+        bm.cm.update_state.assert_any_call('play_now', -1)
 
 
 @pytest.mark.unit

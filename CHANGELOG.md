@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Button manager as its own service** (`bin/install_buttons_service.sh`).
+  The button manager drives the physical buttons and the audio relay, but
+  only cron's `bin/start_music_and_lights` started it, and
+  `bin/stop_music_and_lights` killed it. A show started from the web UI or
+  the schedule ran without it, so the audio button did nothing. The installer
+  sets up `lightshowpi-buttons.service` as the show user (not root) with this
+  Pi's paths; it starts at boot, restarts after a crash, is no longer stopped
+  with the API (`PartOf` removed), and the show stop scripts leave it
+  running. The dashboard warns when it isn't running
+  (`/api/buttons/status` `daemon_running`).
 - **Operators can run the show and every client box from the admin site.**
   An operator account on the server (e.g. a neighbor, behind Cloudflare
   Access) now gets the admin dashboard instead of "This account can only
@@ -462,6 +472,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **Web UI audio toggle now switches the relay.** It only flipped a flag in
+  the API. The API and the button manager now share `audio_on` in
+  `config/state.cfg`, so web presses switch the relay (within 0.5 s) and
+  physical presses and the auto-shutoff show up in the web UI, however the
+  show was started.
+- The button manager switches the relay off on SIGTERM (`systemctl stop`) and
+  exits non-zero after a crash, so `Restart=on-failure` brings it back.
 - **The server API sees a show cron started.** It used to report idle, its
   Stop did nothing, and its Start launched a second show on the same GPIO.
   The API now adopts a running `synchronized_lights.py` it didn't start (or

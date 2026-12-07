@@ -14,6 +14,7 @@ from typing import Any, Callable, Iterable, List, Optional, Sequence
 log = logging.getLogger(__name__)
 
 SHOW_SCRIPT = "synchronized_lights.py"
+BUTTON_SCRIPT = "buttonmanager.py"
 # bin/start_music_and_lights (cron) writes its playlist loop's PID here
 LOOP_PID_FILE = os.path.join("logs", "show_loop.pid")
 
@@ -30,9 +31,12 @@ def default_runner(argv: Sequence[str], timeout: float = 60.0,
 
 def find_show_pids(runner: Callable[..., Any] = default_runner,
                    exclude: Iterable[int] = (),
-                   exclude_children_of: Optional[int] = None) -> List[int]:
+                   exclude_children_of: Optional[int] = None,
+                   script: str = SHOW_SCRIPT,
+                   raise_errors: bool = False) -> List[int]:
     """
-    PIDs of running shows: python processes running synchronized_lights.py.
+    PIDs of running shows: python processes running synchronized_lights.py
+    (or ``script``).
 
     Children of a matched process (same command line) are not counted
     separately, and shells or pgrep that merely mention the name are skipped.
@@ -42,6 +46,8 @@ def find_show_pids(runner: Callable[..., Any] = default_runner,
         exclude: PIDs to leave out (e.g. this process)
         exclude_children_of: leave out shows whose parent is this PID (shows
             this process started itself)
+        script: script name to look for
+        raise_errors: raise when ``ps`` fails instead of returning []
 
     Returns:
         sorted PIDs; [] when ``ps`` fails (discovery never raises)
@@ -49,7 +55,11 @@ def find_show_pids(runner: Callable[..., Any] = default_runner,
     skip = set(exclude)
     try:
         res = runner(["ps", "-eo", "pid=,ppid=,args="], timeout=10)
+        if raise_errors and getattr(res, "returncode", 0) not in (0, None):
+            raise RuntimeError(f"ps exited {res.returncode}")
     except Exception as e:  # noqa: BLE001 - discovery must never raise
+        if raise_errors:
+            raise
         log.warning("ps failed: %s", e)
         return []
     procs = {}
@@ -62,7 +72,7 @@ def find_show_pids(runner: Callable[..., Any] = default_runner,
         except ValueError:
             continue
         args = parts[2]
-        if pid in skip or SHOW_SCRIPT not in args:
+        if pid in skip or script not in args:
             continue
         exe = os.path.basename(args.split()[0])
         if not exe.startswith("python"):
@@ -88,3 +98,11 @@ def show_loop_pid(home: str, proc_dir: str = "/proc") -> Optional[int]:
     except (OSError, ValueError):
         return None
     return pid if "bin/start_" in cmdline else None
+
+
+def find_button_manager_pids(runner: Callable[..., Any] = default_runner) -> List[int]:
+    """PIDs of running button managers (``py/buttonmanager.py``), however started.
+
+    Raises when ``ps`` fails, so callers can tell "none running" from "unknown".
+    """
+    return find_show_pids(runner, script=BUTTON_SCRIPT, raise_errors=True)

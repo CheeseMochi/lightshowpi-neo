@@ -15,6 +15,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 import requests
 from typing import Optional
@@ -46,6 +47,23 @@ LOG_BUTTON_PRESSES = True
 audio_cooldown = 0
 audio_turnoff = 0
 repeat_mode = False
+repeat_songs = 0
+
+# config/state.cfg key holding the audio relay state ("1"/"0"). It is the
+# link to the API: the web UI's audio toggle writes it and this process makes
+# the relay match, so the toggle works however the show was started.
+AUDIO_STATE_KEY = 'audio_on'
+
+# gpiozero runs button callbacks on its own thread while the main loop syncs
+# the relay from the state file: switching the relay and publishing (or
+# reading and applying) the state happen under this lock so neither undoes
+# the other half-way
+_outlet_lock = threading.RLock()
+
+# Main loop timing (seconds): the relay follows the state file within
+# LOOP_INTERVAL; repeat mode checks for the next song every REPEAT_INTERVAL
+LOOP_INTERVAL = 0.5
+REPEAT_INTERVAL = 5
 
 # API integration
 API_ENABLED = False
@@ -274,14 +292,20 @@ skip_button = None
 audio_button = None
 outlet = None
 
-def doCleanup():
-    """Clean shutdown - close all GPIO resources and reset state."""
+def doCleanup(exit_code: int = 0):
+    """Clean shutdown - close all GPIO resources and reset state.
+
+    Args:
+        exit_code: process exit status; non-zero after a crash so systemd's
+            Restart=on-failure brings the button manager back
+    """
     log.info("Button manager shutting down...")
     cm.update_state('play_now', "0")
 
     # Only clean up if buttons were initialized
     if outlet is not None:
         outlet.off()
+        _publish_audio(False)
         outlet.close()
     if repeat_button is not None:
         repeat_button.close()
@@ -292,17 +316,84 @@ def doCleanup():
 
     time.sleep(1)
     log.info("Button manager shutdown complete")
-    sys.exit(0)
+    sys.exit(exit_code)
 
 
-def sigint_handler(signal, frame):
-    """Handle Ctrl-C gracefully."""
-    log.info("Interrupt signal received (Ctrl-C)")
+def sigint_handler(signum, frame):
+    """Handle Ctrl-C and SIGTERM (systemctl stop): relay off, GPIO released."""
+    log.info(f"Signal {signum} received, shutting down")
     doCleanup()
     sys.exit(0)
 
 
 signal.signal(signal.SIGINT, sigint_handler)
+signal.signal(signal.SIGTERM, sigint_handler)
+
+
+def _publish_audio(on: bool) -> None:
+    """Record the relay state in config/state.cfg for the API and web UI."""
+    if cm is None:
+        return
+    try:
+        cm.update_state(AUDIO_STATE_KEY, "1" if on else "0")
+    except Exception as e:
+        log.warning(f"Could not write {AUDIO_STATE_KEY} to the state file: {e}")
+
+
+def set_outlet(on: bool) -> None:
+    """Switch the audio relay and publish its state."""
+    with _outlet_lock:
+        if on:
+            outlet.on()
+        else:
+            outlet.off()
+        _publish_audio(on)
+
+
+def toggle_outlet() -> None:
+    """Flip the audio relay and publish its state."""
+    with _outlet_lock:
+        set_outlet(not outlet.is_lit)
+
+
+def sync_outlet_from_state(force: bool = False) -> None:
+    """Make the relay match ``audio_on`` in the state file.
+
+    The API (web UI audio toggle, skip, repeat) writes that key; this applies
+    it. A missing or unknown value leaves the relay alone.
+
+    Args:
+        force: re-read the file even if it looks unchanged (right after an
+            API call that just wrote it)
+    """
+    with _outlet_lock:
+        _sync_outlet_locked(force)
+
+
+def _sync_outlet_locked(force: bool) -> None:
+    global audio_turnoff
+    try:
+        if force:
+            cm.load_state()
+        else:
+            cm.refresh_state()
+    except Exception as e:
+        log.debug(f"State file not readable: {e}")
+        return
+    wanted = cm.get_state(AUDIO_STATE_KEY, "")
+    if wanted not in ("0", "1"):
+        return
+    wanted = wanted == "1"
+    if wanted == bool(outlet.is_lit):
+        return
+    if wanted:
+        audio_turnoff = time.time() + DEFAULT_AUDIO_TIMEOUT
+        log.info(f"Audio ON (state file) - auto-shutoff in {DEFAULT_AUDIO_TIMEOUT}s")
+        outlet.on()
+    else:
+        log.info("Audio OFF (state file)")
+        outlet.off()
+
 
 def audio_on():
     """Turn audio output on and set auto-shutoff timer."""
@@ -310,7 +401,7 @@ def audio_on():
     audio_cooldown = time.time() + DEFAULT_COOLDOWN
     audio_turnoff = time.time() + DEFAULT_AUDIO_TIMEOUT
     log.info(f"Audio ON - auto-shutoff in {DEFAULT_AUDIO_TIMEOUT}s")
-    outlet.on()
+    set_outlet(True)
 
 
 def audio_off():
@@ -318,7 +409,7 @@ def audio_off():
     global audio_cooldown
     audio_cooldown = time.time() + DEFAULT_COOLDOWN
     log.info("Audio OFF")
-    outlet.off()
+    set_outlet(False)
 
 
 def audio_toggle():
@@ -335,7 +426,7 @@ def audio_toggle():
             playsong(-1)
             return
 
-    outlet.toggle()
+    toggle_outlet()
     status = "ON" if outlet.is_lit else "OFF"
     log.info(f"Audio toggled: {status}")
 
@@ -447,11 +538,10 @@ def audiobutton():
         if API_ENABLED:
             if call_api("/buttons/audio/toggle"):
                 log.debug("Audio toggle triggered via API")
-                # Update local cooldown and state
+                # The API wrote audio_on; apply it (this also arms the
+                # auto-shutoff when it switches the relay on)
                 audio_cooldown = time.time() + DEFAULT_COOLDOWN
-                if not outlet.is_lit:
-                    audio_turnoff = time.time() + DEFAULT_AUDIO_TIMEOUT
-                outlet.toggle()
+                sync_outlet_from_state(force=True)
             else:
                 log.error("⚠ API call failed for audio toggle - API may be down")
                 log_button_press("audio")
@@ -465,6 +555,34 @@ def audiobutton():
             audio_toggle()
     else:
         log.debug(f"Audio button on cooldown ({audio_cooldown - time.time():.1f}s remaining)")
+
+def run_tick(check_repeat: bool = True) -> None:
+    """One pass of the main loop.
+
+    Applies the web UI's audio state, runs the audio auto-shutoff and, when
+    ``check_repeat`` is set, queues repeat mode's next song.
+    """
+    global repeat_mode, repeat_songs
+
+    sync_outlet_from_state()
+
+    if outlet.is_lit and time.time() > audio_turnoff and not repeat_mode:
+        log.info("Audio auto-shutoff timer reached")
+        audio_off()
+
+    if not check_repeat:
+        return
+    cm.load_state()
+    if repeat_mode and int(cm.get_state('now_playing', "1")) == 0:
+        repeat_songs += 1
+        if repeat_songs > REPEAT_MAX_ITERATIONS:
+            log.warning(f"Repeat mode max iterations reached ({REPEAT_MAX_ITERATIONS}), disabling")
+            repeat_mode = False
+            repeat_songs = 0
+        else:
+            log.debug(f"Repeat mode: Playing next song ({repeat_songs}/{REPEAT_MAX_ITERATIONS})")
+            playsong(-1, replay=True)
+
 
 def main():
     """Main button manager loop.
@@ -548,7 +666,6 @@ def main():
 
     # Initialize state
     repeat_mode = False
-    repeat_songs = 0
 
     log.info("Button Manager starting...")
     log.info(f"GPIO Pins - Repeat: {REPEAT_PIN}, Skip: {SKIP_PIN}, "
@@ -568,6 +685,7 @@ def main():
     skip_button = Button(SKIP_PIN)
     audio_button = Button(AUDIO_PIN)
     outlet = LED(OUTLET_PIN)
+    _publish_audio(False)  # the relay starts off; clear a stale "1"
     log.debug("GPIO initialization complete")
 
     # Set up button callbacks
@@ -579,33 +697,20 @@ def main():
 
     # Main event loop
     try:
+        next_repeat_check = 0.0
         while True:
-            # Auto-shutoff check
-            if outlet.is_lit and time.time() > audio_turnoff and not repeat_mode:
-                log.info("Audio auto-shutoff timer reached")
-                audio_off()
-
-            # Repeat mode handling
-            cm.load_state()
-            if repeat_mode and int(cm.get_state('now_playing', "1")) == 0:
-                repeat_songs += 1
-                if repeat_songs > REPEAT_MAX_ITERATIONS:
-                    log.warning(f"Repeat mode max iterations reached ({REPEAT_MAX_ITERATIONS}), disabling")
-                    repeat_mode = False
-                    repeat_songs = 0
-                else:
-                    log.debug(f"Repeat mode: Playing next song ({repeat_songs}/{REPEAT_MAX_ITERATIONS})")
-                    playsong(-1, replay=True)
-
-            # Sleep to reduce CPU usage
-            time.sleep(5)
+            now = time.monotonic()
+            run_tick(check_repeat=now >= next_repeat_check)
+            if now >= next_repeat_check:
+                next_repeat_check = now + REPEAT_INTERVAL
+            time.sleep(LOOP_INTERVAL)
 
     except KeyboardInterrupt:
         log.info("Keyboard interrupt received")
         doCleanup()
     except Exception as e:
         log.error(f"Unexpected error: {e}", exc_info=True)
-        doCleanup()
+        doCleanup(exit_code=1)
 
 
 if __name__ == "__main__":

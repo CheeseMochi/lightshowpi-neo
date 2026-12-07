@@ -4,15 +4,22 @@ Manages button state and actions for both physical and virtual buttons.
 Coordinates with lightshow manager for playback control.
 """
 
+import contextlib
 import logging
 import time
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Any, Callable, List, Optional
 
 import event_log
+from api.services.show_processes import find_button_manager_pids
 
 log = logging.getLogger(__name__)
+
+# config/state.cfg key shared with py/buttonmanager.py: "1" when the audio
+# relay should be on. The API writes it; the button manager drives the relay
+# from it and writes it back on physical presses and auto-shutoff.
+AUDIO_STATE_KEY = 'audio_on'
 
 
 class ButtonAction(str, Enum):
@@ -30,15 +37,33 @@ class ButtonManagerService:
     manager for playback control.
     """
 
-    def __init__(self, config: dict, lightshow_manager=None):
+    # How long a "is buttonmanager.py running" answer is reused (status is
+    # polled every 2 s per open dashboard; each check forks ps)
+    DAEMON_CHECK_TTL_S = 5.0
+
+    def __init__(self, config: dict, lightshow_manager=None, state: Any = None,
+                 find_daemon: Callable[[], List[int]] = find_button_manager_pids,
+                 state_lock: Any = None):
         """Initialize button manager service.
 
         Args:
             config: API configuration dictionary
             lightshow_manager: Reference to lightshow manager service
+            state: object with ``get_state``/``update_state``/``reload_state``
+                (APIConfig) for the shared state file; None keeps audio state
+                in memory only (tests)
+            find_daemon: returns PIDs of running ``buttonmanager.py``
+                processes, which own the relay GPIO
+            state_lock: lock shared with the other readers that reload the
+                shared state (api.routers.public), so reloads never interleave
         """
         self.config = config
         self.lightshow_manager = lightshow_manager
+        self.state = state
+        self._find_daemon = find_daemon
+        self._state_lock = state_lock if state_lock is not None else contextlib.nullcontext()
+        self._daemon_checked_at: Optional[float] = None
+        self._daemon_running: Optional[bool] = None
 
         # Button state
         self.enabled = config.get('button_manager', {}).get('enabled', False)
@@ -73,13 +98,58 @@ class ButtonManagerService:
         Returns:
             Dictionary with current state
         """
+        self._load_audio_state()
         return {
             'enabled': self.enabled,
             'repeat_mode': self.repeat_mode,
             'audio_on': self.audio_on,
+            'daemon_running': self.daemon_running() if self.enabled else None,
             'last_action': self.last_action,
             'last_action_time': self.last_action_time
         }
+
+    def daemon_running(self) -> Optional[bool]:
+        """True if a ``buttonmanager.py`` process is running, however started.
+
+        Only that process drives the audio relay and reads the physical
+        buttons, so without it the web toggles change nothing on the Pi.
+        None when the check fails. Cached for ``DAEMON_CHECK_TTL_S``.
+        """
+        now = time.monotonic()
+        if (self._daemon_checked_at is not None
+                and now - self._daemon_checked_at < self.DAEMON_CHECK_TTL_S):
+            return self._daemon_running
+        try:
+            self._daemon_running = bool(self._find_daemon())
+        except Exception as e:  # noqa: BLE001 - status must never fail
+            log.debug(f"Button manager process check failed: {e}")
+            self._daemon_running = None
+        self._daemon_checked_at = now
+        return self._daemon_running
+
+    def _load_audio_state(self) -> None:
+        """Refresh ``audio_on`` from the state file (physical presses and the
+        auto-shutoff change it there)."""
+        if self.state is None:
+            return
+        try:
+            with self._state_lock:
+                self.state.reload_state()
+                value = self.state.get_state(AUDIO_STATE_KEY, "")
+        except Exception as e:  # noqa: BLE001
+            log.debug(f"Could not read {AUDIO_STATE_KEY}: {e}")
+            return
+        if value in ("0", "1"):
+            self.audio_on = value == "1"
+
+    def _save_audio_state(self) -> None:
+        """Write ``audio_on`` for the button manager to apply to the relay."""
+        if self.state is None:
+            return
+        try:
+            self.state.update_state(AUDIO_STATE_KEY, "1" if self.audio_on else "0")
+        except Exception as e:  # noqa: BLE001
+            log.warning(f"Could not write {AUDIO_STATE_KEY} to the state file: {e}")
 
     def check_health(self) -> dict:
         """Check button manager health and detect stuck buttons.
@@ -149,6 +219,7 @@ class ButtonManagerService:
             event_log.record("button_press", source="api", **details)
 
         log.info(f"Handling button action: {action}")
+        self._load_audio_state()
 
         if action == ButtonAction.SKIP:
             return self._handle_skip()
@@ -222,6 +293,7 @@ class ButtonManagerService:
         self.audio_on = True
         self.audio_cooldown_until = current_time + self.cooldown_duration
         self.audio_shutoff_time = current_time + self.audio_timeout
+        self._save_audio_state()
         log.info(f"Audio ON - auto-shutoff in {self.audio_timeout}s")
 
     def _audio_off(self):
@@ -230,6 +302,7 @@ class ButtonManagerService:
         self.audio_on = False
         self.audio_cooldown_until = current_time + self.cooldown_duration
         self.audio_shutoff_time = None
+        self._save_audio_state()
         log.info("Audio OFF")
 
     def check_auto_shutoff(self):

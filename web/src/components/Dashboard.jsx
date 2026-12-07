@@ -380,6 +380,13 @@ export default function Dashboard({ onLogout, role }) {
         {buttonStatus && buttonStatus.enabled && (
           <div className="card button-controls-card">
             <h2>Button Controls</h2>
+            {buttonStatus.daemon_running === false && (
+              <div className="warning-banner">
+                ⚠ The button manager isn't running, so the physical buttons and the
+                audio relay won't respond. On the Pi, run bin/install_buttons_service.sh once
+                (or sudo systemctl start lightshowpi-buttons if it's installed).
+              </div>
+            )}
             <div className="button-status-grid">
               <div className="button-status-item">
                 <span className="label">Repeat Mode:</span>
