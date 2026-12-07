@@ -37,6 +37,9 @@ class ButtonStatusResponse(BaseModel):
     enabled: bool
     repeat_mode: bool
     audio_on: bool
+    # Whether py/buttonmanager.py (relay + physical buttons) is running;
+    # None when buttons are disabled or the check failed
+    daemon_running: Optional[bool] = None
     last_action: Optional[str] = None
     last_action_time: Optional[datetime] = None
 

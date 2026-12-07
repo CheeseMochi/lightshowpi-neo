@@ -6,6 +6,11 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Buttons and the audio relay work however the show starts**: the button
+  manager now runs as its own service (`bin/install_buttons_service.sh`), and
+  the web UI's audio toggle switches the real relay. Before, a show started
+  from the web UI or the schedule had no button manager, so the audio button
+  did nothing. See [Add buttons](docs/howto/buttons.md#run).
 - **Lightshow doctor on client Pis**: a client Pi's API answers under
   `/api/client/` with plain-English health checks (is the show running, is it
   getting signal from the main show, Wi-Fi, power supply, temperature, relays

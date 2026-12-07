@@ -130,8 +130,9 @@ class TestButtonFunctions:
 
         buttonmanager.audio_toggle()
 
-        # Should toggle outlet
-        mock_outlet.toggle.assert_called_once()
+        # Should switch the outlet on and publish it for the API
+        mock_outlet.on.assert_called_once()
+        mock_cm.update_state.assert_called_with('audio_on', "1")
 
         # Should NOT call playsong
         mock_playsong.assert_not_called()
@@ -289,8 +290,9 @@ class TestButtonCleanup:
 
         buttonmanager.doCleanup()
 
-        # Should reset play_now state
-        mock_cm.update_state.assert_called_once_with('play_now', "0")
+        # Should reset play_now and publish the relay as off
+        mock_cm.update_state.assert_any_call('play_now', "0")
+        mock_cm.update_state.assert_any_call('audio_on', "0")
 
         # Should turn off outlet
         mock_outlet.off.assert_called_once()

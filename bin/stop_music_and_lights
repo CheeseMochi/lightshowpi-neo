@@ -1,8 +1,9 @@
 #!/bin/bash
 #
 # Ensure that all the music and lights are off
-# Stops: synchronized_lights.py + buttonmanager.py (but not API/web;
-# LSP_STOP_KEEP_BUTTONS=1 spares buttonmanager.py)
+# Stops: synchronized_lights.py + buttonmanager.py (but not API/web, nor the
+# button manager run by lightshowpi-buttons.service;
+# LSP_STOP_KEEP_BUTTONS=1 spares every buttonmanager.py)
 #
 # Author: Todd Giles (todd.giles@gmail.com)
 # Modifications: Chris Usey (chris.usey@gmail.com), Sean Millar (sean.millar@gmail.com)
@@ -54,6 +55,7 @@ patterns="synchronized_lights.py buttonmanager.py"
 [ "${LSP_STOP_KEEP_BUTTONS:-0}" = "1" ] && patterns="synchronized_lights.py"
 for pattern in $patterns; do
     for OUTPUT in $(pgrep -f "$pattern"); do
+        lsp_is_button_service ${OUTPUT} && continue
         if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
             echo "Killing ${pattern} (PID ${OUTPUT})"
             lsp_kill ${OUTPUT}
@@ -63,6 +65,7 @@ done
 
 # Kill synchronized_lights.py and buttonmanager.py processes
 for OUTPUT in $(pgrep -f lightshowpi); do
+    lsp_is_button_service ${OUTPUT} && continue
     if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         out=`ps -p ${OUTPUT} -o args=`
 

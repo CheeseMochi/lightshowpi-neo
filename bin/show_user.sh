@@ -94,6 +94,13 @@ lsp_is_api() {
     return 1
 }
 
+# True for the button manager run by lightshowpi-buttons.service (its
+# cgroup names the unit). It owns the buttons and the audio relay for every
+# show, however started, so the show stop scripts leave it running.
+lsp_is_button_service() {
+    grep -q "lightshowpi-buttons.service" "${LSP_PROC_DIR:-/proc}/$1/cgroup" 2>/dev/null
+}
+
 # True for a PID a stop script must not kill (see _lsp_ancestors)
 lsp_protected() {
     case "$LSP_PROTECTED" in *" $1 "*) return 0 ;; esac

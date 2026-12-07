@@ -75,7 +75,10 @@ esac
 # Check if buttons are enabled before starting
 BUTTONS_ENABLED=$("$PY" -c "import sys; sys.path.insert(0, 'py'); import configuration_manager; cm = configuration_manager.Configuration(); print(cm.config.getboolean('buttons', 'enabled'))" 2>/dev/null)
 
-if [ "$BUTTONS_ENABLED" = "True" ]; then
+if [ "$BUTTONS_ENABLED" = "True" ] && pgrep -f "py/buttonmanager.py" >/dev/null; then
+    # lightshowpi-buttons.service (left running by the stop above) owns it
+    echo "✓ Lightshow started (button manager already running)"
+elif [ "$BUTTONS_ENABLED" = "True" ]; then
     echo "Starting button manager..."
     "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/buttonmanager.py" --mode auto &
     sleep 1

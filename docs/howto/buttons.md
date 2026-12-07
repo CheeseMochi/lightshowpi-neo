@@ -36,7 +36,21 @@ python py/buttonmanager.py --log-level DEBUG          # foreground, to test
 ./bin/stop_buttons.sh
 ```
 
-`bin/start_music_and_lights` also starts it, as your user, when `[buttons] enabled = True`. For boot start-up, use `systemd/lightshowpi-buttons.service` (edit paths first; see [systemd/README.md](../../systemd/README.md)). That unit still runs as `root`, but buttons need only the `gpio` group. Setting `User=<you>` keeps `config/state.cfg` owned by your user, which matters in direct mode.
+**For the show, run it as a service.** It must be running for the buttons and the audio relay to work, and nothing else starts it for a show begun from the web UI or the schedule. Install it once, as your show user with the conda env active:
+
+```bash
+conda activate lightshowpi-neo
+bin/install_buttons_service.sh        # fills in your user and paths, enables and starts it
+journalctl -u lightshowpi-buttons -f  # watch presses
+```
+
+It starts at boot, restarts after a crash, and keeps running whoever starts or stops the show: the show stop scripts leave it alone. The dashboard's **Button Controls** card warns when it isn't running.
+
+Without the service, `bin/start_music_and_lights` (cron) still starts it when `[buttons] enabled = True`, and `bin/stop_music_and_lights` stops it again.
+
+### Web UI audio toggle
+
+The dashboard's audio toggle (and skip and repeat, which switch audio on or off) writes `audio_on` to `config/state.cfg`. The button manager switches the relay to match within half a second, and writes the key back when a physical press or the auto-shutoff changes the relay. This works in every mode, including direct mode with no API password.
 
 ### Modes
 
