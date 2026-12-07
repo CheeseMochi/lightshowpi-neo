@@ -151,17 +151,3 @@
   padding: var(--spacing-xl);
   color: var(--text-secondary);
 }
-
-/* Operator account on a server: nothing to manage here */
-.operator-only {
-  max-width: 480px;
-  margin: 15vh auto 0;
-  padding: var(--spacing-xl);
-  background-color: var(--bg-card);
-  border-radius: var(--border-radius);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-  align-items: center;
-}

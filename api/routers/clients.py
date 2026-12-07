@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-from api.core.auth import require_admin
+from api.core.auth import require_operator
 from api.core.config import CLIENT_MODES, APIConfig
 from api.routers.devices import get_store
 from api.services.devices import DeviceNotFound, DeviceStore
@@ -161,7 +161,7 @@ def _summary(config: APIConfig, device: dict) -> ClientPi:
 
 @router.get("", response_model=List[ClientPi])
 async def list_clients(
-    current_user: dict = Depends(require_admin),
+    current_user: dict = Depends(require_operator),
     store: DeviceStore = Depends(get_store),
     config: APIConfig = Depends(get_config),
 ):
@@ -238,7 +238,7 @@ def _make_endpoint(route: ClientRoute):
     async def endpoint(
         device_id: int,
         request: Request,
-        current_user: dict = Depends(require_admin),
+        current_user: dict = Depends(require_operator),
         store: DeviceStore = Depends(get_store),
         config: APIConfig = Depends(get_config),
     ):

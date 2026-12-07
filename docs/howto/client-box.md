@@ -4,6 +4,16 @@ A **client box** is a small Pi that switches some of the Christmas lights. It ge
 
 ## Open the page
 
+**From anywhere** (no need to join the lights' Wi-Fi):
+
+1. Open the show's admin site (Steve will send you the link) and enter your email. You get a one-time code by email; type it in.
+2. Log in with the username and password Steve gave you.
+3. Tap **Clients**, then your box. You get the page described below.
+
+From the admin dashboard you can also start, stop and skip the show. Settings, schedules and songs are Steve's.
+
+**On the lights' Wi-Fi:**
+
 1. Join the same Wi-Fi as the box.
 2. On your phone, open **http://piclient-neo.local:8000**. Use the box's own name if it's different. If `.local` doesn't work on your phone, use its IP address, e.g. `http://192.168.1.22:8000`.
 3. Log in with the username and password Steve gave you.
@@ -38,3 +48,5 @@ While a button is working, the banner turns blue ("Working on it…"). A message
 - The page is the client Pi's own web UI. When `/api/health` reports `role: client`, every path on port 8000 shows it.
 - Create the neighbor's account on the client with `python -m api.manage create-user <name> --role operator`. Operators can use only this page and change their own password.
 - On the server, **Clients** in the admin dashboard lists the client Pis from Devices. Picking one opens the same page through the `/api/clients/{id}` proxy. This needs that client's key in `LSP_CLIENT_KEYS`.
+- **Remote access through the admin site:** add the neighbor's email to `admin_emails` in `deploy/terraform/cloudflare/terraform.tfvars` and run `make tunnel` (Cloudflare Access), then create his account on the **server** too: `python -m api.manage create-user <name> --role operator`. The client and server accounts are separate (same name and password is simplest).
+- **What an operator may do on the server:** run the show (start, stop, skip, restart, the button actions), see schedules, Activity and Insights, and manage **every** client box. Config, devices, schedule and song editing and test mode stay admin-only. The list is `OPERATOR_ALLOWED` in `tests/test_auth_hardening.py`; every other route answers an operator 403.

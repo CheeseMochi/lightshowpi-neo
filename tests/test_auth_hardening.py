@@ -426,6 +426,35 @@ OPERATOR_ALLOWED = {
     "POST /api/client/show/start",
     "POST /api/client/reboot",
     "POST /api/client/relay-test",
+    # Server: run the show, but nothing that changes how it's set up (config,
+    # devices, schedule edits, songs, test mode stay admin-only)
+    "GET /api/lightshow/status",
+    "POST /api/lightshow/start",
+    "POST /api/lightshow/stop",
+    "POST /api/lightshow/skip",
+    "POST /api/lightshow/restart",
+    "GET /api/buttons/status",
+    "GET /api/buttons/health",
+    "POST /api/buttons/skip",
+    "POST /api/buttons/repeat/toggle",
+    "POST /api/buttons/audio/toggle",
+    "GET /api/schedules",
+    "GET /api/schedules/{schedule_id}",
+    "GET /api/schedules/upcoming/events",
+    # Activity and Insights (read-only; also on clients, for their own events)
+    "GET /api/events",
+    "GET /api/analytics/songs",
+    "GET /api/analytics/hours",
+    "GET /api/analytics/summary",
+    # Every client box, through the server's proxy (api/routers/clients.py)
+    "GET /api/clients",
+    "GET /api/clients/{device_id}/status",
+    "GET /api/clients/{device_id}/doctor",
+    "POST /api/clients/{device_id}/show/restart",
+    "POST /api/clients/{device_id}/show/stop",
+    "POST /api/clients/{device_id}/show/start",
+    "POST /api/clients/{device_id}/reboot",
+    "POST /api/clients/{device_id}/relay-test",
 }
 
 
@@ -536,7 +565,7 @@ class TestRoles:
         assert OPERATOR_ALLOWED <= ops
 
     def test_operator_is_denied_everything_else_on_a_client(self, client, operator):
-        """The client-mode routers: operators get only the /api/client routes."""
+        """The client-mode routers: operators get the /api/client routes and Activity."""
         from unittest.mock import MagicMock
         from api.routers import client as client_routes
         from api.routers import devices
@@ -583,14 +612,39 @@ class TestRoles:
                 allowed.append(f"{method} {path} -> {res.status_code}")
         assert allowed == []
 
+    def test_operator_reaches_the_server_routes_it_is_allowed(self, client, operator):
+        """Show control, buttons, schedules (read), Activity, Insights and the
+        client boxes: none of them answer an operator with 403."""
+        from unittest.mock import MagicMock
+        from api.routers import buttons, devices, schedules
+        stubs = [buttons.get_button_manager, devices.get_store, schedules.get_scheduler]
+        for dep in stubs:
+            main.app.dependency_overrides[dep] = lambda: MagicMock()
+        try:
+            server_ops = {f"{m} {p}" for m, p in protected_operations()}
+            # Route bodies run against stubs and may fail (500): only auth matters
+            client = TestClient(main.app, raise_server_exceptions=False)
+            denied = []
+            for op in sorted(OPERATOR_ALLOWED & server_ops):
+                method, path = op.split(" ", 1)
+                url = re.sub(r"\{[^}]+\}", "1", path)
+                res = client.request(method, url, headers=operator, json={})
+                if res.status_code in (401, 403):
+                    denied.append(f"{op} -> {res.status_code}")
+            assert denied == []
+            assert "POST /api/lightshow/start" in server_ops
+        finally:
+            for dep in stubs:
+                main.app.dependency_overrides.pop(dep, None)
+
     def test_demotion_applies_on_next_request(self, client, auth_manager):
         headers = bearer(client)
-        assert client.get("/api/lightshow/status", headers=headers).status_code == 200
+        assert client.get("/api/layout", headers=headers).status_code == 200
         auth_manager.set_role("admin", "operator")
-        assert client.get("/api/lightshow/status", headers=headers).status_code == 403
+        assert client.get("/api/layout", headers=headers).status_code == 403
         assert client.get("/api/auth/me", headers=headers).json()["role"] == "operator"
         auth_manager.set_role("admin", "admin")
-        assert client.get("/api/lightshow/status", headers=headers).status_code == 200
+        assert client.get("/api/layout", headers=headers).status_code == 200
 
     def test_deleted_user_token_is_401(self, client, database):
         headers = bearer(client)

@@ -8,7 +8,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import Optional, List, Dict
 
-from api.core.auth import get_current_user, require_admin
+from api.core.auth import require_operator
 from api.core.database import Database
 from api.services.lightshow_manager import (
     get_lightshow_manager,
@@ -109,7 +109,7 @@ async def start_lightshow(
     manager: LightshowManager = Depends(get_manager),
     scheduler: Optional[SchedulerService] = Depends(get_optional_scheduler),
     test_mode=Depends(get_optional_test_mode),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Start the lightshow.
@@ -178,7 +178,7 @@ async def stop_lightshow(
     request: LightshowStop,
     manager: LightshowManager = Depends(get_manager),
     scheduler: Optional[SchedulerService] = Depends(get_optional_scheduler),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Stop the lightshow.
@@ -232,7 +232,7 @@ async def stop_lightshow(
 @router.post("/skip", status_code=status.HTTP_200_OK)
 async def skip_song(
     manager: LightshowManager = Depends(get_manager),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Skip to the next song.
@@ -275,7 +275,7 @@ async def get_status(
     manager: LightshowManager = Depends(get_manager),
     scheduler: Optional[SchedulerService] = Depends(get_optional_scheduler),
     database: Optional[Database] = Depends(get_optional_database),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Get current lightshow status.
@@ -336,7 +336,7 @@ async def get_status(
 @router.post("/restart", status_code=status.HTTP_200_OK)
 async def restart_lightshow(
     manager: LightshowManager = Depends(get_manager),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Restart the lightshow.
