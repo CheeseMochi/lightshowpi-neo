@@ -10,7 +10,10 @@ import Activity from './Activity';
 import Insights from './Insights';
 import '../styles/Dashboard.css';
 
-export default function Dashboard({ onLogout }) {
+export default function Dashboard({ onLogout, role }) {
+  // Operators run the show and the client boxes; setup screens are admin-only
+  // (the API answers an operator 403 there anyway)
+  const isAdmin = role !== 'operator';
   const [status, setStatus] = useState(null);
   const [upcomingEvents, setUpcomingEvents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -314,26 +317,32 @@ export default function Dashboard({ onLogout }) {
               ⏭ Skip
             </button>
 
-            <button
-              onClick={() => setShowSchedules(true)}
-              className="btn btn-secondary btn-large"
-            >
-              📅 Schedules
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowSchedules(true)}
+                className="btn btn-secondary btn-large"
+              >
+                📅 Schedules
+              </button>
+            )}
 
-            <button
-              onClick={() => setShowSongs(true)}
-              className="btn btn-secondary btn-large"
-            >
-              🎵 Songs
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowSongs(true)}
+                className="btn btn-secondary btn-large"
+              >
+                🎵 Songs
+              </button>
+            )}
 
-            <button
-              onClick={() => setShowDevices(true)}
-              className="btn btn-secondary btn-large"
-            >
-              Devices
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowDevices(true)}
+                className="btn btn-secondary btn-large"
+              >
+                Devices
+              </button>
+            )}
 
             <button
               onClick={() => setShowClients(true)}
@@ -342,12 +351,14 @@ export default function Dashboard({ onLogout }) {
               Clients
             </button>
 
-            <button
-              onClick={() => setShowConfig(true)}
-              className="btn btn-secondary btn-large"
-            >
-              Config
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowConfig(true)}
+                className="btn btn-secondary btn-large"
+              >
+                Config
+              </button>
+            )}
 
             <button
               onClick={() => setShowActivity(true)}
