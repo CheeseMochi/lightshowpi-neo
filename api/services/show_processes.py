@@ -32,7 +32,8 @@ def default_runner(argv: Sequence[str], timeout: float = 60.0,
 def find_show_pids(runner: Callable[..., Any] = default_runner,
                    exclude: Iterable[int] = (),
                    exclude_children_of: Optional[int] = None,
-                   script: str = SHOW_SCRIPT) -> List[int]:
+                   script: str = SHOW_SCRIPT,
+                   raise_errors: bool = False) -> List[int]:
     """
     PIDs of running shows: python processes running synchronized_lights.py
     (or ``script``).
@@ -46,6 +47,7 @@ def find_show_pids(runner: Callable[..., Any] = default_runner,
         exclude_children_of: leave out shows whose parent is this PID (shows
             this process started itself)
         script: script name to look for
+        raise_errors: raise when ``ps`` fails instead of returning []
 
     Returns:
         sorted PIDs; [] when ``ps`` fails (discovery never raises)
@@ -53,7 +55,11 @@ def find_show_pids(runner: Callable[..., Any] = default_runner,
     skip = set(exclude)
     try:
         res = runner(["ps", "-eo", "pid=,ppid=,args="], timeout=10)
+        if raise_errors and getattr(res, "returncode", 0) not in (0, None):
+            raise RuntimeError(f"ps exited {res.returncode}")
     except Exception as e:  # noqa: BLE001 - discovery must never raise
+        if raise_errors:
+            raise
         log.warning("ps failed: %s", e)
         return []
     procs = {}
@@ -95,5 +101,8 @@ def show_loop_pid(home: str, proc_dir: str = "/proc") -> Optional[int]:
 
 
 def find_button_manager_pids(runner: Callable[..., Any] = default_runner) -> List[int]:
-    """PIDs of running button managers (``py/buttonmanager.py``), however started."""
-    return find_show_pids(runner, script=BUTTON_SCRIPT)
+    """PIDs of running button managers (``py/buttonmanager.py``), however started.
+
+    Raises when ``ps`` fails, so callers can tell "none running" from "unknown".
+    """
+    return find_show_pids(runner, script=BUTTON_SCRIPT, raise_errors=True)

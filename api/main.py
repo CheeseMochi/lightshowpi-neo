@@ -203,7 +203,8 @@ def _start_server_services(app: FastAPI) -> None:
         }
     }
     button_manager = ButtonManagerService(button_config, lightshow_manager,
-                                          state=api_config)
+                                          state=api_config,
+                                          state_lock=public._state_lock)
     buttons.set_button_manager(button_manager)
     log.info("Button manager service initialized "
              f"(enabled={button_config['button_manager']['enabled']})")

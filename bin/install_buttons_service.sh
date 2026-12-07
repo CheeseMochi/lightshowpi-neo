@@ -46,6 +46,13 @@ if [ "$1" = "--print" ]; then
     exit 0
 fi
 
+# Wrong env (e.g. conda "base"): the service would crash-loop on import
+if ! "$PY" -c "import gpiozero, requests" 2>/dev/null; then
+    echo "ERROR: $PY can't import gpiozero (wrong python environment)." >&2
+    echo "  Activate the show env first: conda activate lightshowpi-neo" >&2
+    exit 1
+fi
+
 if ! id -nG "$SHOW_USER" | tr ' ' '\n' | grep -qx gpio; then
     echo "⚠ $SHOW_USER is not in the gpio group; the button manager needs it:" >&2
     echo "  sudo usermod -aG gpio $SHOW_USER   (then log out and back in)" >&2

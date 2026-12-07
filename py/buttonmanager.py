@@ -15,6 +15,7 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 import requests
 from typing import Optional
@@ -52,6 +53,12 @@ repeat_songs = 0
 # link to the API: the web UI's audio toggle writes it and this process makes
 # the relay match, so the toggle works however the show was started.
 AUDIO_STATE_KEY = 'audio_on'
+
+# gpiozero runs button callbacks on its own thread while the main loop syncs
+# the relay from the state file: switching the relay and publishing (or
+# reading and applying) the state happen under this lock so neither undoes
+# the other half-way
+_outlet_lock = threading.RLock()
 
 # Main loop timing (seconds): the relay follows the state file within
 # LOOP_INTERVAL; repeat mode checks for the next song every REPEAT_INTERVAL
@@ -335,22 +342,41 @@ def _publish_audio(on: bool) -> None:
 
 def set_outlet(on: bool) -> None:
     """Switch the audio relay and publish its state."""
-    if on:
-        outlet.on()
-    else:
-        outlet.off()
-    _publish_audio(on)
+    with _outlet_lock:
+        if on:
+            outlet.on()
+        else:
+            outlet.off()
+        _publish_audio(on)
 
 
-def sync_outlet_from_state() -> None:
+def toggle_outlet() -> None:
+    """Flip the audio relay and publish its state."""
+    with _outlet_lock:
+        set_outlet(not outlet.is_lit)
+
+
+def sync_outlet_from_state(force: bool = False) -> None:
     """Make the relay match ``audio_on`` in the state file.
 
     The API (web UI audio toggle, skip, repeat) writes that key; this applies
     it. A missing or unknown value leaves the relay alone.
+
+    Args:
+        force: re-read the file even if it looks unchanged (right after an
+            API call that just wrote it)
     """
+    with _outlet_lock:
+        _sync_outlet_locked(force)
+
+
+def _sync_outlet_locked(force: bool) -> None:
     global audio_turnoff
     try:
-        cm.refresh_state()
+        if force:
+            cm.load_state()
+        else:
+            cm.refresh_state()
     except Exception as e:
         log.debug(f"State file not readable: {e}")
         return
@@ -400,7 +426,7 @@ def audio_toggle():
             playsong(-1)
             return
 
-    set_outlet(not outlet.is_lit)
+    toggle_outlet()
     status = "ON" if outlet.is_lit else "OFF"
     log.info(f"Audio toggled: {status}")
 
@@ -512,11 +538,10 @@ def audiobutton():
         if API_ENABLED:
             if call_api("/buttons/audio/toggle"):
                 log.debug("Audio toggle triggered via API")
-                # Update local cooldown and state
+                # The API wrote audio_on; apply it (this also arms the
+                # auto-shutoff when it switches the relay on)
                 audio_cooldown = time.time() + DEFAULT_COOLDOWN
-                if not outlet.is_lit:
-                    audio_turnoff = time.time() + DEFAULT_AUDIO_TIMEOUT
-                set_outlet(not outlet.is_lit)
+                sync_outlet_from_state(force=True)
             else:
                 log.error("⚠ API call failed for audio toggle - API may be down")
                 log_button_press("audio")

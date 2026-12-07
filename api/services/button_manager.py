@@ -4,6 +4,7 @@ Manages button state and actions for both physical and virtual buttons.
 Coordinates with lightshow manager for playback control.
 """
 
+import contextlib
 import logging
 import time
 from datetime import datetime
@@ -36,8 +37,13 @@ class ButtonManagerService:
     manager for playback control.
     """
 
+    # How long a "is buttonmanager.py running" answer is reused (status is
+    # polled every 2 s per open dashboard; each check forks ps)
+    DAEMON_CHECK_TTL_S = 5.0
+
     def __init__(self, config: dict, lightshow_manager=None, state: Any = None,
-                 find_daemon: Callable[[], List[int]] = find_button_manager_pids):
+                 find_daemon: Callable[[], List[int]] = find_button_manager_pids,
+                 state_lock: Any = None):
         """Initialize button manager service.
 
         Args:
@@ -48,11 +54,16 @@ class ButtonManagerService:
                 in memory only (tests)
             find_daemon: returns PIDs of running ``buttonmanager.py``
                 processes, which own the relay GPIO
+            state_lock: lock shared with the other readers that reload the
+                shared state (api.routers.public), so reloads never interleave
         """
         self.config = config
         self.lightshow_manager = lightshow_manager
         self.state = state
         self._find_daemon = find_daemon
+        self._state_lock = state_lock if state_lock is not None else contextlib.nullcontext()
+        self._daemon_checked_at: Optional[float] = None
+        self._daemon_running: Optional[bool] = None
 
         # Button state
         self.enabled = config.get('button_manager', {}).get('enabled', False)
@@ -102,13 +113,19 @@ class ButtonManagerService:
 
         Only that process drives the audio relay and reads the physical
         buttons, so without it the web toggles change nothing on the Pi.
-        None when the check fails.
+        None when the check fails. Cached for ``DAEMON_CHECK_TTL_S``.
         """
+        now = time.monotonic()
+        if (self._daemon_checked_at is not None
+                and now - self._daemon_checked_at < self.DAEMON_CHECK_TTL_S):
+            return self._daemon_running
         try:
-            return bool(self._find_daemon())
+            self._daemon_running = bool(self._find_daemon())
         except Exception as e:  # noqa: BLE001 - status must never fail
             log.debug(f"Button manager process check failed: {e}")
-            return None
+            self._daemon_running = None
+        self._daemon_checked_at = now
+        return self._daemon_running
 
     def _load_audio_state(self) -> None:
         """Refresh ``audio_on`` from the state file (physical presses and the
@@ -116,8 +133,9 @@ class ButtonManagerService:
         if self.state is None:
             return
         try:
-            self.state.reload_state()
-            value = self.state.get_state(AUDIO_STATE_KEY, "")
+            with self._state_lock:
+                self.state.reload_state()
+                value = self.state.get_state(AUDIO_STATE_KEY, "")
         except Exception as e:  # noqa: BLE001
             log.debug(f"Could not read {AUDIO_STATE_KEY}: {e}")
             return

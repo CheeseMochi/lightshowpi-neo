@@ -140,6 +140,52 @@ def test_tick_repeat_queues_next_song(bm, monkeypatch):
         playsong.assert_called_once_with(-1, replay=True)
 
 
+def test_api_press_applies_the_state_the_api_wrote(bm, monkeypatch):
+    """API-mode press: the relay follows what the API wrote, not a local flip
+    that a sync tick in between could invert."""
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'API_ENABLED', True)
+    monkeypatch.setattr(mod, 'audio_cooldown', 0)
+
+    def api_writes_on(endpoint, method="POST"):
+        state.values['audio_on'] = "1"
+        mod.sync_outlet_from_state()  # a main-loop tick lands first
+        return True
+
+    monkeypatch.setattr(mod, 'call_api', api_writes_on)
+    mod.audiobutton()
+    assert outlet.is_lit
+    assert state.values['audio_on'] == "1"
+
+
+def test_switch_and_publish_are_atomic_against_sync(bm):
+    """A sync on another thread waits for a press's switch-and-publish."""
+    import threading
+    mod, state, outlet = bm
+    state.values['audio_on'] = "0"
+    in_switch = threading.Event()
+    release = threading.Event()
+    real_on = outlet.on
+
+    def slow_on():
+        real_on()
+        in_switch.set()
+        release.wait(2)  # relay switched, state not yet published
+
+    outlet.on = slow_on
+    presser = threading.Thread(target=mod.set_outlet, args=(True,))
+    presser.start()
+    assert in_switch.wait(2)
+    syncer = threading.Thread(target=mod.sync_outlet_from_state)
+    syncer.start()
+    syncer.join(0.2)
+    assert syncer.is_alive()  # blocked on the lock, didn't revert the relay
+    release.set()
+    presser.join(2)
+    syncer.join(2)
+    assert outlet.is_lit and state.values['audio_on'] == "1"
+
+
 def test_crash_exits_non_zero_for_systemd_restart(bm):
     mod, state, outlet = bm
     with patch.object(mod.sys, 'exit') as exit_, patch.object(mod.time, 'sleep'), \
@@ -242,8 +288,24 @@ def test_find_button_manager_pids():
     ps = ("  10     1 /opt/env/bin/python py/buttonmanager.py --mode auto\n"
           "  11     1 /opt/env/bin/python py/synchronized_lights.py\n"
           "  12     1 bash -c python py/buttonmanager.py\n")
-    runner = MagicMock(return_value=MagicMock(stdout=ps))
+    runner = MagicMock(return_value=MagicMock(stdout=ps, returncode=0))
     assert find_button_manager_pids(runner) == [10]
+
+
+def test_find_button_manager_pids_raises_when_ps_fails():
+    with pytest.raises(RuntimeError):
+        find_button_manager_pids(MagicMock(return_value=MagicMock(stdout="", returncode=1)))
+    with pytest.raises(OSError):
+        find_button_manager_pids(MagicMock(side_effect=OSError("no ps")))
+
+
+def test_daemon_check_is_cached():
+    finder = MagicMock(return_value=[1])
+    svc = ButtonManagerService({'button_manager': {'enabled': True}}, FakeShow(),
+                               find_daemon=finder)
+    svc.get_status()
+    svc.get_status()
+    assert finder.call_count == 1
 
 
 # --- scripts ------------------------------------------------------------------
