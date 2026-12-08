@@ -212,6 +212,8 @@ class OnsetOptions:
     zoom_bassless_db: float = 0.0
     follow_db: float = 3.0
     follow_smooth: float = 0.12
+    voice_semitones: float = 4.0
+    voice_hold_beats: float = 1.0
     hits: str = "band"                 # "band": each band finds its own hits (the original);
                                        # "song": hits are found on the whole song, and the
                                        # bands carrying a real share of each hit fire

@@ -49,6 +49,8 @@ class BandOptions:
                                     # dB under the loudest): lights follow the voices (0 = off)
     follow_db: float = 3.0          # zoom: also light bands whose loudest note is this close (dB)
     follow_smooth: float = 0.12     # zoom: smooth each band's loudest note over this long (s)
+    voice_semitones: float = 4.0    # voices zoom (zoom_bassless_db): one light at a time, at
+    voice_hold_beats: float = 1.0   # least this many semitones per light and held this long
     sweep_runs: bool = False        # light detected scale runs across the display
     sweep_style: str = "walk"       # "walk": one light per note, a light up when the note
                                     # rises, down when it falls; "fill": the same walk, but
@@ -68,7 +70,8 @@ class BandOptions:
 # The option names zoom_overlay reads (OnsetOptions carries the same ones)
 OVERLAY_KEYS = ("zoom", "zoom_bands", "zoom_margin", "zoom_seconds", "zoom_lowest_hz",
                 "zoom_bassless_db",
-                "follow_db", "follow_smooth", "sweep_runs", "sweep_style", "zoom_hold_beats",
+                "follow_db", "follow_smooth", "voice_semitones", "voice_hold_beats",
+                "sweep_runs", "sweep_style", "zoom_hold_beats",
                 "zoom_dark_beats", "quiet_db",
                 "min_on", "min_off")
 
@@ -128,6 +131,48 @@ def follow(spec: Spectrum, span: ZoomSpan, n: int, follow_db: float, smooth_s: f
     w = max(1, int(round(smooth_s / spec.hop)))
     peak = 10 * np.log10(np.maximum(_smooth(10 ** (peak / 10), w), 1e-12))
     return (peak >= peak.max(axis=0, keepdims=True) - follow_db).astype(float)
+
+
+def widen(span: ZoomSpan, semitones: float) -> ZoomSpan:
+    """The span with its range widened (about its middle) to at least ``semitones``."""
+    lo, hi = np.log2(span.lo_hz), np.log2(span.hi_hz)
+    need = semitones / 12
+    if hi - lo >= need:
+        return span
+    mid = (lo + hi) / 2
+    return ZoomSpan(span.start, span.end, span.bands, float(2 ** (mid - need / 2)),
+                    float(2 ** (mid + need / 2)), span.voices)
+
+
+def dwell(idx: np.ndarray, min_frames: int) -> np.ndarray:
+    """A light index per frame that stays put at least ``min_frames`` before moving on."""
+    out = np.array(idx)
+    if out.size == 0:
+        return out
+    cur, since = out[0], 0
+    for i in range(out.size):
+        if idx[i] != cur and i - since >= min_frames:
+            cur, since = idx[i], i
+        out[i] = cur
+    return out
+
+
+def follow_voice(spec: Spectrum, span: ZoomSpan, n: int, semitones: float, hold_s: float,
+                 smooth_s: float) -> np.ndarray:
+    """
+    [n, span frames] 0/1 for a voices span: only the loudest note's light,
+    the range at least ``semitones`` per light (a melody within an octave
+    moves over a few lights, not all), each light held at least ``hold_s``.
+    """
+    span = widen(span, semitones * n)
+    sl = _span_frames(spec, span)
+    peak = band_peaks(spec, span.edges(n), sl)
+    w = max(1, int(round(smooth_s / spec.hop)))
+    peak = 10 * np.log10(np.maximum(_smooth(10 ** (peak / 10), w), 1e-12))
+    idx = dwell(peak.argmax(axis=0), int(round(hold_s / spec.hop)))
+    out = np.zeros_like(peak)
+    out[idx, np.arange(idx.size)] = 1.0
+    return out
 
 
 def run_bands(run: "strategies.Run", n: int) -> np.ndarray:
@@ -251,7 +296,11 @@ def zoom_overlay(spec: Spectrum, bands, steps: Sequence[Sequence[int]], beat_tim
     if opts.zoom and spec.times.size > 2:
         spans = find_zoom_spans(spec, bands, beat_times, zoom_options(opts))
         for span in spans:
-            on = follow(spec, span, n, opts.follow_db, opts.follow_smooth)
+            if span.voices:
+                on = follow_voice(spec, span, n, opts.voice_semitones,
+                                  opts.voice_hold_beats * period, opts.follow_smooth)
+            else:
+                on = follow(spec, span, n, opts.follow_db, opts.follow_smooth)
             sl = _span_frames(spec, span)
             if on.shape[1] == 0:
                 continue

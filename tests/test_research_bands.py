@@ -4,6 +4,7 @@ the Pi's own FFT bands, the calm band look, hits on the Pi's bands, and zoom.
 numpy only (no librosa), so these run in CI.
 """
 
+import dataclasses
 import os
 import sys
 from types import SimpleNamespace
@@ -782,3 +783,29 @@ def test_song_bands_are_used_and_checked():
     for spec in ({"base": "bands"}, {"base": "onset_bands", "bands": "pi"}):
         with pytest.raises(PatternError, match="band_range"):
             pattern_variant("x", {**spec, "band_range": "mine"}).build(ctx)
+
+
+def test_voices_spans_light_one_light_at_a_time_and_hold_it():
+    audio = _voices_song()
+    spec = spectrum.compute(audio, SR)
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    spans = spectrum.find_zoom_spans(spec, bands, np.arange(0, 15, 0.5),
+                                     spectrum.ZoomOptions(max_bands=1, bassless_db=30.0))
+    _, _, _, voice_frames = spectrum.narrow_frames(
+        spec, bands, spectrum.ZoomOptions(max_bands=1, bassless_db=30.0))
+    assert voice_frames[(spec.times > 5.5) & (spec.times < 9.5)].any()
+    assert not voice_frames[spec.times < 4].any()            # never while the bass plays
+    span = dataclasses.replace(next(s for s in spans if s.start <= 6 and s.end >= 9), voices=True)
+    on = bandshow.follow_voice(spec, span, 6, 4.0, 1.0, 0.12)
+    assert (on.sum(axis=0) == 1).all()                      # one light, always
+    idx = on.argmax(axis=0)
+    changes = np.flatnonzero(np.diff(idx)) + 1
+    gaps = np.diff(np.concatenate([[0], changes])) * spec.hop
+    assert len(changes) >= 2 and (gaps >= 1.0 - spec.hop).all()   # moves, but holds a second
+    assert len(set(idx.tolist())) <= 4                       # an octave's tune: a few lights, not all
+
+
+def test_dwell_holds_before_moving():
+    assert bandshow.dwell(np.array([0, 1, 0, 2, 2, 2, 1, 1]), 3).tolist() == [0, 0, 0, 2, 2, 2, 1, 1]
+    wide = bandshow.widen(spectrum.ZoomSpan(0, 1, (1, 2), 400.0, 500.0), 24)
+    assert np.log2(wide.hi_hz / wide.lo_hz) == pytest.approx(2.0)
