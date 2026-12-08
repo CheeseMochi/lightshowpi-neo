@@ -130,8 +130,10 @@ def _b_onset(ctx, opts, name):
         raise PatternError(f"{name}: bands must be \"mel\" or \"pi\"")
     if (o.zoom or o.sweep_runs) and o.bands != "pi":
         raise PatternError(f"{name}: zoom and sweep_runs need bands = \"pi\"")
-    if o.sweep_style not in ("step", "fill"):
-        raise PatternError(f"{name}: sweep_style must be \"step\" or \"fill\"")
+    if o.sweep_style not in bandshow.SWEEP_STYLES:
+        raise PatternError(f"{name}: sweep_style must be one of {', '.join(bandshow.SWEEP_STYLES)}")
+    if o.hits not in ("band", "song"):
+        raise PatternError(f"{name}: hits must be \"band\" or \"song\"")
     levels = _onset_levels(ctx, o, name)
     if o.flash_starts and o.drop_db is not None:
         bp = bandshow.beat_period_of(f.beat_times)
@@ -154,15 +156,14 @@ def _onset_levels(ctx, o, name):
                                       ctx.timing_ms, o)
     _need_bands(ctx, name)
     active = ctx.layout.active
-    overlay = bandshow.zoom_overlay(ctx.spectrum, ctx.pi_bands, _steps(ctx), f.beat_times,
-                                    *_notes(f), ctx.rows, ctx.sample_rate, ctx.layout.channels,
-                                    ctx.timing_ms, o)
-    if o.drop_db is not None and overlay.window.any():
+    dark = None
+    if o.drop_db is not None and (o.zoom or o.sweep_runs):
         bp = bandshow.beat_period_of(f.beat_times)
         times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
-        overlay.delay_after_dark(
-            strategies.drop_dark_rows(f.mel_db, f.mel_times, times, o, bp),
-            strategies.seconds_to_rows(o.zoom_dark_beats * bp, ctx.sample_rate, ctx.timing_ms))
+        dark = strategies.drop_dark_rows(f.mel_db, f.mel_times, times, o, bp)
+    overlay = bandshow.zoom_overlay(ctx.spectrum, ctx.pi_bands, _steps(ctx), f.beat_times,
+                                    *_notes(f), ctx.rows, ctx.sample_rate, ctx.layout.channels,
+                                    ctx.timing_ms, o, dark_rows=dark)
     ctx.extra[name] = overlay.extra()
     levels = strategies.onset_bands(
         f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
@@ -185,6 +186,8 @@ def _band_options(ctx, opts) -> BandOptions:
 def _b_bands(ctx, opts, name):
     _need_bands(ctx, name)
     o = _band_options(ctx, opts)
+    if o.sweep_style not in bandshow.SWEEP_STYLES:
+        raise PatternError(f"{name}: sweep_style must be one of {', '.join(bandshow.SWEEP_STYLES)}")
     f = ctx.feats
     dark = None
     if o.drop_db is not None:
@@ -396,14 +399,18 @@ def kind_label(spec: dict) -> str:
         parts.append("FFT bands" if spec.get("bands") == "pi" else "mel bands")
         if spec.get("dynamic") or base == "onset_runs":
             parts.append("dynamic")
+        if spec.get("hits") == "song":
+            parts.append("song hits")
+    if base == "bands" and spec.get("dynamic"):
+        parts.append("quiet limit")
     if base == "beat_chase" and spec.get("pattern", "chase") != "chase":
         parts[0] = {"vu": "VU meter", "ab": "A/B", "all": "all-pulse",
                     "sparse": "sparse"}.get(spec["pattern"], spec["pattern"])
     if spec.get("zoom"):
         parts.append("zoom")
     if spec.get("sweep_runs") or base == "onset_runs":
-        fill = spec.get("sweep_style") == "fill" or base == "onset_runs"
-        parts.append("fill sweeps" if fill else "sweeps")
+        style = "fill" if base == "onset_runs" else spec.get("sweep_style", "walk")
+        parts.append({"fill": "fill sweeps", "pitch": "pitch sweeps"}.get(style, "sweeps"))
     if spec.get("flash_starts") or base == "onset_runs":
         parts.append("start flash")
     return " · ".join(parts)

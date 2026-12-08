@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Other existing patterns render byte-for-byte as before unless the layout has
     `always_off` channels. New options: `bands` (base), `onset_bands` `bands = "pi"`,
     `bridge_beats`, `zoom*`, `follow_*`, `sweep_runs`, `sweep_style` and `flash_starts`.
+  - Hit patterns can find hits on the whole song (`hits = "song"`): on each, the bands
+    carrying at least `hit_share` (0.3) of it fire together, instead of every band blipping
+    on its own. `onset_pi`, `onset_pi_zoom` and `onset_runs` use it.
+  - Sweeps walk (`sweep_style = "walk"`, the new default): a light up per rising note, down
+    per falling one, carrying on from the last run; `"pitch"` keeps the old mapping.
+  - Band patterns can light fewer bands in quiet passages (`dynamic`, `quiet_damp`);
+    `bands_calm` and `bands_zoom` use it.
 - **`/api/layout` reports `always_off`**: the `[lightshow] always_off_channels` as 0-based
   show channels. The pattern lab keeps them dark in every build (`bundle.py --dead`
   overrides; `--dead none` for none).

@@ -22,17 +22,18 @@
 #   bands           the Pi's FFT bands and mapping, calmer: on_above, off_below, sd_low,
 #                   sd_high, min_on_beats, min_off_beats, drop_db, quiet_db, zoom,
 #                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz, follow_db,
-#                   follow_smooth, sweep_runs, sweep_style ("step" | "fill"), zoom_hold_beats,
-#                   zoom_dark_beats
+#                   follow_smooth, sweep_runs, sweep_style ("walk" | "fill" | "pitch"),
+#                   zoom_hold_beats, zoom_dark_beats, dynamic, quiet_damp
 #   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
-#                   bridge_beats, flash_starts, and with bands = "pi" the zoom and sweep
-#                   options above
+#                   bridge_beats, flash_starts, hits ("band" | "song"), hit_share, and with
+#                   bands = "pi" the zoom and sweep options above
 #
 # zoom: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for at
 # least zoom_seconds, that range is spread over every light and the lights follow the
 # loudest note. sweep_runs: each fast scale run the note tracker finds (often in the short
-# breaks between hits) lights one light per note, end to end (sweep_style = "fill": lights
-# stay on as the run passes). Both cross only the lights that are on in the show (the
+# breaks between hits) walks across the lights: a light up when the note rises, down when
+# it falls, carrying on from the last run if it ended within a beat (sweep_style = "fill":
+# lights stay on behind it; "pitch": each note's place in the run's range). Both cross only the lights that are on in the show (the
 # layout's always_off_channels stay dark), in --order if given. Neither is cut dark as a
 # drop, but one that starts in a drop waits zoom_dark_beats first. flash_starts: the first
 # hit after a drop flashes every light.
@@ -89,12 +90,14 @@ floor = 0.08
 
 [patterns.onset_runs]
 title = "Hits + scale sweeps + starts"
-description = "Hits on the FFT's bands and the drop cut, plus: fast rising or falling scale runs fill the display from one end to the other with the notes (each light comes on once as the run passes it), and when the music crashes back in after a stop every light flashes on that hit."
+description = "Hits on the FFT's bands and the drop cut (lights fire together on the song's hits), plus: fast scale runs fill the display as they climb or fall, a light per note change, and when the music crashes back in after a stop every light flashes on that hit."
 base = "onset_bands"
 dynamic = true
 drop_db = 10.0
 bands = "pi"
 bridge_beats = 0.25
+hits = "song"
+threshold = 4.0
 sweep_runs = true
 sweep_style = "fill"
 flash_starts = true
@@ -139,24 +142,28 @@ base = "sections"
 
 [patterns.bands_calm]
 title = "Today's show, calm"
-description = "The FFT show's own bands and channel mapping, so the lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat. Far less blinking."
+description = "The FFT show's own bands and channel mapping, so the lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat, and quiet passages light fewer bands. Far less blinking."
 base = "bands"
+dynamic = true
 
 [patterns.bands_zoom]
 title = "Today's show, calm + zoom"
-description = "The calm FFT look, plus runs that travel: when the music narrows to one or two bands (a piano solo) that range is spread over every light and the lights follow the loudest note, and each fast scale run (often between hits) sweeps one light per note from one end to the other."
+description = "The calm FFT look, plus runs that travel: when the music narrows to one or two bands (a piano solo) that range is spread over every light and the lights follow the loudest note, and each fast scale run (often between hits) walks across the lights, one light up when the note rises and one down when it falls."
 base = "bands"
+dynamic = true
 zoom = true
 sweep_runs = true
 
 [patterns.onset_pi]
 title = "Hits on the FFT's bands"
-description = "Hits per band, dynamic, with the drop cut, but on the FFT show's bands and mapping (bass, kick and melody on separate lights, as today), and a busy band stays lit instead of blinking on every hit."
+description = "Hits on the FFT show's bands and mapping (bass, kick and melody on separate lights, as today), dynamic, with the drop cut. Hits are the song's: on each, the bands carrying it fire together, instead of every band blipping on its own. A busy band stays lit instead of blinking on every hit."
 base = "onset_bands"
 dynamic = true
 drop_db = 10.0
 bands = "pi"
 bridge_beats = 0.25
+hits = "song"
+threshold = 4.0
 
 [patterns.onset_pi_zoom]
 title = "Hits on the FFT's bands + zoom"
@@ -166,6 +173,8 @@ dynamic = true
 drop_db = 10.0
 bands = "pi"
 bridge_beats = 0.25
+hits = "song"
+threshold = 4.0
 zoom = true
 sweep_runs = true
 

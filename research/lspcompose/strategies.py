@@ -209,8 +209,14 @@ class OnsetOptions:
     zoom_lowest_hz: float = 200.0
     follow_db: float = 3.0
     follow_smooth: float = 0.12
-    sweep_runs: bool = False           # "pi" bands: light scale runs one light per note
-    sweep_style: str = "step"          # "step" (one light per note) or "fill" (end to end)
+    hits: str = "band"                 # "band": each band finds its own hits (the original);
+                                       # "song": hits are found on the whole song, and the
+                                       # bands carrying a real share of each hit fire
+    hit_share: float = 0.3             # "song": a band fires if it carries at least this
+                                       # share of the hit's strongest band (each band
+                                       # judged against its own big hits)
+    sweep_runs: bool = False           # "pi" bands: walk scale runs across the lights
+    sweep_style: str = "walk"          # "walk", "fill" or "pitch" (see bandshow.BandOptions)
     flash_starts: bool = False         # after a drop, flash every light on the first hit back
     zoom_hold_beats: float = 0.5
     zoom_dark_beats: float = 0.5
@@ -404,6 +410,43 @@ def drop_dark_rows(mel_db, mel_times, times, opts: "OnsetOptions", beat_period: 
     return np.interp(times, mel_times, dark.astype(float)) > 0.5
 
 
+def song_hits(flux: np.ndarray, flux_times: np.ndarray, band_cols: List[List[int]],
+              threshold: float, floor: float, share: float, width: int,
+              min_gap: int) -> list:
+    """
+    Hits found on the whole song, then shared out to the bands that carry them.
+
+    Each band's flux is scaled by its own big hits (95th percentile), so the
+    bass's power doesn't drown the rest; the sum is the song's flux. Its peaks
+    (``threshold`` MADs over the local median, at least ``floor`` of its 99th
+    percentile, ``min_gap`` frames apart) are the hits. At each, every band
+    with lights carrying at least ``share`` of the strongest band's (scaled)
+    flux fires, so lights fire together on real hits instead of each band
+    blipping on its own. Returns (time, strength, channel) tuples.
+    """
+    used = [b for b, cols in enumerate(band_cols) if cols]
+    if not used or flux.shape[1] < 3:
+        return []
+    norm = flux[used] / (np.percentile(flux[used], 95, axis=1, keepdims=True) + 1e-9)
+    total = norm.sum(axis=0)
+    med = _moving_median(total, width)
+    mad = _moving_median(np.abs(total - med), width) + 1e-6
+    score = (total - med) / mad
+    peaks = np.flatnonzero((score > threshold) & (total >= floor * np.percentile(total, 99))
+                           & (score >= np.roll(score, 1)) & (score >= np.roll(score, -1)))
+    hits, last = [], -min_gap
+    for t in peaks:
+        if t - last < min_gap:
+            continue
+        last = t
+        top = norm[:, t].max()
+        for k, b in enumerate(used):
+            if norm[k, t] >= share * top:
+                strength = float(score[t] * norm[k, t] / max(top, 1e-9))
+                hits.extend((flux_times[t], strength, c) for c in band_cols[b])
+    return hits
+
+
 def bridge_gaps(levels: np.ndarray, max_gap_rows: int) -> np.ndarray:
     """Fill OFF gaps of at most ``max_gap_rows`` between two ON runs, per column."""
     out = np.array(levels, dtype=float)
@@ -480,6 +523,10 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
     hits = []   # (time, strength, channel)
     # strongest band's 99th percentile: robust to hits being a tiny share of frames
     floor = opts.floor * float(np.percentile(flux, 99, axis=1).max()) if flux.size else 0.0
+    if opts.hits == "song":
+        hits = song_hits(flux, flux_times, band_cols, opts.threshold, opts.floor,
+                         opts.hit_share, width, min_gap)
+        band_cols = []                         # skip the per-band search below
     for band, channels in enumerate(band_cols):
         if not channels:
             continue

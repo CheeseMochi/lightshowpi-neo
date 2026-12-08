@@ -11,8 +11,8 @@ the same bands, so their lights separate the music the way the FFT does.
   Pi's bands for a while (a piano run on its own, a solo), that range is
   re-divided over every band and the lights follow the loudest note;
 - run sweeps (strategies.find_runs): each fast scale run the note tracker
-  finds (often in the short breaks between full-band hits) lights one band
-  per note, from one end of the display to the other.
+  finds (often in the short breaks between full-band hits) walks across the
+  lights: each note one light up if it rises, one down if it falls.
 Inside the overlay the lights follow it, and the drop cut doesn't apply.
 """
 
@@ -45,11 +45,16 @@ class BandOptions:
     zoom_lowest_hz: float = 200.0   # don't zoom bass-only stretches
     follow_db: float = 3.0          # zoom: also light bands whose loudest note is this close (dB)
     follow_smooth: float = 0.12     # zoom: smooth each band's loudest note over this long (s)
-    sweep_runs: bool = False        # light detected scale runs one light per note, end to end
-    sweep_style: str = "step"       # "step": one light per note; "fill": lights stay on as
-                                    # the run passes, so the display fills end to end
+    sweep_runs: bool = False        # light detected scale runs across the display
+    sweep_style: str = "walk"       # "walk": one light per note, a light up when the note
+                                    # rises, down when it falls; "fill": the same walk, but
+                                    # lights stay on behind it; "pitch": each note's light
+                                    # is its place in the run's pitch range
     zoom_hold_beats: float = 0.5    # zoom and sweeps: each light stays on at least this long
     zoom_dark_beats: float = 0.5    # a zoom or sweep starting in a drop stays dark this long first
+    dynamic: bool = False           # quiet moments light fewer bands (see quiet_damp)
+    quiet_damp: float = 0.5         # dynamic: at the song's quietest, each band's 0..1 level
+                                    # is lowered by this much (none at its loudest)
 
 
 # The option names zoom_overlay reads (OnsetOptions carries the same ones)
@@ -121,6 +126,38 @@ def run_bands(run: "strategies.Run", n: int) -> np.ndarray:
     return np.rint((np.asarray(run.pitch) - lo) / max(hi - lo, 1e-9) * (n - 1)).astype(int)
 
 
+SWEEP_STYLES = ("walk", "fill", "pitch")
+
+
+def walk_positions(pitch, n: int, start: int) -> np.ndarray:
+    """
+    The light each note of a run lands on, walking from ``start``: one light up
+    when the note rises, one down when it falls, staying put on a repeat, and
+    stopping at the ends (never wrapping or bouncing back).
+    """
+    pitch = np.asarray(pitch, dtype=float)
+    pos = np.empty(pitch.size, dtype=int)
+    p = int(np.clip(start, 0, n - 1))
+    for i in range(pitch.size):
+        if i:
+            p = int(np.clip(p + np.sign(np.rint(pitch[i] - pitch[i - 1])), 0, n - 1))
+        pos[i] = p
+    return pos
+
+
+def walk_start(direction: int, n: int, carry: Optional[int]) -> int:
+    """
+    Where a run's walk starts: where the last run stopped (``carry``, when it
+    ended just before) if there is room to move that way, else the end the run
+    moves away from (the first light for a rising run, the last for a falling one).
+    """
+    if carry is not None:
+        room = (n - 1 - carry) if direction > 0 else carry
+        if room >= 2:
+            return carry
+    return 0 if direction > 0 else n - 1
+
+
 def span_mask(times: np.ndarray, spans: List[ZoomSpan]) -> np.ndarray:
     """True where ``times`` fall inside a zoom span."""
     out = np.zeros(len(times), dtype=bool)
@@ -158,7 +195,7 @@ class Overlay:
             return
         dark_rows = np.asarray(dark_rows, dtype=bool)
         for start, end in safety.runs(self.window):
-            if dark_rows[start] or (start > 0 and dark_rows[start - 1]):
+            if starts_dark(dark_rows, start):
                 stop = min(end, start + delay_rows)
                 self.window[start:stop] = False
                 self.levels[start:stop] = 0.0
@@ -169,9 +206,14 @@ class Overlay:
                 "run_sweeps": float(len(self.runs))}
 
 
+def starts_dark(dark_rows: np.ndarray, row: int) -> bool:
+    """Whether something starting at ``row`` starts in (or right out of) a drop cut."""
+    return bool(dark_rows[min(row, dark_rows.size - 1)] or (row > 0 and dark_rows[row - 1]))
+
+
 def zoom_overlay(spec: Spectrum, bands, steps: Sequence[Sequence[int]], beat_times, note_times,
                  note_pitch, rows: int, sample_rate: int, channels: int, timing_ms: int,
-                 opts) -> Overlay:
+                 opts, dark_rows: Optional[np.ndarray] = None) -> Overlay:
     """
     Zoomed stretches and run sweeps as lights, for the band and hit patterns (see top).
 
@@ -179,6 +221,10 @@ def zoom_overlay(spec: Spectrum, bands, steps: Sequence[Sequence[int]], beat_tim
     a sweep crosses, one end of the display to the other: each step a list of
     columns lit together (an on light and any virtual columns mirroring it).
     Lights that are always off in the show belong to no step.
+
+    ``dark_rows`` (bool per row, the drop cut): a zoom or sweep starting in a
+    drop stays dark for ``zoom_dark_beats``; a sweep's walk starts after that,
+    so the drop doesn't eat its first steps.
     """
     lights = [list(s) for s in steps if s]
     n = len(lights)
@@ -206,28 +252,49 @@ def zoom_overlay(spec: Spectrum, bands, steps: Sequence[Sequence[int]], beat_tim
                     out[here, c] = on[b, frame]
             window |= here
 
+    dark = None if dark_rows is None else np.asarray(dark_rows, dtype=bool)
+    delay_s = opts.zoom_dark_beats * period
     if opts.sweep_runs and note_times is not None and note_pitch is not None:
         runs = strategies.find_runs(note_times, note_pitch)
-        fill = getattr(opts, "sweep_style", "step") == "fill"
+        style = getattr(opts, "sweep_style", "walk")
+        carry, carry_until = None, -np.inf
         for run in runs:
             here = (times >= run.start - 1e-9) & (times < run.end + hold)
             out[here] = 0.0
-            per_step = np.zeros((rows, n))
-            if fill:
-                strategies.sweep(run, list(range(n)), times, per_step, hold)
+            window |= here
+            t, pitch = np.asarray(run.times), np.asarray(run.pitch)
+            first_row = int(np.searchsorted(times, run.start - 1e-9))
+            if (dark is not None and delay_s > 0 and first_row < rows
+                    and starts_dark(dark, first_row)):
+                keep = t >= run.start + delay_s - 1e-9      # walk from the first note after
+                t, pitch = t[keep], pitch[keep]
+            if t.size == 0:
+                continue
+            if style == "pitch":
+                pos = run_bands(strategies.Run(run.start, run.end, t, pitch, run.direction), n)
             else:
-                ends = list(run.times[1:]) + [run.end + hold]
-                for t0, t1, b in zip(run.times, ends, run_bands(run, n)):
-                    per_step[(times >= t0 - 1e-9) & (times < t1), b] = 1.0
+                start = walk_start(run.direction, n, carry if t[0] <= carry_until else None)
+                pos = walk_positions(pitch, n, start)
+                carry, carry_until = int(pos[-1]), run.end + period
+            ends = list(t[1:]) + [run.end + hold]
+            per_step = np.zeros((rows, n))
+            for t0, t1, p in zip(t, ends, pos):
+                if style == "fill":                 # everything walked so far stays on
+                    lo, hi = sorted((int(pos[0]), int(p)))
+                    per_step[(times >= t0 - 1e-9) & (times < run.end + hold), lo:hi + 1] = 1.0
+                else:
+                    per_step[(times >= t0 - 1e-9) & (times < t1), p] = 1.0
             for b, cols in enumerate(lights):
                 for c in cols:
                     out[here, c] = per_step[here, b]
-            window |= here
 
     out = safety.apply(out, seconds_to_rows(hold, sample_rate, timing_ms),
                        seconds_to_rows(opts.min_off, sample_rate, timing_ms))
     out[~window] = 0.0
-    return Overlay(out, window, spans, runs)
+    overlay = Overlay(out, window, spans, runs)
+    if dark is not None:
+        overlay.delay_after_dark(dark, seconds_to_rows(delay_s, sample_rate, timing_ms))
+    return overlay
 
 
 def _pi_level(db: np.ndarray, sd_low: float, sd_high: float) -> np.ndarray:
@@ -247,6 +314,20 @@ def hysteresis_rows(levels: np.ndarray, on_above: float, off_below: float) -> np
         state = np.where(levels[r] > on_above, True, np.where(levels[r] < off_below, False, state))
         out[r] = state
     return out
+
+
+def loudness_level(spec: Spectrum, smooth_s: float = 1.0) -> np.ndarray:
+    """
+    0..1 per spectrum frame: how loud this moment is for the song, half its
+    rank in the song and half how close it is to the song's loud level (within
+    12 dB), as the dynamic hit patterns judge it. Smoothed over ``smooth_s``.
+    """
+    power = (10.0 ** (spec.db.astype(np.float64) / 10.0)).sum(axis=0)
+    width = max(1, int(round(smooth_s / spec.hop)))
+    power = np.convolve(power, np.ones(width) / width, mode="same")
+    db = 10.0 * np.log10(np.maximum(power, 1e-12))
+    loud = float(np.percentile(db, 95))
+    return 0.5 * strategies.loudness_rank(db) + 0.5 * np.clip((db - (loud - 12.0)) / 12.0, 0, 1)
 
 
 def musical_limits(min_on: float, min_off: float, on_beats: float, off_beats: float,
@@ -273,22 +354,26 @@ def band_levels(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active:
     if rows == 0 or not any(lights) or spec.times.size < 3:
         return out, Overlay(out.copy(), np.zeros(rows, dtype=bool), [], [])
 
-    level = _pi_level(spec.bands_db(bands), opts.sd_low, opts.sd_high)
+    band_db = spec.bands_db(bands)
+    level = _pi_level(band_db, opts.sd_low, opts.sd_high)
     times = row_times(rows, sample_rate, timing_ms)
     frame = np.clip(np.searchsorted(spec.times, times), 0, spec.times.size - 1)
+    if opts.dynamic:
+        # Quiet moments light fewer bands: the FFT judges each band against its own
+        # average, so a quiet band blips as much as a loud one. Push every band's
+        # level down by how quiet the song is right now (smoothed, so no chatter):
+        # in a quiet passage only a band well above its average still lights.
+        level = level - opts.quiet_damp * (1.0 - loudness_level(spec))[None, :]
     on = hysteresis_rows(level[:, frame].T, opts.on_above, opts.off_below)
     for b, cols in enumerate(lights):
         for c in cols:
             out[:, c] = on[:, b]
 
-    overlay = zoom_overlay(spec, bands, steps if steps is not None else [[c] for c in active],
-                           beat_times, note_times, note_pitch, rows, sample_rate, channels,
-                           timing_ms, opts)
     period = beat_period_of(beat_times)
     dark_rows = None if dark_frames is None else np.asarray(dark_frames, dtype=bool)[frame]
-    if dark_rows is not None:
-        overlay.delay_after_dark(dark_rows, seconds_to_rows(opts.zoom_dark_beats * period,
-                                                            sample_rate, timing_ms))
+    overlay = zoom_overlay(spec, bands, steps if steps is not None else [[c] for c in active],
+                           beat_times, note_times, note_pitch, rows, sample_rate, channels,
+                           timing_ms, opts, dark_rows=dark_rows)
     out = overlay.apply(out, active)
     min_on, min_off = musical_limits(opts.min_on, opts.min_off, opts.min_on_beats,
                                      opts.min_off_beats, period)
