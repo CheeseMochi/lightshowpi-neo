@@ -54,10 +54,29 @@ jobs:
           cat /proc/device-tree/model; echo
           grep PRETTY /etc/os-release
           "$PY" --version
-          free -m | head -2
+          free -m
+          # What else is resident: the Zero 2 W has ~415 MB, and the suite
+          # (pytest plus the subprocesses some tests spawn) needs most of it
+          ps -eo pid,user,rss,etime,args --sort=-rss | head -12 | cut -c1-160
 
+      # The research/ composer and lab run only on the Mac (CI still tests
+      # them). Ignoring their tests keeps them from being imported at all,
+      # which gives the Zero 2 W room for the subprocesses test_test_mode.py
+      # spawns near the end of the run.
       - name: Test suite (no hardware)
-        run: '"$PY" -m pytest -q -p no:cacheprovider -m "not gpio and not audio and not platform"'
+        run: '"$PY" -m pytest -q -p no:cacheprovider -m "not gpio and not audio and not platform" --ignore-glob="tests/test_research_*"'
+
+      # Exit 137 (SIGKILL) is usually the kernel OOM killer: show its report
+      # (what was resident and how big) so the log says why
+      - name: Kernel OOM report
+        if: failure()
+        run: |
+          free -m
+          ps -eo pid,user,rss,etime,args --sort=-rss | head -12 | cut -c1-160
+          echo "--- kernel log (OOM kills in the last hour)"
+          { journalctl -k --since "-1h" --no-pager 2>/dev/null || dmesg 2>/dev/null; } \
+            | grep -iE -A30 "invoked oom-killer|out of memory|killed process" | tail -80 \
+            || echo "no OOM lines, or the runner user can't read the kernel log (add it to group adm or systemd-journal)"
 
   gpio:
     name: GPIO loopback on pibench-server
