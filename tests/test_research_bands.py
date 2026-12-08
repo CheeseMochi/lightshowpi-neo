@@ -457,3 +457,17 @@ def test_sweep_style_is_checked():
     with pytest.raises(PatternError, match="sweep_style"):
         pattern_variant("x", {"base": "onset_bands", "bands": "pi",
                               "sweep_style": "zigzag"}).build(ctx)
+
+
+@pytest.mark.parametrize("name, kind", [
+    ("fft", "FFT"),
+    ("onset_dynamic", "hits · mel bands · dynamic"),
+    ("onset_pi", "hits · FFT bands · dynamic"),
+    ("onset_runs", "hits · FFT bands · dynamic · fill sweeps · start flash"),
+    ("bands_zoom", "FFT bands, calm · zoom · sweeps"),
+    ("vu_meter", "VU meter"),
+    ("test_alternate", "test"),
+])
+def test_pattern_chips_say_what_each_pattern_does(name, kind):
+    from lspcompose.variants import kind_label, load_library
+    assert kind_label(load_library(local=None).patterns[name]) == kind

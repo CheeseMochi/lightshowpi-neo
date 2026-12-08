@@ -208,7 +208,8 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             "songs_limit": store.MAX_SONGS,
             "bundles": {k: {kk: v[kk] for kk in BUNDLE_KEYS if kk in v}
                         for k, v in store.bundles(out_dir).items()},
-            "patterns": [{"name": n, "source": lib.sources[n], **s} for n, s in lib.patterns.items()],
+            "patterns": [{"name": n, "source": lib.sources[n], "kind": variants.kind_label(s), **s}
+                         for n, s in lib.patterns.items()],
             "mixes": [{"name": n, "source": lib.sources[n], **s} for n, s in lib.mixes.items()],
             "bases": bases,
             "relay_presets": {k: list(v) for k, v in strategies.RELAY_PRESETS.items()},

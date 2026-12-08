@@ -456,7 +456,15 @@ class TestLabServer:
         assert "WizardsInWinter" in s["bundles"]
         assert any(p["name"] == "onset_dynamic" for p in s["patterns"])
         assert s["bases"]["onset_bands"]["defaults"]["hold_beats"] == 0.5
+        kinds = {p["name"]: p["kind"] for p in s["patterns"]}
+        assert kinds["onset_dynamic"] == "hits · mel bands · dynamic"
+        assert kinds["onset_pi_zoom"] == "hits · FFT bands · dynamic · zoom · sweeps"
         assert s["pi"] == {"url": "http://pi.test:8000", "logged_in": False}
+
+    def test_compare_preview_reloads_after_a_rebuild(self):
+        """The preview URL carries the build time: same URL = stale page, missing buttons."""
+        page = open(os.path.join(REPO, "research", "lab", "static", "index.html")).read()
+        assert "preview.html?v=${m ? m.built_at : 0}" in page
 
     def test_index_and_bundle_files(self, lab):
         c, *_ = lab

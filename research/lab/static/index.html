@@ -206,10 +206,10 @@ $('loadmusic').onclick = loadMusic;
 $('musicdir').onkeydown = (e) => { if (e.key === 'Enter') loadMusic(); };
 const pickedPat = new Set();
 function renderPatternPicker() {
-  const items = [...S.patterns, ...S.mixes.map(m => ({...m, base: 'mix'}))];
+  const items = [...S.patterns, ...S.mixes.map(m => ({...m, base: 'mix', kind: 'mix'}))];
   if (!pickedPat.size) items.forEach(p => pickedPat.add(p.name));
   $('patlist').innerHTML = items.map(p => `<label class="chk"><input type="checkbox" data-p="${esc(p.name)}" ${pickedPat.has(p.name) ? 'checked' : ''}>
-    <span>${esc(p.title || p.name)} <span class="tag">${esc(p.base)}${p.source === 'local' ? ' · yours' : ''}</span></span></label>`).join('');
+    <span>${esc(p.title || p.name)} <span class="tag" title="base: ${esc(p.base)}">${esc(p.kind || p.base)}${p.source === 'local' ? ' · yours' : ''}</span></span></label>`).join('');
   $('patlist').querySelectorAll('input').forEach(i => i.onchange = () =>
     i.checked ? pickedPat.add(i.dataset.p) : pickedPat.delete(i.dataset.p));
 }
@@ -260,9 +260,11 @@ $('bundlesel').onchange = () => { loadPreview(); renderRatings(); };
 function loadPreview() {
   const b = $('bundlesel').value;
   if (!b) return;
-  const src = `/bundles/${encodeURIComponent(b)}/preview.html`;
-  if ($('preview').dataset.src !== src) { $('preview').src = src; $('preview').dataset.src = src; }
   const m = S.bundles[b];
+  // The build time in the URL: a rebuilt song's preview loads fresh, with a
+  // button per variant in the new build (same URL = stale page, missing buttons)
+  const src = `/bundles/${encodeURIComponent(b)}/preview.html?v=${m ? m.built_at : 0}`;
+  if ($('preview').dataset.src !== src) { $('preview').src = src; $('preview').dataset.src = src; }
   $('bundleinfo').textContent = m ? `${m.variants.length} variants · ${m.channels} ch · ${m.relays || ''} · built ${new Date(m.built_at * 1000).toLocaleString()}` : '';
 }
 function renderRatings() {

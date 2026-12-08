@@ -380,6 +380,35 @@ def _read_toml(path: str) -> dict:
             raise PatternError(f"{path}: {e}") from e
 
 
+_KIND_BASE = {"fft": "FFT", "fft_safe": "FFT, hysteresis", "bands": "FFT bands, calm",
+              "onset_bands": "hits", "onset_runs": "hits", "stems": "stems",
+              "beat_chase": "chase", "sections": "sections", "alternate": "test"}
+
+
+def kind_label(spec: dict) -> str:
+    """
+    A short label for what a pattern does, for the lab's chips: the base's kind
+    plus the options that change the look (several patterns share a base).
+    """
+    base = spec.get("base", "")
+    parts = [_KIND_BASE.get(base, base)]
+    if base in ("onset_bands", "onset_runs"):
+        parts.append("FFT bands" if spec.get("bands") == "pi" else "mel bands")
+        if spec.get("dynamic") or base == "onset_runs":
+            parts.append("dynamic")
+    if base == "beat_chase" and spec.get("pattern", "chase") != "chase":
+        parts[0] = {"vu": "VU meter", "ab": "A/B", "all": "all-pulse",
+                    "sparse": "sparse"}.get(spec["pattern"], spec["pattern"])
+    if spec.get("zoom"):
+        parts.append("zoom")
+    if spec.get("sweep_runs") or base == "onset_runs":
+        fill = spec.get("sweep_style") == "fill" or base == "onset_runs"
+        parts.append("fill sweeps" if fill else "sweeps")
+    if spec.get("flash_starts") or base == "onset_runs":
+        parts.append("start flash")
+    return " · ".join(parts)
+
+
 def load_library(builtin: str = BUILTIN_FILE, local: Optional[str] = LOCAL_FILE) -> Library:
     """Built-in patterns, then local ones (same name replaces), then mixes."""
     patterns, mixes, sources = {}, {}, {}
