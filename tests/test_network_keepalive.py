@@ -24,10 +24,22 @@ class Clock:
         return self.now
 
 
+_parked = []
+
+
 def park(net, clock, interval=1.0):
     """Swap in a keepalive on the fake clock whose thread never ticks."""
     net._keepalive = Keepalive(interval, net._resend_last, clock=clock, poll=3600)
+    _parked.append(net._keepalive)
     return net._keepalive
+
+
+@pytest.fixture(autouse=True)
+def stop_parked_keepalives():
+    """Stop the parked threads so they don't outlive the test (and pin its mocks)."""
+    yield
+    while _parked:
+        _parked.pop().stop()
 
 
 def legacy(monkeypatch, mode="server", interval=1.0, clients=("10.0.0.2",)):
