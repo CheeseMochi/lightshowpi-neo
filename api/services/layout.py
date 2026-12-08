@@ -55,6 +55,17 @@ def _led_channels(led: dict, extend_end: int) -> List[int]:
     return list(range(led["gpio_len"]))
 
 
+def always_off(config, gpio_len: int) -> List[int]:
+    """``[lightshow] always_off_channels`` (1-based, -1 = none) as 0-based show channels."""
+    text = _clean(config.get("lightshow", "always_off_channels", fallback="-1"))
+    out = []
+    for part in text.split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit() and 1 <= int(part) <= gpio_len:
+            out.append(int(part) - 1)
+    return sorted(set(out))
+
+
 def channel_layout(config_dir: str, labels: Optional[Dict[int, str]] = None) -> dict:
     """
     The show's channel layout.
@@ -66,7 +77,8 @@ def channel_layout(config_dir: str, labels: Optional[Dict[int, str]] = None) -> 
     Returns:
         dict: gpio_len, physical / led_extend / virtual ranges ([start, end)
         or None), virtual_sources, outputs [{name, type, channels}],
-        channel_labels and warnings
+        channel_labels, always_off (0-based channels the show keeps dark)
+        and warnings
     """
     cm, leds, errors = configuration_manager.load_channel_config(
         config_dir, load_leds=led_module_available())
@@ -98,6 +110,7 @@ def channel_layout(config_dir: str, labels: Optional[Dict[int, str]] = None) -> 
         "outputs": outputs,
         "channel_labels": {str(k): v for k, v in sorted((labels or {}).items())
                            if 0 <= k < hw.gpio_len},
+        "always_off": always_off(cm.config, hw.gpio_len),
         "warnings": warnings,
     })
     return layout

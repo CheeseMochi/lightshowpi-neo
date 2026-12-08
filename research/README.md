@@ -100,14 +100,35 @@ ssh. That's useful for 30 s A/B clips back to back.
 | 4 | `onset_dynamic` | Hits per band, plus: how many channels may fire per beat follows loudness (sparse when quiet, full in big moments), and **everything cuts to dark the instant the music drops ≥ 10 dB and stays down**. |
 | 5 | `onset_smooth` | The dynamic version with each hit held a full beat: calmer. |
 | 6 | `onset_sensitive` | The dynamic version that catches softer hits and cuts on smaller (6 dB) drops, for gentle songs. |
-| 7 | `onset_runs` | **Hits + scale sweeps + starts.** The dynamic version plus: fast rising or falling scale runs light the display from one end to the other with the notes (each light comes on once as the run passes it, so relays don't chatter), and when the music crashes back in after a stop, every light flashes on that hit. `--order 1,3,5,…` sets the display's physical end-to-end order. |
+| 7 | `onset_runs` | **Hits + scale sweeps + starts.** `onset_pi` (hits on the FFT's bands) plus: fast rising or falling scale runs fill the display from one end to the other with the notes (`sweep_style = "fill"`: each light comes on once as the run passes it, so relays don't chatter), and when the music crashes back in after a stop, every light flashes on that hit (`flash_starts`). `--order 1,3,5,…` sets the display's physical end-to-end order. Before 2026-12-07 this used the even mel split, and the drop cut erased most sweeps. |
 | 8 | `stems` | **Instrument per light.** Demucs separates the song; each light follows one instrument: kick drum, snare/hats, bass, low voice, high voice, guitar, piano, other, whichever are present. Spare lights split the loudest instrument into low/high. Drums blink on hits; pitched parts light per note while they sound. The menu and preview label each light. |
 | 9 | `beat_chase` | A group of adjacent channels steps along on every beat and bounces at the ends. Louder means a bigger group; quiet passages go dark. |
 | 10 | `beat_chase_calm` | The chase on every other beat with at most 3 channels lit. |
 | 11 | `vu_meter` | A bar graph from channel 1 up, refreshed on each beat. |
 | 12 | `beat_ab` | Odd and even channels swap on every beat. |
 | 13 | `sections` | A different look per song section (sparse → A/B → chase → all-pulse, by loudness), and the same look when a section repeats. A short blackout and a flash lead into louder sections. |
-| 14 | `test_alternate` | Odd/even swap every 0.5 s whatever the music does. It checks the CSV path and audio/light sync. |
+| 14 | `bands_calm` | **Today's show, calm.** The FFT show's own bands and channel mapping (`custom_channel_mapping`; production is 5 bands on 7 lights), so lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat. Wizards in Winter: 75 switches per light per minute against the FFT's 191. |
+| 15 | `bands_zoom` | `bands_calm` plus **runs that travel**. Zoom: when the notes sit in one or two of the Pi's bands (a piano solo) for 2 s or more, that range is spread over every band and the lights follow the loudest note (bass-only stretches don't zoom). Run sweeps: each fast scale run the note tracker finds, often in the short breaks between hits, lights one band per note from one end to the other. |
+| 16 | `onset_pi` | `onset_dynamic` on the **FFT's bands** (`bands = "pi"`) instead of an even mel split, which put kick, bass and melody on light 1 and four lights above 1.8 kHz. Gaps under a quarter beat are bridged (`bridge_beats`), so a busy band stays lit instead of blinking every hit. |
+| 17 | `onset_pi_zoom` | `onset_pi` plus the same zoom and run sweeps (one light per note). Both are exempt from the drop cut, which otherwise reads a quiet run after a loud hit as a "drop" and goes dark; one that starts in a drop waits half a beat (`zoom_dark_beats`) so the drop still reads. |
+| 18 | `test_alternate` | Odd/even swap every 0.5 s whatever the music does. It checks the CSV path and audio/light sync. |
+
+**Band patterns and zoom** (14–17): `research/lspcompose/spectrum.py` computes a semitone
+spectrogram once per song (cached next to the features), and the patterns sum it into the
+Pi's bands, using fft.py's exact edges and your `--fft-mapping`. Lights that share a band
+(1 and 2, 4 and 6 in production) stay identical in the band look. Zoom (`zoom`) finds stretches where at most
+`zoom_bands` bands (judged below 4.2 kHz: above that it's overtones and cymbals) are within
+`zoom_margin` std of the loudest, for at least `zoom_seconds`. The zoomed range follows where
+the loudest note goes. Run sweeps (`sweep_runs`) use the same run detector as `onset_runs`.
+Both give every light that is on in the show its own step, in `--order` if given (else
+channel order), and skip the Pi's `always_off_channels`: builds take them from the layout
+(`always_off` in `/api/layout`, so fetch the layout again after updating the Pi), and
+`--dead 2` or `--dead none` overrides. Virtual columns light with the channel they mirror.
+Each light holds at least `zoom_hold_beats`. On Wizards in Winter, zoom covers the 92-97 s piano passage and run sweeps
+cover the 33 short runs between hits. The detector also finds runs in most other songs
+(Undermistletoe 35, Deck the Halls 16), so set `sweep_runs = false` where they look random.
+The manifest reports `zoom_spans`, `zoom_seconds` and `run_sweeps` per variant. Every option
+is in the `patterns.toml` header.
 
 **The drop cut** (variants 4–8): the cut lands on the loudness cliff itself (on Deck
 the Halls at 44.8 s it switches off within one 25 ms row of the drop). The lights stay dark until
@@ -204,7 +225,7 @@ Each variant starts a fresh show process, so expect a few seconds of dark betwee
 that stops early (for example a column mismatch) is reported with the end of the log. Judge
 `sections` in full-song mode (`m`), because a 30 s clip usually sits inside one section.
 
-**Step 0:** play `test_alternate` (menu 14) first. It passes when odd and even channels swap steadily every
+**Step 0:** play `test_alternate` (menu 18) first. It passes when odd and even channels swap steadily every
 0.5 s and stay in time with the music, with no audio dropouts.
 
 ## Single-strategy tool

@@ -27,6 +27,7 @@ class PiLayout:
     base_count: int                          # columns before any virtual channels
     groups: List[Group] = field(default_factory=list)
     virtual_source: List[int] = field(default_factory=list)   # FFT mirror source per virtual column
+    always_off: List[int] = field(default_factory=list)       # 0-based columns the show keeps dark
 
     @classmethod
     def simple(cls, channels: int) -> "PiLayout":
@@ -45,7 +46,7 @@ class PiLayout:
 
     def to_dict(self) -> dict:
         return {"gpio_len": self.gpio_len, "base_count": self.base_count,
-                "virtual_source": self.virtual_source,
+                "virtual_source": self.virtual_source, "always_off": self.always_off,
                 "groups": [{"label": g.label, "channels": g.channels, "kind": g.kind}
                            for g in self.groups]}
 
@@ -100,7 +101,9 @@ def from_api(data: dict) -> PiLayout:
             groups.append(Group("Virtual channels", rest, "virtual"))
     source = [int(x) for x in (data.get("virtual_sources")
                                or data.get("virtual_channel_source") or [])]
-    return PiLayout(gpio_len, base, groups, source)
+    # [lightshow] always_off_channels, 0-based (Pis before this field don't report it)
+    off = sorted({int(c) for c in data.get("always_off") or [] if 0 <= int(c) < gpio_len})
+    return PiLayout(gpio_len, base, groups, source, off)
 
 
 def load(path: str) -> PiLayout:

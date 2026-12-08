@@ -31,7 +31,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lspcompose import audio as audio_mod  # noqa: E402
-from lspcompose import baseline, csvio, metrics, preview, stems, strategies  # noqa: E402
+from lspcompose import baseline, csvio, metrics, preview, spectrum, stems, strategies  # noqa: E402
 from lspcompose.preview import spans_by_channel  # noqa: E402
 from lspcompose.timing import frames_per_row, row_count, row_period  # noqa: E402
 from lspcompose import layout as layout_mod  # noqa: E402
@@ -46,6 +46,16 @@ def parse_channels(text):
     return [int(p) - 1 for p in (text or "").split(",") if p.strip() and int(p) > 0]
 
 
+def dead_channels(text, pi_layout):
+    """--dead: '2,5' (1-based) or 'none'; empty follows the layout's always_off (0-based out)."""
+    text = (text or "").strip()
+    if text.lower() == "none":
+        return []
+    if text:
+        return parse_channels(text)
+    return list(pi_layout.always_off)       # the Pi's always_off_channels
+
+
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("songs", nargs="+")
@@ -54,7 +64,9 @@ def build_parser():
     p.add_argument("--layout", default=None,
                    help="the Pi's /api/layout saved as JSON (sets the columns, virtual channels "
                         "and per-output groups; `python -m research.lab pi layout` saves it)")
-    p.add_argument("--dead", default="", help="1-based channels kept dark (always_off), e.g. 2")
+    p.add_argument("--dead", default="",
+                   help="1-based channels kept dark, e.g. 2 (default: the --layout's always_off, "
+                        "i.e. the Pi's always_off_channels; 'none' for none)")
     p.add_argument("--variants", "--patterns", dest="variants", default="all",
                    help="comma-separated pattern and mix names (default all), built-in: "
                         + ", ".join(v.name for v in VARIANTS))
@@ -141,7 +153,7 @@ def bundle_one(song, args):
     feats = audio_mod.analyze_cached(song, audio, os.path.join(args.out_dir, ".cache"), args.tempo_scale)
 
     pi_layout = args.pi_layout
-    layout = strategies.Layout(args.channels, parse_channels(args.dead))
+    layout = strategies.Layout(args.channels, dead_channels(args.dead, pi_layout))
     if any(d >= args.channels for d in layout.dead):
         raise SystemExit(f"--dead {args.dead} is outside --channels {args.channels}")
     rows = row_count(audio.frames, sr, args.timing_ms)
@@ -166,8 +178,20 @@ def bundle_one(song, args):
             stem_feats = stems.features_cached(song, pcm, sr, os.path.join(args.out_dir, ".cache"))
         except Exception as e:   # model download or torch failure: skip stems, keep the rest
             print(f"  ! instrument separation failed ({type(e).__name__}: {e}); skipping 'stems'")
+    # The band patterns: the Pi's bands and mapping (virtual columns show their mirror's band)
+    spec = spectrum.compute_cached(song, audio.samples, sr, os.path.join(args.out_dir, ".cache"))
+    bands, base_band = spectrum.pi_bands(base, mapping)
+    band_of = [None if c in layout.dead else
+               base_band[c if c < base else pi_layout.mirror_source(c)]
+               for c in range(args.channels)]
+    # Sweep steps: each base light (in --order, else channel order) with the virtual
+    # columns that mirror it; always-off lights drop out in the patterns
+    order = parse_channels(args.order) or None
+    steps = [[c] + [v for v in pi_layout.virtual if pi_layout.mirror_source(v) == c]
+             for c in (order or range(base)) if c < base]
     ctx = Context(feats, rows, sr, layout, args.timing_ms, args.min_on, args.min_off, fft_grid,
-                  stem_feats, order=parse_channels(args.order) or None)
+                  stem_feats, order=order, spectrum=spec, pi_bands=bands, band_of=band_of,
+                  steps=steps)
 
     # Clip: row-aligned, so clip row i == full row (k + i)
     # Default clip: around the biggest drop (to show the drop cut), else the loudest part

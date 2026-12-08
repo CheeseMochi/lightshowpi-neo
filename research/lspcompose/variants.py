@@ -18,7 +18,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from . import strategies
+from . import bandshow, strategies
+from .bandshow import BandOptions
 from .strategies import ChaseOptions, Layout, OnsetOptions
 
 try:                                    # Python 3.11+
@@ -50,6 +51,11 @@ class Context:
     labels: Dict[str, List[str]] = field(default_factory=dict)  # variant -> label per channel
     order: Optional[List[int]] = None   # 0-based channels from one end of the display to the other
     extra: Dict[str, dict] = field(default_factory=dict)        # variant -> extra metrics
+    spectrum: Optional[object] = None   # spectrum.Spectrum (semitone spectrogram) for band patterns
+    pi_bands: Optional[List[Tuple[float, float]]] = None   # the Pi's FFT bands (Hz), low to high
+    band_of: Optional[List[Optional[int]]] = None   # per column: which Pi band it shows (None: none)
+    steps: Optional[List[List[int]]] = None   # sweep steps, one end of the display to the other:
+                                              # a base column + the virtual columns mirroring it
 
 
 @dataclass
@@ -101,11 +107,98 @@ def _b_fft_safe(ctx, opts, name):
                                off_below=float(opts.get("off_below", 0.4)))
 
 
+def _need_bands(ctx, name):
+    if ctx.spectrum is None or not ctx.pi_bands or ctx.band_of is None:
+        raise PatternError(f"{name}: needs the band spectrum (bundle.py computes it)")
+
+
+def _steps(ctx) -> List[List[int]]:
+    """The lights a zoom or sweep crosses, in order: on (active) lights only."""
+    active = set(ctx.layout.active)
+    steps = ctx.steps or [[c] for c in (ctx.order or ctx.layout.active)]
+    return [s for s in ([c for c in step if c in active] for step in steps) if s]
+
+
+def _notes(f):
+    return getattr(f, "note_times", None), getattr(f, "note_pitch", None)
+
+
 def _b_onset(ctx, opts, name):
     f = ctx.feats
-    return strategies.onset_bands(f.mel_times, f.mel_db, f.beat_times, f.energy_times,
-                                  f.energy_db, ctx.rows, ctx.sample_rate, ctx.layout,
-                                  ctx.timing_ms, _onset_options(ctx, opts))
+    o = _onset_options(ctx, opts)
+    if o.bands not in ("mel", "pi"):
+        raise PatternError(f"{name}: bands must be \"mel\" or \"pi\"")
+    if (o.zoom or o.sweep_runs) and o.bands != "pi":
+        raise PatternError(f"{name}: zoom and sweep_runs need bands = \"pi\"")
+    if o.sweep_style not in ("step", "fill"):
+        raise PatternError(f"{name}: sweep_style must be \"step\" or \"fill\"")
+    levels = _onset_levels(ctx, o, name)
+    if o.flash_starts and o.drop_db is not None:
+        bp = bandshow.beat_period_of(f.beat_times)
+        dark = strategies.dark_frames(f.mel_db, f.mel_times, o.drop_db, o.drop_sustain,
+                                      o.drop_window, o.quiet_db, momentary_s=max(0.3, bp))
+        times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
+        flash = strategies.start_flashes(dark, f.mel_times, getattr(f, "onset_times", None),
+                                         times, max(o.min_on, 0.5 * bp))
+        levels = levels.copy()
+        levels[np.ix_(flash, ctx.layout.active)] = 1.0
+        levels = strategies.relay_safe(levels, ctx.sample_rate, ctx.timing_ms, o.min_on, o.min_off)
+    return levels
+
+
+def _onset_levels(ctx, o, name):
+    f = ctx.feats
+    if o.bands == "mel":
+        return strategies.onset_bands(f.mel_times, f.mel_db, f.beat_times, f.energy_times,
+                                      f.energy_db, ctx.rows, ctx.sample_rate, ctx.layout,
+                                      ctx.timing_ms, o)
+    _need_bands(ctx, name)
+    active = ctx.layout.active
+    overlay = bandshow.zoom_overlay(ctx.spectrum, ctx.pi_bands, _steps(ctx), f.beat_times,
+                                    *_notes(f), ctx.rows, ctx.sample_rate, ctx.layout.channels,
+                                    ctx.timing_ms, o)
+    if o.drop_db is not None and overlay.window.any():
+        bp = bandshow.beat_period_of(f.beat_times)
+        times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
+        overlay.delay_after_dark(
+            strategies.drop_dark_rows(f.mel_db, f.mel_times, times, o, bp),
+            strategies.seconds_to_rows(o.zoom_dark_beats * bp, ctx.sample_rate, ctx.timing_ms))
+    ctx.extra[name] = overlay.extra()
+    levels = strategies.onset_bands(
+        f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
+        ctx.sample_rate, ctx.layout, ctx.timing_ms, o,
+        flux=bandshow.onset_flux(ctx.spectrum, ctx.pi_bands), flux_times=ctx.spectrum.times,
+        band_cols=bandshow.band_lights(ctx.band_of, active, len(ctx.pi_bands)),
+        keep_rows=overlay.window)
+    if not overlay.window.any():
+        return levels
+    return strategies.relay_safe(overlay.apply(levels, active), ctx.sample_rate, ctx.timing_ms,
+                                 o.min_on, o.min_off)
+
+
+def _band_options(ctx, opts) -> BandOptions:
+    on, off = _with_relays(ctx, opts)
+    kw = {k: v for k, v in opts.items() if k not in RELAY_KEYS}
+    return BandOptions(min_on=on, min_off=off, **kw)
+
+
+def _b_bands(ctx, opts, name):
+    _need_bands(ctx, name)
+    o = _band_options(ctx, opts)
+    f = ctx.feats
+    dark = None
+    if o.drop_db is not None:
+        bp = bandshow.beat_period_of(f.beat_times)
+        dark_mel = strategies.dark_frames(f.mel_db, f.mel_times, o.drop_db, quiet_db=o.quiet_db,
+                                          momentary_s=max(0.3, bp))
+        dark = np.interp(ctx.spectrum.times, f.mel_times, dark_mel.astype(float)) > 0.5
+    levels, overlay = bandshow.band_levels(ctx.spectrum, ctx.pi_bands, ctx.band_of,
+                                           ctx.layout.active, f.beat_times, ctx.rows,
+                                           ctx.sample_rate, ctx.layout.channels, ctx.timing_ms, o,
+                                           dark_frames=dark, note_times=_notes(f)[0],
+                                           note_pitch=_notes(f)[1], steps=_steps(ctx))
+    ctx.extra[name] = overlay.extra()
+    return levels
 
 
 def _b_runs(ctx, opts, name):
@@ -155,10 +248,12 @@ def _b_alternate(ctx, opts, name):
 _RELAY_FIELDS = {k: float for k in RELAY_KEYS}
 _ONSET = {k: f.type for k, f in _fields(OnsetOptions, *RELAY_KEYS).items()}
 _CHASE = {k: f.type for k, f in _fields(ChaseOptions, *RELAY_KEYS).items()}
+_BANDS = {k: f.type for k, f in _fields(BandOptions, *RELAY_KEYS).items()}
 
 # base -> (renderer, {option: type}, defaults object for the GUI, needs stems)
 BASES: Dict[str, tuple] = {
     "fft": (_b_fft, {}, None, False),
+    "bands": (_b_bands, {**_BANDS, **_RELAY_FIELDS}, BandOptions(), False),
     "fft_safe": (_b_fft_safe, {"on_above": float, "off_below": float, **_RELAY_FIELDS},
                  {"on_above": 0.6, "off_below": 0.4}, False),
     "onset_bands": (_b_onset, {**_ONSET, **_RELAY_FIELDS}, OnsetOptions(), False),

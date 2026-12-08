@@ -533,7 +533,12 @@ class TestLayoutEndpoint:
         assert r.status_code == 200
         assert r.json() == {"gpio_len": 7, "physical": [0, 7], "led_extend": None,
                             "virtual": None, "virtual_sources": [], "outputs": [],
-                            "channel_labels": {}, "warnings": []}
+                            "channel_labels": {}, "always_off": [], "warnings": []}
+
+    def test_always_off_channels_are_reported_zero_based(self, layout_client, config_dir):
+        write_overrides(config_dir, "[lightshow]\nalways_off_channels = 2, 9  # letters off\n")
+        body = layout_client.get("/api/layout").json()
+        assert body["always_off"] == [1]                     # 9 is past gpio_len: ignored
 
     def test_nanoleaf_on_virtual_channels(self, layout_client, config_dir):
         write_led(config_dir, "led2.cfg", led_configuration="MATRIX",
