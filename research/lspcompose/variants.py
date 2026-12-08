@@ -18,7 +18,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from . import bandshow, strategies
+from . import bandshow, spectrum, strategies
 from . import repeats as repeats_mod
 from .bandshow import BandOptions
 from .strategies import ChaseOptions, Layout, OnsetOptions
@@ -57,6 +57,7 @@ class Context:
     band_of: Optional[List[Optional[int]]] = None   # per column: which Pi band it shows (None: none)
     steps: Optional[List[List[int]]] = None   # sweep steps, one end of the display to the other:
                                               # a base column + the virtual columns mirroring it
+    cache: Dict[object, object] = field(default_factory=dict)   # per-song work shared by variants
 
 
 @dataclass
@@ -113,6 +114,23 @@ def _need_bands(ctx, name):
         raise PatternError(f"{name}: needs the band spectrum (bundle.py computes it)")
 
 
+BAND_RANGES = ("pi", "song")
+
+
+def _bands(ctx, o, name) -> List[Tuple[float, float]]:
+    """The bands a band/hit pattern uses: the Pi's, or as many over the song's own range."""
+    if o.band_range not in BAND_RANGES:
+        raise PatternError(f"{name}: band_range must be one of {', '.join(BAND_RANGES)}")
+    if o.band_range == "pi":
+        return ctx.pi_bands
+    key = ("song_bands", len(ctx.pi_bands))
+    if key not in ctx.cache:
+        ctx.cache[key] = spectrum.song_bands(ctx.spectrum, len(ctx.pi_bands))
+    bands = ctx.cache[key]
+    ctx.extra.setdefault(name, {})["band_edges_hz"] = [round(bands[0][0])] + [round(b[1]) for b in bands]
+    return bands
+
+
 def _steps(ctx) -> List[List[int]]:
     """The lights a zoom or sweep crosses, in order: on (active) lights only."""
     active = set(ctx.layout.active)
@@ -164,15 +182,17 @@ def _onset_levels(ctx, o, name):
         bp = bandshow.beat_period_of(f.beat_times)
         times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
         dark = strategies.drop_dark_rows(f.mel_db, f.mel_times, times, o, bp)
-    overlay = bandshow.zoom_overlay(ctx.spectrum, ctx.pi_bands, _steps(ctx), f.beat_times,
+    bands = _bands(ctx, o, name)
+    overlay = bandshow.zoom_overlay(ctx.spectrum, bands, _steps(ctx), f.beat_times,
                                     *_notes(f), ctx.rows, ctx.sample_rate, ctx.layout.channels,
                                     ctx.timing_ms, o, dark_rows=dark)
-    ctx.extra[name] = overlay.extra()
+    ctx.extra[name] = {**ctx.extra.get(name, {}), **overlay.extra()}
     levels = strategies.onset_bands(
         f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
         ctx.sample_rate, ctx.layout, ctx.timing_ms, o,
-        flux=bandshow.onset_flux(ctx.spectrum, ctx.pi_bands), flux_times=ctx.spectrum.times,
-        band_cols=bandshow.band_lights(ctx.band_of, active, len(ctx.pi_bands)),
+        flux=bandshow.onset_flux(ctx.spectrum, bands, o.flux_floor_db),
+        flux_times=ctx.spectrum.times,
+        band_cols=bandshow.band_lights(ctx.band_of, active, len(bands)),
         keep_rows=overlay.window)
     if not overlay.window.any():
         return levels
@@ -200,12 +220,12 @@ def _b_bands(ctx, opts, name):
         dark_mel = strategies.dark_frames(f.mel_db, f.mel_times, o.drop_db, quiet_db=o.quiet_db,
                                           momentary_s=max(0.3, bp))
         dark = np.interp(ctx.spectrum.times, f.mel_times, dark_mel.astype(float)) > 0.5
-    levels, overlay = bandshow.band_levels(ctx.spectrum, ctx.pi_bands, ctx.band_of,
+    levels, overlay = bandshow.band_levels(ctx.spectrum, _bands(ctx, o, name), ctx.band_of,
                                            ctx.layout.active, f.beat_times, ctx.rows,
                                            ctx.sample_rate, ctx.layout.channels, ctx.timing_ms, o,
                                            dark_frames=dark, note_times=_notes(f)[0],
                                            note_pitch=_notes(f)[1], steps=_steps(ctx))
-    ctx.extra[name] = overlay.extra()
+    ctx.extra[name] = {**ctx.extra.get(name, {}), **overlay.extra()}
     return levels
 
 
@@ -411,8 +431,12 @@ def kind_label(spec: dict) -> str:
     if base == "beat_chase" and spec.get("pattern", "chase") != "chase":
         parts[0] = {"vu": "VU meter", "ab": "A/B", "all": "all-pulse",
                     "sparse": "sparse"}.get(spec["pattern"], spec["pattern"])
+    if spec.get("band_range") == "song":
+        parts.append("song bands")
     if spec.get("zoom"):
         parts.append("zoom")
+    if spec.get("zoom") and spec.get("zoom_bassless_db"):
+        parts.append("voices")
     if spec.get("sweep_runs") or base == "onset_runs":
         style = "fill" if base == "onset_runs" else spec.get("sweep_style", "walk")
         parts.append({"fill": "fill sweeps", "pitch": "pitch sweeps"}.get(style, "sweeps"))

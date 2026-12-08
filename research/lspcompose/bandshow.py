@@ -38,11 +38,15 @@ class BandOptions:
     min_off_beats: float = 0.25     # ...and off at least a quarter beat (never below the relays')
     drop_db: Optional[float] = None  # cut to dark on sudden drops, as the hit patterns do
     quiet_db: float = 35.0
+    band_range: str = "pi"          # "pi": the Pi's bands; "song": the same number of bands
+                                    # over this song's own range (spectrum.song_range)
     zoom: bool = False              # spread narrow stretches across every light
     zoom_bands: int = 2             # "narrow" = the notes sit in this many of the Pi's bands
     zoom_margin: float = 1.0        # ...and the other bands are this many std quieter
     zoom_seconds: float = 2.0       # shortest zoomed stretch
     zoom_lowest_hz: float = 200.0   # don't zoom bass-only stretches
+    zoom_bassless_db: float = 0.0   # also zoom where the bass drops out (lowest band this many
+                                    # dB under the loudest): lights follow the voices (0 = off)
     follow_db: float = 3.0          # zoom: also light bands whose loudest note is this close (dB)
     follow_smooth: float = 0.12     # zoom: smooth each band's loudest note over this long (s)
     sweep_runs: bool = False        # light detected scale runs across the display
@@ -63,6 +67,7 @@ class BandOptions:
 
 # The option names zoom_overlay reads (OnsetOptions carries the same ones)
 OVERLAY_KEYS = ("zoom", "zoom_bands", "zoom_margin", "zoom_seconds", "zoom_lowest_hz",
+                "zoom_bassless_db",
                 "follow_db", "follow_smooth", "sweep_runs", "sweep_style", "zoom_hold_beats",
                 "zoom_dark_beats", "quiet_db",
                 "min_on", "min_off")
@@ -72,7 +77,8 @@ def zoom_options(opts) -> ZoomOptions:
     """ZoomOptions from a BandOptions/OnsetOptions-like object's zoom_* fields."""
     return ZoomOptions(max_bands=int(opts.zoom_bands), margin=float(opts.zoom_margin),
                        min_seconds=float(opts.zoom_seconds), quiet_db=float(opts.quiet_db),
-                       lowest_hz=float(opts.zoom_lowest_hz))
+                       lowest_hz=float(opts.zoom_lowest_hz),
+                       bassless_db=float(opts.zoom_bassless_db))
 
 
 def band_lights(band_of: Sequence[Optional[int]], active: Sequence[int], n_bands: int) -> List[List[int]]:
@@ -396,6 +402,6 @@ def band_levels(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active:
     return out, overlay
 
 
-def onset_flux(spec: Spectrum, bands) -> np.ndarray:
+def onset_flux(spec: Spectrum, bands, floor_db: float = 0.0) -> np.ndarray:
     """Positive spectral flux per Pi band, for onset_bands (``bands = "pi"``)."""
-    return spec.bands_flux(bands)
+    return spec.bands_flux(bands, floor_db=floor_db)

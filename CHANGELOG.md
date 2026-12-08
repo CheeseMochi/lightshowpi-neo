@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     can chase across the pulsing lights or thin out (`repeats = "chase" | "thin"`,
     `repeat_beats`); `bands_calm`, `bands_zoom`, `onset_pi`, `onset_pi_zoom` and `onset_runs`
     chase.
+  - Band and hit patterns can use bands over the song's own range (`band_range = "song"`),
+    zoom where the bass drops out so the lights follow the voices (`zoom_bassless_db`), and
+    hit patterns can ignore silent bands' noise (`flux_floor_db`). New patterns
+    `bands_voices` and `onset_pi_voices` use all three, for a cappella songs and quiet solos.
 - **`/api/layout` reports `always_off`**: the `[lightshow] always_off_channels` as 0-based
   show channels. The pattern lab keeps them dark in every build (`bundle.py --dead`
   overrides; `--dead none` for none).

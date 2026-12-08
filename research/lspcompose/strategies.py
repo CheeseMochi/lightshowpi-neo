@@ -202,11 +202,14 @@ class OnsetOptions:
                                        # "pi": the Pi's own FFT bands and channel mapping
     bridge_beats: float = 0.0          # fill OFF gaps up to this many beats (calmer: busy
                                        # bands stay lit instead of blinking on every hit)
+    band_range: str = "pi"             # "pi" bands: "pi" = the Pi's edges; "song" = the same
+                                       # number of bands over this song's own range
     zoom: bool = False                 # "pi" bands: spread narrow stretches over every light
     zoom_bands: int = 2                # (see bandshow.BandOptions)
     zoom_margin: float = 1.0
     zoom_seconds: float = 2.0
     zoom_lowest_hz: float = 200.0
+    zoom_bassless_db: float = 0.0
     follow_db: float = 3.0
     follow_smooth: float = 0.12
     hits: str = "band"                 # "band": each band finds its own hits (the original);
@@ -215,6 +218,9 @@ class OnsetOptions:
     hit_share: float = 0.3             # "song": a band fires if it carries at least this
                                        # share of the hit's strongest band (each band
                                        # judged against its own big hits)
+    flux_floor_db: float = 0.0         # "pi" bands: ignore spectrum more than this far below
+                                       # the song's loud level, so silent bands don't fire
+                                       # on their noise (0 = off)
     quiet_damp: float = 0.0            # quiet moments need bigger hits: a hit's size (share
                                        # of the song's big hits) must reach floor + this much
                                        # at the song's quietest (0 = off)

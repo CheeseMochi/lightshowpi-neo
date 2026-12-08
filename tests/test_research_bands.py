@@ -470,6 +470,8 @@ def test_sweep_style_is_checked():
     ("onset_runs", "hits · FFT bands · dynamic · song hits · quiet limit · fill sweeps · "
                    "start flash · chase repeats"),
     ("bands_zoom", "FFT bands, calm · quiet limit · zoom · sweeps · chase repeats"),
+    ("bands_voices", "FFT bands, calm · quiet limit · song bands · zoom · voices · sweeps · "
+                     "chase repeats"),
     ("vu_meter", "VU meter"),
     ("test_alternate", "test"),
 ])
@@ -713,3 +715,70 @@ def test_quiet_moments_need_bigger_song_hits():
     early = lambda hits: {round(h[0], 4) for h in hits if h[0] < 500 * 0.0116}  # noqa: E731
     assert late(plain) and not late(damped)
     assert early(plain) == early(damped)
+
+
+# ---------------------------------------------------------------------------
+# Quiet a cappella passages: flux floor, zoom when the bass drops out, song bands
+# ---------------------------------------------------------------------------
+
+def _voices_song():
+    """5 s with a 60 Hz bass + mids, then 5 s of three voices (no bass) moving
+    note to note across 200-2000 Hz, then the band again."""
+    t = np.arange(int(SR * 15)) / SR
+    band = ((t < 5) | (t >= 10)).astype(float)
+    voices = np.zeros_like(t)
+    for k, f in enumerate([220, 247, 262, 294, 330, 349, 392, 440, 494, 523]):
+        m = (t >= 5 + k * 0.5) & (t < 5.5 + k * 0.5)
+        voices += m * (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * 3 * f * t)
+                       + 0.3 * np.sin(2 * np.pi * 7 * f * t))
+    audio = (band * (tone(60, 15) + tone(500, 15) + tone(2000, 15)) + 0.3 * voices
+             + 1e-4 * np.random.default_rng(4).standard_normal(t.size)).astype(np.float32)
+    return audio
+
+
+def test_a_silent_band_adds_no_flux_with_the_floor():
+    audio = _voices_song()
+    spec = spectrum.compute(audio, SR)
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    mid = (spec.times > 5.5) & (spec.times < 9.5)            # the bass band is silent here
+    plain = spec.bands_flux(bands)[0, mid].mean()
+    floored = spec.bands_flux(bands, floor_db=45.0)[0, mid].mean()
+    assert plain > 5 and floored < 0.05 * plain
+
+
+def test_zoom_follows_the_voices_when_the_bass_drops_out():
+    audio = _voices_song()
+    spec = spectrum.compute(audio, SR)
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    beats = np.arange(0, 15, 0.5)
+    plain = spectrum.find_zoom_spans(spec, bands, beats, spectrum.ZoomOptions(max_bands=1))
+    voices = spectrum.find_zoom_spans(spec, bands, beats,
+                                      spectrum.ZoomOptions(max_bands=1, bassless_db=30.0))
+    covers = lambda spans: any(s.start <= 6 and s.end >= 9 for s in spans)  # noqa: E731
+    assert not covers(plain) and covers(voices)
+    span = next(s for s in voices if s.start <= 6 and s.end >= 9)
+    assert 150 < span.lo_hz < 260 and span.hi_hz < 2500     # the voices' range, not the bands'
+    assert not any(s.start < 4 for s in voices)               # never while the bass plays
+
+
+def test_song_range_fits_the_notes_in_play():
+    t = np.arange(int(SR * 6)) / SR
+    audio = sum(np.sin(2 * np.pi * f * t) for f in (150, 300, 600, 1200, 2400)).astype(np.float32)
+    audio += 1e-4 * np.random.default_rng(2).standard_normal(t.size).astype(np.float32)
+    spec = spectrum.compute(audio, SR)
+    lo, hi = spectrum.song_range(spec)
+    assert 100 < lo < 170 and 2000 < hi < 3500
+    bands = spectrum.song_bands(spec, 5)
+    assert len(bands) == 5 and bands[0][0] == pytest.approx(lo) and bands[-1][1] == pytest.approx(hi)
+
+
+def test_song_bands_are_used_and_checked():
+    from lspcompose.variants import PatternError, pattern_variant
+    ctx = _ctx(song(descending_scale(4)))
+    pattern_variant("x", {"base": "bands", "band_range": "song"}).build(ctx)
+    edges = ctx.extra["x"]["band_edges_hz"]
+    assert len(edges) == len(ctx.pi_bands) + 1 and edges != [round(ctx.pi_bands[0][0])] + [
+        round(b[1]) for b in ctx.pi_bands]
+    for spec in ({"base": "bands"}, {"base": "onset_bands", "bands": "pi"}):
+        with pytest.raises(PatternError, match="band_range"):
+            pattern_variant("x", {**spec, "band_range": "mine"}).build(ctx)

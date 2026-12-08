@@ -24,10 +24,11 @@
 #                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz, follow_db,
 #                   follow_smooth, sweep_runs, sweep_style ("walk" | "fill" | "pitch"),
 #                   zoom_hold_beats, zoom_dark_beats, dynamic, quiet_damp, repeats,
-#                   repeat_beats
+#                   repeat_beats, band_range ("pi" | "song"), zoom_bassless_db
 #   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
 #                   bridge_beats, flash_starts, hits ("band" | "song"), hit_share,
-#                   quiet_damp, repeats ("off" | "chase" | "thin"), repeat_beats, and with
+#                   quiet_damp, repeats ("off" | "chase" | "thin"), repeat_beats,
+#                   band_range, flux_floor_db, zoom_bassless_db, and with
 #                   bands = "pi" the zoom and sweep options above
 #
 # zoom: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for at
@@ -193,6 +194,35 @@ quiet_damp = 0.5
 repeats = "chase"
 zoom = true
 sweep_runs = true
+
+[patterns.bands_voices]
+title = "Today's show, calm + zoom, song bands + voices"
+description = "'Today's show, calm + zoom' with bands cut to this song's own range (so the top and bottom lights carry music, not hiss or silence), and when the bass and drums drop out (a cappella verses, a solo over bells) the lights follow the voices: one or two lights at a time, moving with the melody."
+base = "bands"
+dynamic = true
+repeats = "chase"
+zoom = true
+sweep_runs = true
+band_range = "song"
+zoom_bassless_db = 30.0
+
+[patterns.onset_pi_voices]
+title = "Hits + zoom, song bands + voices"
+description = "'Hits on the FFT's bands + zoom' with bands cut to this song's own range, silent bands no longer firing on their noise, and the lights following the voices when the bass and drums drop out."
+base = "onset_bands"
+dynamic = true
+drop_db = 10.0
+bands = "pi"
+bridge_beats = 0.25
+hits = "song"
+threshold = 4.0
+quiet_damp = 0.5
+repeats = "chase"
+zoom = true
+sweep_runs = true
+band_range = "song"
+flux_floor_db = 45.0
+zoom_bassless_db = 30.0
 
 [patterns.test_alternate]
 title = "Test pattern"
