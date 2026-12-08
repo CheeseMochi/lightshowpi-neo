@@ -637,7 +637,35 @@ def test_chase_moves_each_pulse_along_the_pulsing_lights_after_two_bars():
     first = slice(0, int(8 * BEAT_ROWS))
     assert np.array_equal(out[first], lv[first])            # as-is for two bars
     lit = [np.flatnonzero(out[int(k * 8)] > 0.5).tolist() for k in range(16, 24)]
-    assert lit == [[4], [5], [6], [5], [4], [5], [6], [5]]   # one light per pulse, bouncing
+    assert lit == [[4], [5], [6], [4], [5], [6], [4], [5]]   # three lights cycle: none keeps the beat
+
+
+def test_four_lights_bounce_end_to_end():
+    lv = _pulses([3, 4, 5, 6], 0, 16)
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5, 6], GRID, "chase", 8)
+    lit = [np.flatnonzero(out[int(k * 8)] > 0.5).tolist() for k in range(16, 22)]
+    assert lit == [[3], [4], [5], [6], [5], [4]]
+
+
+def test_a_lone_light_borrows_only_a_dark_neighbour_and_else_thins():
+    lv = _pulses([4], 0, 16)
+    lv[:, 5] = 1.0                                          # the next light is busy holding a note
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5], GRID, "chase", 8)
+    assert np.array_equal(out[:, 5], lv[:, 5])              # left alone
+    assert out[int(16 * 8), 3] == 1.0 and out[int(17 * 8), 4] == 1.0   # chases with light 3
+    lv[:, 3] = 1.0                                          # both neighbours busy: thin instead
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5], GRID, "chase", 8)
+    assert np.array_equal(out[:, [3, 5]], lv[:, [3, 5]])
+    assert [out[int(k * 8), 4] for k in range(16, 20)] == [1.0, 0.0, 1.0, 0.0]
+
+
+def test_chase_keeps_what_a_shorter_member_does_after_its_chug():
+    lv = _pulses([4, 5], 0, 24)
+    lv[int(12 * BEAT_ROWS):, 5] = 0.0
+    lv[int(12 * BEAT_ROWS):int(16 * BEAT_ROWS), 5] = 1.0    # light 5 stops chugging, holds a note
+    out, _ = repeats.vary_repeats(lv, [4, 5], GRID, "chase", 8)
+    held = slice(int(12 * BEAT_ROWS) + 2, int(16 * BEAT_ROWS))
+    assert out[held, 5].all()
 
 
 def test_a_lone_pulsing_light_chases_with_its_neighbour():
@@ -675,9 +703,11 @@ def test_repeats_option_is_checked():
 def test_quiet_moments_need_bigger_song_hits():
     flux, ft = _flux_with_solo_blips()
     cols = [[0], [1], [2], [3], [4]]
+    flux[:, 50:500:50] += 1.0                                # a busy loud first half
     flux[:, 525::50] *= 0.3                                  # the second half's hits are small
     plain = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.3, 43, 5)
-    need = np.where(np.arange(flux.shape[1]) >= 500, 1.5, 0.15)   # ...and it's quiet there
+    # ...and it's quiet there: the most quiet_damp 0.5 can ask (floor + damp)
+    need = np.where(np.arange(flux.shape[1]) >= 500, 0.65, 0.15)
     damped = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.3, 43, 5, need)
     late = lambda hits: {round(h[0], 4) for h in hits if h[0] >= 500 * 0.0116}  # noqa: E731
     early = lambda hits: {round(h[0], 4) for h in hits if h[0] < 500 * 0.0116}  # noqa: E731

@@ -4,8 +4,9 @@ Variety for steady repetition: a light that keeps pulsing at the same rate
 music but tiring to watch. After ``repeat_beats`` of it, the pulses change:
 
 - "chase": each pulse moves to the next light of the pulsing group, bouncing
-  end to end (a lone pulsing light alternates with its neighbour), so the
-  rhythm stays but travels;
+  end to end (three lights cycle instead: a bounce would leave the middle one
+  on the beat). A lone pulsing light alternates with a dark neighbour, or
+  thins if both neighbours are busy. The rhythm stays but travels;
 - "thin": every other pulse drops, and after as long again three in four,
   so the repetition gets sparser the longer it goes.
 
@@ -117,26 +118,34 @@ def vary_repeats(levels: np.ndarray, order: Sequence[int], beats: np.ndarray, st
     for group in groups:
         lead = max(group, key=lambda r: len(r.pulses))
         cols = sorted({r.column for r in group}, key=order.index)
-        if style == "chase" and len(cols) == 1:          # alternate with the next light along
-            i = order.index(cols[0])
-            cols.append(order[i + 1] if i + 1 < len(order) else order[i - 1])
-            cols.sort(key=order.index)
         settle = lead.start + repeat_beats * beat_rows   # as-is until then
         later = [p for p in lead.pulses if p[0] >= settle]
         if not later:
             continue
         lo, hi = later[0][0], lead.end
-        rows = np.arange(lo, hi)
-        rows = rows[~keep[rows]]
-        out[np.ix_(rows, cols)] = 0.0
-        bounce = cols + cols[-2:0:-1] if len(cols) > 2 else cols
+        mode = style
+        if mode == "chase" and len(cols) == 1:           # alternate with a dark neighbour
+            i = order.index(cols[0])
+            free = [order[j] for j in (i + 1, i - 1) if 0 <= j < len(order)
+                    and (out[lo:hi, order[j]] > 0.5).mean() < 0.1]
+            if free:
+                cols = sorted(cols + free[:1], key=order.index)
+            else:
+                mode = "thin"                            # no neighbour to borrow: thin instead
+        for r in group:                                  # clear each light's own chug only
+            rows = np.arange(max(lo, r.start), r.end)
+            out[rows[~keep[rows]], r.column] = 0.0
+        # three lights cycle (a bounce would give the middle one every other pulse: a beat again)
+        bounce = cols + cols[-2:0:-1] if len(cols) > 3 else cols
         for k, (s, e) in enumerate(later):
             if keep[s:e].any():
                 continue
-            if style == "chase":
+            if mode == "chase":
                 out[s:e, bounce[k % len(bounce)]] = 1.0
             else:                                        # thin: 1 in 2, later 1 in 4
                 late = s >= settle + repeat_beats * beat_rows
                 if k % (4 if late else 2) == 0:
-                    out[np.ix_(np.arange(s, e), cols)] = 1.0
+                    for r in group:
+                        if r.start <= s < r.end:
+                            out[s:e, r.column] = 1.0
     return out, len(groups)

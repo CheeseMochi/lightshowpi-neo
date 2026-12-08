@@ -137,8 +137,8 @@ cover the 33 short runs between hits. The detector also finds runs in most other
 **Steady repetition** (`repeats`, `research/lspcompose/repeats.py`): a light pulsing on
 every 8th note or every beat (a guitar chug, a hi-hat) is true to the music but tiring to
 watch. After `repeat_beats` (8, two bars) of it, `"chase"` moves each pulse to the next of
-the lights pulsing together, bouncing end to end (a lone light alternates with its
-neighbour), so the rhythm stays but travels; `"thin"` drops every other pulse, and after as
+the lights pulsing together, bouncing end to end (three cycle; a lone light alternates with
+a dark neighbour, else thins), so the rhythm stays but travels; `"thin"` drops every other pulse, and after as
 long again three in four. Pulses are matched to the beat grid, so snapping's uneven 8ths
 still count and a held note ends the stretch. Sweeps and zoom are left alone. Hit
 patterns vary the pulses before bridging, which would otherwise fill a chug in solid.
