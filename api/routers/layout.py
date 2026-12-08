@@ -33,6 +33,7 @@ class Layout(BaseModel):
     virtual_sources: List[int]
     outputs: List[LayoutOutput]
     channel_labels: Dict[str, str]
+    always_off: List[int] = []      # 0-based; [lightshow] always_off_channels (1-based there)
     warnings: List[str]
 
 
@@ -55,8 +56,9 @@ def get_layout(config_dir: str = Depends(get_config_dir),
     """
     Show channel ranges as ``[start, end)``: ``physical`` (GPIO), ``led_extend``
     (LED EXTEND/LEDONLY channels) and ``virtual`` (``[hardware]
-    virtual_channels``), each null when empty, plus every output's channels.
-    CSV sequences have ``gpio_len`` columns.
+    virtual_channels``), each null when empty, plus every output's channels
+    and the channels the show keeps dark (``always_off``, 0-based). CSV
+    sequences have ``gpio_len`` columns.
     """
     try:
         return channel_layout(config_dir, _relay_labels())

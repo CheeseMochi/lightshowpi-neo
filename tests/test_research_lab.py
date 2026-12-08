@@ -179,6 +179,18 @@ class TestLayout:
         assert L.mirror_source(7) == 6 and L.mirror_source(8) == 0
         assert L.groups[-1].label == "Virtual channels"
 
+    def test_always_off_from_the_api(self):
+        L = layout_mod.from_api({"gpio_len": 7, "always_off": [1, 9]})
+        assert L.always_off == [1] and L.to_dict()["always_off"] == [1]   # 9: not a channel
+        assert layout_mod.from_api({"gpio_len": 7}).always_off == []     # older Pi API
+
+    def test_builds_keep_always_off_dark_unless_told_otherwise(self):
+        import bundle
+        L = layout_mod.from_api({"gpio_len": 7, "always_off": [1]})
+        assert bundle.dead_channels("", L) == [1]
+        assert bundle.dead_channels("3", L) == [2]
+        assert bundle.dead_channels("none", L) == []
+
     def test_simple(self):
         L = layout_mod.PiLayout.simple(7)
         assert L.base_count == 7 and L.virtual == [] and L.groups[0].channels == list(range(7))

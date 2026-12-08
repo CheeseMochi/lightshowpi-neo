@@ -153,24 +153,43 @@ def test_without_zoom_a_run_only_lights_its_own_bands():
     assert out[run][:, [3, 4, 6]].sum() > 0           # the run is on lights 4, 5 and 7
 
 
-def test_zoom_sweeps_a_descending_run_from_the_top_band_to_the_bottom():
+def test_zoom_sweeps_a_descending_run_from_the_last_light_to_the_first():
     out, spans, times = _render(song(descending_scale(4)), zoom=True)
     assert len(spans) == 1
     run = (times >= spans[0].start) & (times < spans[0].end)
-    _, band_of = spectrum.pi_bands(7, MAPPING)
     centre = []
-    for b in range(5):
-        col = band_of.index(b)
+    for col in range(7):
         lit = out[run, col] > 0.5
-        assert lit.any(), f"band {b} never lit during the run"
+        assert lit.any(), f"light {col + 1} never lit during the run"
         centre.append(times[run][lit].mean())
-    # high bands light first, low bands last
+    # every light is its own step, even lights the FFT gives one band:
+    # the high end lights first, the low end last
     assert all(a > b for a, b in zip(centre, centre[1:])), centre
 
 
-def test_lights_that_share_a_band_stay_together():
-    out, _, _ = _render(song(descending_scale(4)), zoom=True)
-    assert np.array_equal(out[:, 1], out[:, 2]) and np.array_equal(out[:, 4], out[:, 6])
+def test_zoom_skips_always_off_lights_and_follows_the_given_order():
+    audio = song(descending_scale(4))
+    spec = spectrum.compute(audio, SR)
+    bands, band_of = spectrum.pi_bands(7, MAPPING)
+    rows = timing.row_count(audio.size, SR)
+    active = [0, 2, 3, 4, 5, 6]                               # light 2 always off
+    steps = [[c] for c in reversed(active)]                   # sweep order flipped
+    out, overlay = bandshow.band_levels(spec, bands, band_of, active, BEATS, rows, SR, 7,
+                                        opts=bandshow.BandOptions(min_on=0.05, min_off=0.05,
+                                                                  zoom=True), steps=steps)
+    times = timing.row_times(rows, SR)
+    assert out[:, 1].sum() == 0
+    run = (times >= overlay.spans[0].start) & (times < overlay.spans[0].end)
+    centre = [times[run][out[run, c] > 0.5].mean() for c in active]
+    assert all(a < b for a, b in zip(centre, centre[1:])), centre   # now light 1 is the top
+
+
+def test_virtual_columns_in_a_step_light_with_their_light():
+    ov, _, _ = _overlay(RUN_TIMES, RUN_UP, channels=9, steps=[[0, 7], [1], [2], [3, 8], [4]])
+    assert ov.window.any()
+    assert np.array_equal(ov.levels[:, 0], ov.levels[:, 7])
+    assert np.array_equal(ov.levels[:, 3], ov.levels[:, 8])
+    assert ov.levels[:, [5, 6]].sum() == 0                   # in no step: never lit
 
 
 def test_calm_minimums_are_in_beats():
@@ -179,6 +198,24 @@ def test_calm_minimums_are_in_beats():
     for c in range(7):
         for start, end in strategies.safety.runs(out[:, c] > 0.5):
             assert end - start >= min_on or end == out.shape[0]
+
+
+def test_a_zoom_starting_in_a_drop_waits_half_a_beat():
+    audio = song(descending_scale(4))
+    spec = spectrum.compute(audio, SR)
+    bands, band_of = spectrum.pi_bands(7, MAPPING)
+    rows = timing.row_count(audio.size, SR)
+    dark = np.ones(spec.times.size, dtype=bool)
+    opts = bandshow.BandOptions(min_on=0.05, min_off=0.05, zoom=True)
+    lit, ov_lit = bandshow.band_levels(spec, bands, band_of, list(range(7)), BEATS, rows, SR, 7,
+                                       opts=opts)
+    out, ov = bandshow.band_levels(spec, bands, band_of, list(range(7)), BEATS, rows, SR, 7,
+                                   opts=opts, dark_frames=dark)
+    times = timing.row_times(rows, SR)
+    start = ov_lit.spans[0].start
+    first = (times >= start) & (times < start + 0.25)          # half a 0.5 s beat
+    assert lit[first].sum() > 0 and out[first].sum() == 0
+    assert out[(times >= start + 0.25) & (times < ov_lit.spans[0].end)].sum() > 0
 
 
 def test_dark_frames_cut_outside_zoom_but_not_inside():
@@ -279,28 +316,43 @@ RUN_TIMES = np.round(np.arange(5.0, 5.0 + 8 * 0.12, 0.12), 3)    # 8 fast notes 
 RUN_UP = 60.0 + 2 * np.arange(8)                                # C4 up a whole-tone scale
 
 
-def _overlay(note_times, note_pitch, sweep_runs=True, seconds=12.0):
+def _overlay(note_times, note_pitch, sweep_runs=True, seconds=12.0, channels=7, steps=None,
+             style="step"):
     rows = timing.row_count(int(SR * seconds), SR)
     spec = spectrum.compute(full_band(seconds).astype(np.float32), SR)
-    bands, band_of = spectrum.pi_bands(7, MAPPING)
-    opts = bandshow.BandOptions(min_on=0.05, min_off=0.05, sweep_runs=sweep_runs)
-    ov = bandshow.zoom_overlay(spec, bands, band_of, list(range(7)), BEATS, note_times,
-                               note_pitch, rows, SR, 7, 25, opts)
-    return ov, timing.row_times(rows, SR), band_of
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    opts = bandshow.BandOptions(min_on=0.05, min_off=0.05, sweep_runs=sweep_runs,
+                                sweep_style=style)
+    steps = steps or [[c] for c in range(channels)]
+    ov = bandshow.zoom_overlay(spec, bands, steps, BEATS, note_times, note_pitch, rows, SR,
+                               channels, 25, opts)
+    return ov, timing.row_times(rows, SR), steps
 
 
-def test_a_rising_run_sweeps_from_the_lowest_band_to_the_highest():
-    ov, times, band_of = _overlay(RUN_TIMES, RUN_UP)
+def test_a_rising_run_sweeps_from_the_first_light_to_the_last():
+    ov, times, _ = _overlay(RUN_TIMES, RUN_UP)
     assert len(ov.runs) == 1 and ov.window.any()
-    first_lit = [times[ov.levels[:, band_of.index(b)] > 0.5].min() for b in range(5)]
+    first_lit = [times[ov.levels[:, c] > 0.5].min() for c in range(7)]
     assert first_lit == sorted(first_lit) and first_lit[0] < first_lit[-1]
     assert ov.extra()["run_sweeps"] == 1
 
 
 def test_a_falling_run_sweeps_the_other_way():
-    ov, times, band_of = _overlay(RUN_TIMES, RUN_UP[::-1])
-    first_lit = [times[ov.levels[:, band_of.index(b)] > 0.5].min() for b in range(5)]
+    ov, times, _ = _overlay(RUN_TIMES, RUN_UP[::-1])
+    first_lit = [times[ov.levels[:, c] > 0.5].min() for c in range(7)]
     assert first_lit == sorted(first_lit, reverse=True)
+
+
+def test_a_fill_sweep_keeps_each_light_on_until_the_run_ends():
+    ov, times, _ = _overlay(RUN_TIMES, RUN_UP, style="fill")
+    step, _, _ = _overlay(RUN_TIMES, RUN_UP)
+    first_lit = [times[ov.levels[:, c] > 0.5].min() for c in range(7)]
+    assert first_lit == sorted(first_lit) and first_lit[0] < first_lit[-1]
+    for c in range(7):                                       # one switch on per light
+        assert len(strategies.safety.runs(ov.levels[:, c] > 0.5)) == 1
+    last = (times >= RUN_TIMES[-1]) & (times < RUN_TIMES[-1] + 0.05)
+    assert ov.levels[last].min() == 1.0                      # the display is full at the end
+    assert step.levels[last].sum() < ov.levels[last].sum()
 
 
 def test_no_sweeps_unless_asked_or_without_notes():
@@ -336,7 +388,72 @@ def test_sweeps_survive_the_drop_cut_in_hit_patterns():
     times = timing.row_times(ctx.rows, SR)
     in_run = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[-1])
     assert levels[in_run].sum() > 0                          # the sweep shows in the drop
+    first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)
+    assert levels[first].sum() == 0                          # ...after half a beat of dark
     assert levels[(times > 6.6) & (times < seconds)].sum() == 0   # the rest stays cut
     assert ctx.extra["x"]["run_sweeps"] == 1
     plain = pattern_variant("y", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0})
     assert plain.build(ctx)[in_run].sum() == 0               # without the sweep: cut dark
+
+
+def _drop_ctx(back_at=None):
+    """The descending-scale song's ctx with mel loud until 4.9 s, then a 40 dB drop
+    (back at ``back_at`` with a hit there, if given)."""
+    ctx = _ctx(song(descending_scale(4)))
+    mel_times = ctx.spectrum.times
+    mel_db = np.full((64, mel_times.size), -20.0)
+    quiet = mel_times >= 4.9
+    if back_at is not None:
+        quiet &= mel_times < back_at
+    mel_db[:, quiet] = -60.0
+    onsets = np.array([back_at + 0.02]) if back_at is not None else np.array([])
+    ctx.feats = SimpleNamespace(
+        beat_times=BEATS, note_times=RUN_TIMES, note_pitch=RUN_UP, mel_times=mel_times,
+        mel_db=mel_db, energy_times=mel_times, energy_db=np.full(mel_times.size, -20.0),
+        onset_times=onsets)
+    return ctx
+
+
+def test_onset_runs_pattern_fills_on_the_fft_bands_and_shows_in_a_drop():
+    from lspcompose.variants import BY_NAME
+    ctx = _drop_ctx()
+    levels = BY_NAME["onset_runs"].build(ctx)
+    times = timing.row_times(ctx.rows, SR)
+    late = (times >= RUN_TIMES[-1]) & (times < RUN_TIMES[-1] + 0.05)
+    assert levels[late][:, list(range(7))].min() == 1.0      # filled end to end
+    first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)
+    assert levels[first].sum() == 0                          # half a beat of dark first
+    assert ctx.extra["onset_runs"]["run_sweeps"] == 1
+
+
+def test_flash_starts_lights_everything_on_the_first_hit_back():
+    from lspcompose.variants import pattern_variant
+    ctx = _drop_ctx(back_at=9.0)
+    ctx.feats.note_times = ctx.feats.note_pitch = None
+    opts = {"base": "onset_bands", "bands": "pi", "drop_db": 10.0, "dynamic": True}
+    plain = pattern_variant("a", opts).build(ctx)
+    flash = pattern_variant("b", {**opts, "flash_starts": True}).build(ctx)
+    times = timing.row_times(ctx.rows, SR)
+    hit = (times >= 9.03) & (times < 9.2)
+    assert flash[hit].min() == 1.0                           # every light on the hit back
+    assert plain[hit].min() < 1.0
+    assert np.array_equal(flash[times < 8.5], plain[times < 8.5])
+
+
+def test_legacy_onset_runs_base_keeps_its_sweeps_through_the_drop():
+    from lspcompose.variants import pattern_variant
+    ctx = _drop_ctx()
+    ctx.feats.onset_times = np.array([])
+    levels = pattern_variant("old", {"base": "onset_runs", "drop_db": 10.0}).build(ctx)
+    times = timing.row_times(ctx.rows, SR)
+    in_run = (times >= RUN_TIMES[0] + 0.25) & (times < RUN_TIMES[-1])
+    assert levels[in_run].sum() > 0
+    assert levels[(times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)].sum() == 0
+
+
+def test_sweep_style_is_checked():
+    from lspcompose.variants import PatternError, pattern_variant
+    ctx = _ctx(song(descending_scale(4)))
+    with pytest.raises(PatternError, match="sweep_style"):
+        pattern_variant("x", {"base": "onset_bands", "bands": "pi",
+                              "sweep_style": "zigzag"}).build(ctx)

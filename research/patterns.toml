@@ -11,7 +11,8 @@
 #   fft_safe        on_above, off_below            (hysteresis thresholds 0..1)
 #   onset_bands     threshold, floor, window, snap, max_per_beat, quiet_db, hold_beats,
 #                   dynamic, drop_db, drop_sustain, drop_window, scheduler, overflow
-#   onset_runs      the onset_bands options (dynamic + drop cut always on) plus sweeps
+#   onset_runs      the onset_bands options (dynamic + drop cut always on) plus sweeps on
+#                   the even mel split (the onset_runs pattern now uses onset_bands instead)
 #   stems           drop_db                        (needs Demucs on the Mac)
 #   beat_chase      min_step, gap_fraction, quiet_db, max_lit, beats_per_bar,
 #                   accent_level, bounce, pattern (chase|vu|ab|all|sparse), seed,
@@ -21,14 +22,20 @@
 #   bands           the Pi's FFT bands and mapping, calmer: on_above, off_below, sd_low,
 #                   sd_high, min_on_beats, min_off_beats, drop_db, quiet_db, zoom,
 #                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz, follow_db,
-#                   follow_smooth, sweep_runs, zoom_hold_beats
+#                   follow_smooth, sweep_runs, sweep_style ("step" | "fill"), zoom_hold_beats,
+#                   zoom_dark_beats
 #   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
-#                   bridge_beats, and with bands = "pi" the zoom and sweep options above
+#                   bridge_beats, flash_starts, and with bands = "pi" the zoom and sweep
+#                   options above
 #
 # zoom: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for at
 # least zoom_seconds, that range is spread over every light and the lights follow the
 # loudest note. sweep_runs: each fast scale run the note tracker finds (often in the short
-# breaks between hits) lights one band per note, end to end. Neither is cut dark as a drop.
+# breaks between hits) lights one light per note, end to end (sweep_style = "fill": lights
+# stay on as the run passes). Both cross only the lights that are on in the show (the
+# layout's always_off_channels stay dark), in --order if given. Neither is cut dark as a
+# drop, but one that starts in a drop waits zoom_dark_beats first. flash_starts: the first
+# hit after a drop flashes every light.
 #
 # Every pattern also takes min_on / min_off (seconds) to override the relay preset.
 #
@@ -82,9 +89,15 @@ floor = 0.08
 
 [patterns.onset_runs]
 title = "Hits + scale sweeps + starts"
-description = "Dynamic hits per band and the drop cut, plus: fast rising or falling scale runs light the display from one end to the other with the notes, and when the music crashes back in after a stop every light flashes on that hit."
-base = "onset_runs"
+description = "Hits on the FFT's bands and the drop cut, plus: fast rising or falling scale runs fill the display from one end to the other with the notes (each light comes on once as the run passes it), and when the music crashes back in after a stop every light flashes on that hit."
+base = "onset_bands"
+dynamic = true
 drop_db = 10.0
+bands = "pi"
+bridge_beats = 0.25
+sweep_runs = true
+sweep_style = "fill"
+flash_starts = true
 
 [patterns.stems]
 title = "Instrument per light"

@@ -209,8 +209,11 @@ class OnsetOptions:
     zoom_lowest_hz: float = 200.0
     follow_db: float = 3.0
     follow_smooth: float = 0.12
-    sweep_runs: bool = False           # "pi" bands: light scale runs one band per note
+    sweep_runs: bool = False           # "pi" bands: light scale runs one light per note
+    sweep_style: str = "step"          # "step" (one light per note) or "fill" (end to end)
+    flash_starts: bool = False         # after a drop, flash every light on the first hit back
     zoom_hold_beats: float = 0.5
+    zoom_dark_beats: float = 0.5
 
 
 RELAY_PRESETS = {
@@ -394,6 +397,13 @@ def cut(levels: np.ndarray, dark: np.ndarray, min_on_rows: int,
     return out
 
 
+def drop_dark_rows(mel_db, mel_times, times, opts: "OnsetOptions", beat_period: float) -> np.ndarray:
+    """Rows the drop cut darkens (near-silence and sudden sustained drops), for onset_bands."""
+    dark = dark_frames(mel_db, mel_times, opts.drop_db, opts.drop_sustain, opts.drop_window,
+                       opts.quiet_db, momentary_s=max(0.3, beat_period))
+    return np.interp(times, mel_times, dark.astype(float)) > 0.5
+
+
 def bridge_gaps(levels: np.ndarray, max_gap_rows: int) -> np.ndarray:
     """Fill OFF gaps of at most ``max_gap_rows`` between two ON runs, per column."""
     out = np.array(levels, dtype=float)
@@ -538,9 +548,7 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
     if opts.drop_db is None:
         return out
     # Track drops immediately: near-silence and sudden sustained drops go dark
-    dark = dark_frames(mel_db, mel_times, opts.drop_db, opts.drop_sustain, opts.drop_window,
-                       opts.quiet_db, momentary_s=max(0.3, beat_period))
-    dark_rows = np.interp(times, mel_times, dark.astype(float)) > 0.5
+    dark_rows = drop_dark_rows(mel_db, mel_times, times, opts, beat_period)
     if keep_rows is not None:
         dark_rows &= ~np.asarray(keep_rows, dtype=bool)
     return cut(out, dark_rows, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
@@ -727,19 +735,43 @@ def onset_runs(feats, rows: int, sample_rate: int, layout: Layout, timing_ms: in
 
     dark = dark_frames(feats.mel_db, feats.mel_times, drop_db, opts.drop_sustain, opts.drop_window,
                        opts.quiet_db, momentary_s=max(0.3, beat_period))
-    onsets = np.asarray(feats.onset_times, dtype=float)
-    flash = max(opts.min_on, 0.5 * beat_period)
-    for start, end in safety.runs(dark):
-        if end >= dark.size:
-            continue
-        back = feats.mel_times[end]
-        after = onsets[(onsets >= back - 0.1) & (onsets <= back + 0.4)]
-        if after.size:
-            t0 = float(after[0])
-            out[np.ix_((times >= t0 - 1e-9) & (times < t0 + flash), layout.active)] = 1.0
+    out[start_flashes(dark, feats.mel_times, feats.onset_times, times,
+                      max(opts.min_on, 0.5 * beat_period))[:, None]
+        & np.isin(np.arange(out.shape[1]), layout.active)[None, :]] = 1.0
 
     out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
     dark_rows = np.interp(times, feats.mel_times, dark.astype(float)) > 0.5
-    out = cut(out, dark_rows, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
+    # Sweeps show through the cut (a run often follows a hit's drop), after
+    # half a beat of dark so the drop still reads
+    swept = np.zeros(rows, dtype=bool)
+    for run in runs_found:
+        swept |= (times >= run.start - 1e-9) & (times < run.end + hold)
+    delay = seconds_to_rows(opts.zoom_dark_beats * beat_period, sample_rate, timing_ms)
+    for start, end in safety.runs(swept):
+        if dark_rows[start] or (start > 0 and dark_rows[start - 1]):
+            swept[start:min(end, start + delay)] = False
+    out = cut(out, dark_rows & ~swept, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
               seconds_to_rows(opts.min_off, sample_rate, timing_ms))
     return out, len(runs_found)
+
+
+def start_flashes(dark: np.ndarray, mel_times, onset_times, times: np.ndarray,
+                  flash: float) -> np.ndarray:
+    """
+    Rows to flash every light: the first hit as the music comes back after each
+    drop cut (``dark``, per mel frame), for ``flash`` seconds. Starts as dramatic
+    as the stops.
+    """
+    rows = np.zeros(times.size, dtype=bool)
+    if onset_times is None:
+        return rows
+    onsets = np.asarray(onset_times, dtype=float)
+    for start, end in safety.runs(np.asarray(dark, dtype=bool)):
+        if end >= len(dark):
+            continue
+        back = mel_times[end]
+        after = onsets[(onsets >= back - 0.1) & (onsets <= back + 0.4)]
+        if after.size:
+            t0 = float(after[0])
+            rows |= (times >= t0 - 1e-9) & (times < t0 + flash)
+    return rows
