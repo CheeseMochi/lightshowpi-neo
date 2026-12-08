@@ -21,7 +21,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from . import safety, strategies
+from . import repeats as repeats_mod, safety, strategies
 from .spectrum import Spectrum, ZoomOptions, ZoomSpan, find_zoom_spans
 from .timing import row_times, seconds_to_rows
 
@@ -52,8 +52,12 @@ class BandOptions:
                                     # is its place in the run's pitch range
     zoom_hold_beats: float = 0.5    # zoom and sweeps: each light stays on at least this long
     zoom_dark_beats: float = 0.5    # a zoom or sweep starting in a drop stays dark this long first
+    repeats: str = "off"            # steady pulsing (a chug) after repeat_beats: "chase"
+                                    # moves each pulse along the pulsing lights, "thin"
+                                    # drops off-beats then every other beat (repeats.py)
+    repeat_beats: float = 8.0
     dynamic: bool = False           # quiet moments light fewer bands (see quiet_damp)
-    quiet_damp: float = 0.5         # dynamic: at the song's quietest, each band's 0..1 level
+    quiet_damp: float = 0.3         # dynamic: at the song's quietest, each band's 0..1 level
                                     # is lowered by this much (none at its loudest)
 
 
@@ -379,6 +383,13 @@ def band_levels(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active:
                                      opts.min_off_beats, period)
     out = safety.apply(out, seconds_to_rows(min_on, sample_rate, timing_ms),
                        seconds_to_rows(min_off, sample_rate, timing_ms))
+    if opts.repeats != "off":
+        order = [s[0] for s in (steps if steps is not None else [[c] for c in active]) if s]
+        beat_rows = np.asarray(beat_times, dtype=float) / (timing_ms / 1000.0)
+        out, _ = repeats_mod.vary_repeats(out, order, beat_rows, opts.repeats,
+                                          opts.repeat_beats, keep=overlay.window)
+        out = safety.apply(out, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
+                           seconds_to_rows(opts.min_off, sample_rate, timing_ms))
     if dark_rows is not None:
         out = strategies.cut(out, dark_rows & ~overlay.window, seconds_to_rows(min_on, sample_rate, timing_ms),
                              seconds_to_rows(min_off, sample_rate, timing_ms))

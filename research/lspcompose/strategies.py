@@ -215,6 +215,13 @@ class OnsetOptions:
     hit_share: float = 0.3             # "song": a band fires if it carries at least this
                                        # share of the hit's strongest band (each band
                                        # judged against its own big hits)
+    quiet_damp: float = 0.0            # quiet moments need bigger hits: a hit's size (share
+                                       # of the song's big hits) must reach floor + this much
+                                       # at the song's quietest (0 = off)
+    repeats: str = "off"               # steady pulsing (a chug) after repeat_beats: "chase"
+                                       # moves each pulse along the pulsing lights, "thin"
+                                       # drops off-beats then every other beat (repeats.py)
+    repeat_beats: float = 8.0
     sweep_runs: bool = False           # "pi" bands: walk scale runs across the lights
     sweep_style: str = "walk"          # "walk", "fill" or "pitch" (see bandshow.BandOptions)
     flash_starts: bool = False         # after a drop, flash every light on the first hit back
@@ -410,9 +417,22 @@ def drop_dark_rows(mel_db, mel_times, times, opts: "OnsetOptions", beat_period: 
     return np.interp(times, mel_times, dark.astype(float)) > 0.5
 
 
+def moment_level(times, energy_times, energy_db, loud_db: float, rank) -> np.ndarray:
+    """
+    0..1 at ``times``: how loud that moment is for the song, half its rank in
+    the song and half how close it is to the song's loud level (within 12 dB),
+    as the dynamic cap judges it. All 1 without loudness.
+    """
+    times = np.asarray(times, dtype=float)
+    if rank is None or np.size(energy_db) == 0:
+        return np.ones(times.size)
+    db_level = np.clip((np.interp(times, energy_times, energy_db) - (loud_db - 12.0)) / 12.0, 0, 1)
+    return 0.5 * np.interp(times, energy_times, rank) + 0.5 * db_level
+
+
 def song_hits(flux: np.ndarray, flux_times: np.ndarray, band_cols: List[List[int]],
               threshold: float, floor: float, share: float, width: int,
-              min_gap: int) -> list:
+              min_gap: int, need: Optional[np.ndarray] = None) -> list:
     """
     Hits found on the whole song, then shared out to the bands that carry them.
 
@@ -422,7 +442,9 @@ def song_hits(flux: np.ndarray, flux_times: np.ndarray, band_cols: List[List[int
     percentile, ``min_gap`` frames apart) are the hits. At each, every band
     with lights carrying at least ``share`` of the strongest band's (scaled)
     flux fires, so lights fire together on real hits instead of each band
-    blipping on its own. Returns (time, strength, channel) tuples.
+    blipping on its own. ``need`` (per frame, optional) replaces ``floor``: a
+    hit must reach that share of the song's big hits (quiet_damp). Returns
+    (time, strength, channel) tuples.
     """
     used = [b for b, cols in enumerate(band_cols) if cols]
     if not used or flux.shape[1] < 3:
@@ -432,7 +454,9 @@ def song_hits(flux: np.ndarray, flux_times: np.ndarray, band_cols: List[List[int
     med = _moving_median(total, width)
     mad = _moving_median(np.abs(total - med), width) + 1e-6
     score = (total - med) / mad
-    peaks = np.flatnonzero((score > threshold) & (total >= floor * np.percentile(total, 99))
+    big = np.percentile(total, 99)
+    big_enough = total >= (floor if need is None else need) * big
+    peaks = np.flatnonzero((score > threshold) & big_enough
                            & (score >= np.roll(score, 1)) & (score >= np.roll(score, -1)))
     hits, last = [], -min_gap
     for t in peaks:
@@ -522,10 +546,15 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
 
     hits = []   # (time, strength, channel)
     # strongest band's 99th percentile: robust to hits being a tiny share of frames
-    floor = opts.floor * float(np.percentile(flux, 99, axis=1).max()) if flux.size else 0.0
+    big = float(np.percentile(flux, 99, axis=1).max()) if flux.size else 0.0
+    floor = opts.floor * big
+    # quiet_damp: the floor rises as the moment gets quieter (1 - loudness level)
+    need = opts.floor + opts.quiet_damp * (1.0 - moment_level(flux_times, energy_times, energy_db,
+                                                               loud_db, rank))
     if opts.hits == "song":
         hits = song_hits(flux, flux_times, band_cols, opts.threshold, opts.floor,
-                         opts.hit_share, width, min_gap)
+                         opts.hit_share, width, min_gap,
+                         need if opts.quiet_damp > 0 else None)
         band_cols = []                         # skip the per-band search below
     for band, channels in enumerate(band_cols):
         if not channels:
@@ -535,7 +564,8 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
         mad = _moving_median(np.abs(f - med), width) + 1e-6
         score = (f - med) / mad
         last = -min_gap
-        for t in np.flatnonzero((score > opts.threshold) & (f >= floor)
+        big_enough = (f >= floor) if opts.quiet_damp <= 0 else (f >= need * big)
+        for t in np.flatnonzero((score > opts.threshold) & big_enough
                                 & (score >= np.roll(score, 1)) & (score >= np.roll(score, -1))):
             if t - last < min_gap:
                 continue
@@ -589,6 +619,12 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
             r0 = int(np.searchsorted(times, t - 1e-9))
             out[r0:r0 + hold_rows, channel] = 1.0
     out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
+    if opts.repeats != "off":
+        # before bridging: a chug bridged solid is as static as one blinking
+        from .repeats import vary_repeats
+        out, _ = vary_repeats(out, active, beats / (timing_ms / 1000.0), opts.repeats,
+                              opts.repeat_beats, keep=keep_rows)
+        out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
     if opts.bridge_beats > 0:
         out = bridge_gaps(out, seconds_to_rows(opts.bridge_beats * beat_period, sample_rate,
                                                timing_ms))

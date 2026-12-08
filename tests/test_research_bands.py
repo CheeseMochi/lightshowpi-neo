@@ -14,7 +14,7 @@ import pytest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "research"))
 
-from lspcompose import bandshow, spectrum, strategies, timing  # noqa: E402
+from lspcompose import bandshow, repeats, spectrum, strategies, timing  # noqa: E402
 from lspcompose.strategies import Layout, OnsetOptions  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -466,9 +466,10 @@ def test_sweep_style_is_checked():
 @pytest.mark.parametrize("name, kind", [
     ("fft", "FFT"),
     ("onset_dynamic", "hits · mel bands · dynamic"),
-    ("onset_pi", "hits · FFT bands · dynamic · song hits"),
-    ("onset_runs", "hits · FFT bands · dynamic · song hits · fill sweeps · start flash"),
-    ("bands_zoom", "FFT bands, calm · quiet limit · zoom · sweeps"),
+    ("onset_pi", "hits · FFT bands · dynamic · song hits · quiet limit · chase repeats"),
+    ("onset_runs", "hits · FFT bands · dynamic · song hits · quiet limit · fill sweeps · "
+                   "start flash · chase repeats"),
+    ("bands_zoom", "FFT bands, calm · quiet limit · zoom · sweeps · chase repeats"),
     ("vu_meter", "VU meter"),
     ("test_alternate", "test"),
 ])
@@ -583,7 +584,7 @@ def test_dynamic_bands_stop_a_faint_band_blipping_in_a_quiet_passage():
     def lit(dynamic):
         out, _ = bandshow.band_levels(spec, bands, band_of, list(range(7)), beats, rows, SR, 7,
                                       opts=bandshow.BandOptions(min_on=0.05, min_off=0.05,
-                                                                dynamic=dynamic))
+                                                                dynamic=dynamic, quiet_damp=0.5))
         return out.sum(axis=1)
 
     plain, damped = lit(False), lit(True)
@@ -592,3 +593,93 @@ def test_dynamic_bands_stop_a_faint_band_blipping_in_a_quiet_passage():
     assert plain[mid].sum() > 0                              # the blips the FFT look shows
     assert damped[mid].sum() < 0.5 * plain[mid].sum()
     assert damped[edge].mean() >= 0.8 * plain[edge].mean()   # loud parts barely change
+
+
+# ---------------------------------------------------------------------------
+# Steady repetition (repeats.py) and the hit patterns' quiet limit
+# ---------------------------------------------------------------------------
+
+BEAT_ROWS = 16.0                                   # a 0.4 s beat at 25 ms rows
+GRID = np.arange(0, 40) * BEAT_ROWS                 # 40 beats
+
+
+def _pulses(cols, beats_from, beats_to, per_beat=2, rows=40 * 16, length=4, base=None):
+    """0/1 levels with each column in ``cols`` pulsing ``per_beat`` times a beat."""
+    out = np.zeros((rows, 7)) if base is None else base
+    step = BEAT_ROWS / per_beat
+    for k in range(int(beats_from * per_beat), int(beats_to * per_beat)):
+        r = int(round(k * step))
+        out[r:r + length, cols] = 1.0
+    return out
+
+
+def test_a_steady_8th_chug_is_found_and_a_held_note_ends_it():
+    lv = _pulses([4], 0, 12)
+    lv[int(12 * BEAT_ROWS):int(16 * BEAT_ROWS), 4] = 1.0     # then a held note
+    found = repeats.find_repeats(lv, [4], GRID, min_beats=8)
+    assert len(found) == 1 and len(found[0].pulses) == 24
+    assert found[0].end <= int(12 * BEAT_ROWS)
+
+
+def test_uneven_8ths_from_beat_snapping_still_count_but_short_runs_do_not():
+    lv = np.zeros((40 * 16, 7))
+    for k in range(24):                                      # 12 beats, off-beats 2 rows late
+        r = int(k * 8 + (2 if k % 2 else 0))
+        lv[r:r + 4, 3] = 1.0
+    assert len(repeats.find_repeats(lv, [3], GRID, min_beats=8)) == 1
+    assert repeats.find_repeats(_pulses([3], 0, 6), [3], GRID, min_beats=8) == []
+
+
+def test_chase_moves_each_pulse_along_the_pulsing_lights_after_two_bars():
+    lv = _pulses([4, 5, 6], 0, 16)
+    out, n = repeats.vary_repeats(lv, [0, 2, 3, 4, 5, 6], GRID, "chase", 8)
+    assert n == 1
+    first = slice(0, int(8 * BEAT_ROWS))
+    assert np.array_equal(out[first], lv[first])            # as-is for two bars
+    lit = [np.flatnonzero(out[int(k * 8)] > 0.5).tolist() for k in range(16, 24)]
+    assert lit == [[4], [5], [6], [5], [4], [5], [6], [5]]   # one light per pulse, bouncing
+
+
+def test_a_lone_pulsing_light_chases_with_its_neighbour():
+    lv = _pulses([0], 0, 16, per_beat=1)
+    out, _ = repeats.vary_repeats(lv, [0, 2, 3], GRID, "chase", 8)
+    lit = [np.flatnonzero(out[int(k * BEAT_ROWS)] > 0.5).tolist() for k in range(8, 12)]
+    assert lit == [[0], [2], [0], [2]]                      # light 2 is always off: skipped
+
+
+def test_thin_drops_every_other_pulse_then_three_in_four():
+    lv = _pulses([4], 0, 32, per_beat=1)
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5], GRID, "thin", 8)
+    on = [bool(out[int(k * BEAT_ROWS), 4]) for k in range(32)]
+    assert all(on[:8])
+    assert on[8:16] == [True, False] * 4
+    assert on[16:24] == [True, False, False, False] * 2
+
+
+def test_repeats_leave_kept_rows_and_off_alone():
+    lv = _pulses([4, 5], 0, 16)
+    keep = np.zeros(lv.shape[0], dtype=bool)
+    keep[int(8 * BEAT_ROWS):] = True                          # a sweep owns the rest
+    assert np.array_equal(repeats.vary_repeats(lv, [4, 5], GRID, "chase", 8, keep=keep)[0], lv)
+    assert np.array_equal(repeats.vary_repeats(lv, [4, 5], GRID, "off", 8)[0], lv)
+
+
+def test_repeats_option_is_checked():
+    from lspcompose.variants import PatternError, pattern_variant
+    ctx = _ctx(song(descending_scale(4)))
+    for base in ("bands", "onset_bands"):
+        with pytest.raises(PatternError, match="repeats"):
+            pattern_variant("x", {"base": base, "repeats": "shuffle"}).build(ctx)
+
+
+def test_quiet_moments_need_bigger_song_hits():
+    flux, ft = _flux_with_solo_blips()
+    cols = [[0], [1], [2], [3], [4]]
+    flux[:, 525::50] *= 0.3                                  # the second half's hits are small
+    plain = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.3, 43, 5)
+    need = np.where(np.arange(flux.shape[1]) >= 500, 1.5, 0.15)   # ...and it's quiet there
+    damped = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.3, 43, 5, need)
+    late = lambda hits: {round(h[0], 4) for h in hits if h[0] >= 500 * 0.0116}  # noqa: E731
+    early = lambda hits: {round(h[0], 4) for h in hits if h[0] < 500 * 0.0116}  # noqa: E731
+    assert late(plain) and not late(damped)
+    assert early(plain) == early(damped)

@@ -19,6 +19,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from . import bandshow, strategies
+from . import repeats as repeats_mod
 from .bandshow import BandOptions
 from .strategies import ChaseOptions, Layout, OnsetOptions
 
@@ -134,6 +135,8 @@ def _b_onset(ctx, opts, name):
         raise PatternError(f"{name}: sweep_style must be one of {', '.join(bandshow.SWEEP_STYLES)}")
     if o.hits not in ("band", "song"):
         raise PatternError(f"{name}: hits must be \"band\" or \"song\"")
+    if o.repeats not in repeats_mod.STYLES:
+        raise PatternError(f"{name}: repeats must be one of {', '.join(repeats_mod.STYLES)}")
     levels = _onset_levels(ctx, o, name)
     if o.flash_starts and o.drop_db is not None:
         bp = bandshow.beat_period_of(f.beat_times)
@@ -188,6 +191,8 @@ def _b_bands(ctx, opts, name):
     o = _band_options(ctx, opts)
     if o.sweep_style not in bandshow.SWEEP_STYLES:
         raise PatternError(f"{name}: sweep_style must be one of {', '.join(bandshow.SWEEP_STYLES)}")
+    if o.repeats not in repeats_mod.STYLES:
+        raise PatternError(f"{name}: repeats must be one of {', '.join(repeats_mod.STYLES)}")
     f = ctx.feats
     dark = None
     if o.drop_db is not None:
@@ -401,7 +406,7 @@ def kind_label(spec: dict) -> str:
             parts.append("dynamic")
         if spec.get("hits") == "song":
             parts.append("song hits")
-    if base == "bands" and spec.get("dynamic"):
+    if (base == "bands" and spec.get("dynamic")) or spec.get("quiet_damp"):
         parts.append("quiet limit")
     if base == "beat_chase" and spec.get("pattern", "chase") != "chase":
         parts[0] = {"vu": "VU meter", "ab": "A/B", "all": "all-pulse",
@@ -413,6 +418,8 @@ def kind_label(spec: dict) -> str:
         parts.append({"fill": "fill sweeps", "pitch": "pitch sweeps"}.get(style, "sweeps"))
     if spec.get("flash_starts") or base == "onset_runs":
         parts.append("start flash")
+    if spec.get("repeats", "off") != "off":
+        parts.append(f"{spec['repeats']} repeats")
     return " · ".join(parts)
 
 

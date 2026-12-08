@@ -458,7 +458,7 @@ class TestLabServer:
         assert s["bases"]["onset_bands"]["defaults"]["hold_beats"] == 0.5
         kinds = {p["name"]: p["kind"] for p in s["patterns"]}
         assert kinds["onset_dynamic"] == "hits · mel bands · dynamic"
-        assert kinds["onset_pi_zoom"] == "hits · FFT bands · dynamic · song hits · zoom · sweeps"
+        assert kinds["onset_pi_zoom"] == "hits · FFT bands · dynamic · song hits · quiet limit · zoom · sweeps · chase repeats"
         assert s["pi"] == {"url": "http://pi.test:8000", "logged_in": False}
 
     def test_compare_preview_reloads_after_a_rebuild(self):

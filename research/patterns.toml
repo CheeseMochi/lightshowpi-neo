@@ -23,9 +23,11 @@
 #                   sd_high, min_on_beats, min_off_beats, drop_db, quiet_db, zoom,
 #                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz, follow_db,
 #                   follow_smooth, sweep_runs, sweep_style ("walk" | "fill" | "pitch"),
-#                   zoom_hold_beats, zoom_dark_beats, dynamic, quiet_damp
+#                   zoom_hold_beats, zoom_dark_beats, dynamic, quiet_damp, repeats,
+#                   repeat_beats
 #   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
-#                   bridge_beats, flash_starts, hits ("band" | "song"), hit_share, and with
+#                   bridge_beats, flash_starts, hits ("band" | "song"), hit_share,
+#                   quiet_damp, repeats ("off" | "chase" | "thin"), repeat_beats, and with
 #                   bands = "pi" the zoom and sweep options above
 #
 # zoom: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for at
@@ -37,6 +39,12 @@
 # layout's always_off_channels stay dark), in --order if given. Neither is cut dark as a
 # drop, but one that starts in a drop waits zoom_dark_beats first. flash_starts: the first
 # hit after a drop flashes every light.
+#
+# repeats: a light pulsing steadily on the 8ths or the beat (a guitar chug, a hi-hat) for
+# repeat_beats (8 = two bars) changes: "chase" moves each pulse along the pulsing lights
+# (a lone one alternates with its neighbour); "thin" drops every other pulse, later three
+# in four. quiet_damp: quiet passages need bigger hits (hit patterns) or light fewer
+# bands (band patterns).
 #
 # Every pattern also takes min_on / min_off (seconds) to override the relay preset.
 #
@@ -98,6 +106,8 @@ bands = "pi"
 bridge_beats = 0.25
 hits = "song"
 threshold = 4.0
+quiet_damp = 0.5
+repeats = "chase"
 sweep_runs = true
 sweep_style = "fill"
 flash_starts = true
@@ -145,12 +155,14 @@ title = "Today's show, calm"
 description = "The FFT show's own bands and channel mapping, so the lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat, and quiet passages light fewer bands. Far less blinking."
 base = "bands"
 dynamic = true
+repeats = "chase"
 
 [patterns.bands_zoom]
 title = "Today's show, calm + zoom"
 description = "The calm FFT look, plus runs that travel: when the music narrows to one or two bands (a piano solo) that range is spread over every light and the lights follow the loudest note, and each fast scale run (often between hits) walks across the lights, one light up when the note rises and one down when it falls."
 base = "bands"
 dynamic = true
+repeats = "chase"
 zoom = true
 sweep_runs = true
 
@@ -164,6 +176,8 @@ bands = "pi"
 bridge_beats = 0.25
 hits = "song"
 threshold = 4.0
+quiet_damp = 0.5
+repeats = "chase"
 
 [patterns.onset_pi_zoom]
 title = "Hits on the FFT's bands + zoom"
@@ -175,6 +189,8 @@ bands = "pi"
 bridge_beats = 0.25
 hits = "song"
 threshold = 4.0
+quiet_damp = 0.5
+repeats = "chase"
 zoom = true
 sweep_runs = true
 
