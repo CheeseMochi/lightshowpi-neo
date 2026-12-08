@@ -54,11 +54,20 @@ repeat_songs = 0
 # the relay match, so the toggle works however the show was started.
 AUDIO_STATE_KEY = 'audio_on'
 
+# config/state.cfg key holding repeat mode ("1"/"0"), shared with the API the
+# same way. The state file is the truth: this process mirrors it into
+# ``repeat_mode`` every loop, so a web UI toggle runs the repeat loop here and
+# a physical toggle (or the max-iterations cutoff) shows up in the web UI.
+REPEAT_STATE_KEY = 'repeat_mode'
+
 # gpiozero runs button callbacks on its own thread while the main loop syncs
 # the relay from the state file: switching the relay and publishing (or
 # reading and applying) the state happen under this lock so neither undoes
 # the other half-way
 _outlet_lock = threading.RLock()
+# Same for repeat mode: a button callback's read-flip-write and the main
+# loop's read-apply never interleave
+_repeat_lock = threading.RLock()
 
 # Main loop timing (seconds): the relay follows the state file within
 # LOOP_INTERVAL; repeat mode checks for the next song every REPEAT_INTERVAL
@@ -307,6 +316,8 @@ def doCleanup(exit_code: int = 0):
         outlet.off()
         _publish_audio(False)
         outlet.close()
+    # Repeat mode's loop dies with this process
+    _publish_repeat(False)
     if repeat_button is not None:
         repeat_button.close()
     if skip_button is not None:
@@ -338,6 +349,68 @@ def _publish_audio(on: bool) -> None:
         cm.update_state(AUDIO_STATE_KEY, "1" if on else "0")
     except Exception as e:
         log.warning(f"Could not write {AUDIO_STATE_KEY} to the state file: {e}")
+
+
+def _publish_repeat(on: bool) -> None:
+    """Record repeat mode in config/state.cfg for the API and web UI."""
+    if cm is None:
+        return
+    try:
+        cm.update_state(REPEAT_STATE_KEY, "1" if on else "0")
+    except Exception as e:
+        log.warning(f"Could not write {REPEAT_STATE_KEY} to the state file: {e}")
+
+
+def _apply_repeat(on: bool) -> None:
+    """Set the local repeat flag; a fresh start resets the song count."""
+    global repeat_mode, repeat_songs
+    if on and not repeat_mode:
+        repeat_songs = 0
+    repeat_mode = on
+
+
+def set_repeat_mode(on: bool) -> None:
+    """Switch repeat mode and publish it."""
+    with _repeat_lock:
+        _apply_repeat(on)
+        _publish_repeat(on)
+
+
+def _read_repeat_state(force: bool = False) -> Optional[bool]:
+    """Repeat mode from the state file, or None if unreadable or unset.
+
+    Args:
+        force: re-read the file even if it looks unchanged (right after an
+            API call that just wrote it)
+    """
+    if cm is None:
+        return None
+    try:
+        if force:
+            cm.load_state()
+        else:
+            cm.refresh_state()
+        value = cm.get_state(REPEAT_STATE_KEY, "")
+    except Exception as e:
+        log.debug(f"State file not readable: {e}")
+        return None
+    if value not in ("0", "1"):
+        return None
+    return value == "1"
+
+
+def sync_repeat_from_state(force: bool = False) -> None:
+    """Make the local repeat flag match ``repeat_mode`` in the state file.
+
+    The web UI's toggle and a show stop write it through the API; this
+    applies it. A missing or unknown value leaves the flag alone.
+    """
+    with _repeat_lock:
+        wanted = _read_repeat_state(force)
+        if wanted is None or wanted == repeat_mode:
+            return
+        log.info(f"Repeat mode {'ENABLED' if wanted else 'DISABLED'} (state file)")
+        _apply_repeat(wanted)
 
 
 def set_outlet(on: bool) -> None:
@@ -490,41 +563,40 @@ def songbutton(button):
 
 
 def toggleRepeat():
-    """Toggle repeat mode on/off."""
-    global repeat_mode
+    """Toggle repeat mode on/off.
 
-    if not API_ENABLED:
-        log_button_press("repeat")
-
-    # Try API first if enabled
+    The new value is the opposite of the shared one in the state file, so a
+    repeat mode the web UI switched on is switched off by the next hold.
+    """
     if API_ENABLED:
         if call_api("/buttons/repeat/toggle"):
             log.debug("Repeat toggle triggered via API")
-            # API handles the state change, just update local state
-            repeat_mode = not repeat_mode
-            if repeat_mode:
-                log.info("Repeat mode ENABLED")
-            else:
-                log.info("Repeat mode DISABLED")
-        else:
-            log.error("⚠ API call failed for repeat toggle - API may be down")
-            log_button_press("repeat")
-            if BUTTON_MODE == "auto":
-                log.warning("Falling back to direct mode for this action")
-                # Fall through to direct mode below
-            else:
-                return  # In api mode, don't fall back
+            # The API flipped repeat_mode (and the audio) in the state file;
+            # apply what it wrote rather than flipping locally
+            sync_outlet_from_state(force=True)
+            sync_repeat_from_state(force=True)
+            log.info(f"Repeat mode {'ENABLED' if repeat_mode else 'DISABLED'}")
+            return
+        log.error("⚠ API call failed for repeat toggle - API may be down")
+        log_button_press("repeat")
+        if BUTTON_MODE != "auto":
+            return  # In api mode, don't fall back
+        log.warning("Falling back to direct mode for this action")
+    else:
+        log_button_press("repeat")
 
-    # Direct mode or fallback
-    if not API_ENABLED or (BUTTON_MODE == "auto" and not repeat_mode):
-        if not repeat_mode:
-            log.info("Repeat mode ENABLED")
-            playsong(-1)
-            repeat_mode = True
-        else:
-            log.info("Repeat mode DISABLED")
-            repeat_mode = False
-            audio_off()
+    # Direct mode or fallback: flip the shared value ourselves
+    with _repeat_lock:
+        current = _read_repeat_state(force=True)
+        if current is None:
+            current = repeat_mode
+        set_repeat_mode(not current)
+    if not current:
+        log.info("Repeat mode ENABLED")
+        playsong(-1)
+    else:
+        log.info("Repeat mode DISABLED")
+        audio_off()
 
 
 def audiobutton():
@@ -559,12 +631,13 @@ def audiobutton():
 def run_tick(check_repeat: bool = True) -> None:
     """One pass of the main loop.
 
-    Applies the web UI's audio state, runs the audio auto-shutoff and, when
-    ``check_repeat`` is set, queues repeat mode's next song.
+    Applies the web UI's audio and repeat state, runs the audio auto-shutoff
+    and, when ``check_repeat`` is set, queues repeat mode's next song.
     """
-    global repeat_mode, repeat_songs
+    global repeat_songs
 
     sync_outlet_from_state()
+    sync_repeat_from_state()
 
     if outlet.is_lit and time.time() > audio_turnoff and not repeat_mode:
         log.info("Audio auto-shutoff timer reached")
@@ -577,7 +650,7 @@ def run_tick(check_repeat: bool = True) -> None:
         repeat_songs += 1
         if repeat_songs > REPEAT_MAX_ITERATIONS:
             log.warning(f"Repeat mode max iterations reached ({REPEAT_MAX_ITERATIONS}), disabling")
-            repeat_mode = False
+            set_repeat_mode(False)
             repeat_songs = 0
         else:
             log.debug(f"Repeat mode: Playing next song ({repeat_songs}/{REPEAT_MAX_ITERATIONS})")
@@ -686,6 +759,7 @@ def main():
     audio_button = Button(AUDIO_PIN)
     outlet = LED(OUTLET_PIN)
     _publish_audio(False)  # the relay starts off; clear a stale "1"
+    _publish_repeat(False)  # so does repeat mode
     log.debug("GPIO initialization complete")
 
     # Set up button callbacks

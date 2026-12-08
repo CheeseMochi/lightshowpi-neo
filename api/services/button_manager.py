@@ -20,6 +20,11 @@ log = logging.getLogger(__name__)
 # relay should be on. The API writes it; the button manager drives the relay
 # from it and writes it back on physical presses and auto-shutoff.
 AUDIO_STATE_KEY = 'audio_on'
+# config/state.cfg key shared with py/buttonmanager.py: "1" while repeat mode
+# is on. Whoever toggles it (web UI, physical button, max-iterations cutoff,
+# show stop) writes it, and everyone reads it, so the UI and the button
+# manager never disagree about it.
+REPEAT_STATE_KEY = 'repeat_mode'
 
 
 class ButtonAction(str, Enum):
@@ -98,7 +103,7 @@ class ButtonManagerService:
         Returns:
             Dictionary with current state
         """
-        self._load_audio_state()
+        self._load_shared_state()
         return {
             'enabled': self.enabled,
             'repeat_mode': self.repeat_mode,
@@ -127,20 +132,36 @@ class ButtonManagerService:
         self._daemon_checked_at = now
         return self._daemon_running
 
-    def _load_audio_state(self) -> None:
-        """Refresh ``audio_on`` from the state file (physical presses and the
-        auto-shutoff change it there)."""
+    def _load_shared_state(self) -> None:
+        """Refresh ``audio_on`` and ``repeat_mode`` from the state file.
+
+        Physical presses, the audio auto-shutoff and repeat mode's
+        max-iterations cutoff change them there. One reload for both: status
+        is polled every 2 s per open dashboard.
+        """
         if self.state is None:
             return
         try:
             with self._state_lock:
                 self.state.reload_state()
-                value = self.state.get_state(AUDIO_STATE_KEY, "")
+                audio = self.state.get_state(AUDIO_STATE_KEY, "")
+                repeat = self.state.get_state(REPEAT_STATE_KEY, "")
         except Exception as e:  # noqa: BLE001
-            log.debug(f"Could not read {AUDIO_STATE_KEY}: {e}")
+            log.debug(f"Could not read the button state: {e}")
             return
-        if value in ("0", "1"):
-            self.audio_on = value == "1"
+        if audio in ("0", "1"):
+            self.audio_on = audio == "1"
+        if repeat in ("0", "1"):
+            self.repeat_mode = repeat == "1"
+
+    def _save_repeat_state(self) -> None:
+        """Write ``repeat_mode`` for the button manager's repeat loop."""
+        if self.state is None:
+            return
+        try:
+            self.state.update_state(REPEAT_STATE_KEY, "1" if self.repeat_mode else "0")
+        except Exception as e:  # noqa: BLE001
+            log.warning(f"Could not write {REPEAT_STATE_KEY} to the state file: {e}")
 
     def _save_audio_state(self) -> None:
         """Write ``audio_on`` for the button manager to apply to the relay."""
@@ -219,7 +240,7 @@ class ButtonManagerService:
             event_log.record("button_press", source="api", **details)
 
         log.info(f"Handling button action: {action}")
-        self._load_audio_state()
+        self._load_shared_state()
 
         if action == ButtonAction.SKIP:
             return self._handle_skip()
@@ -251,6 +272,7 @@ class ButtonManagerService:
     def _handle_repeat_toggle(self) -> bool:
         """Handle repeat toggle - enable/disable continuous play."""
         self.repeat_mode = not self.repeat_mode
+        self._save_repeat_state()
 
         if self.repeat_mode:
             log.info("Repeat mode ENABLED")

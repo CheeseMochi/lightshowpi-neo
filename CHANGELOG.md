@@ -500,6 +500,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **Repeat mode stays in sync between the web UI and the buttons.** The API
+  and the button manager each kept their own repeat flag, so they drifted: a
+  web UI toggle didn't run the button manager's repeat loop, and the max-songs
+  cutoff never reached the UI. Holding the physical repeat button to turn
+  repeat off with the API up turned it back on in the button manager. Both now
+  share `repeat_mode` in `config/state.cfg` (like `audio_on`), and the web UI
+  shows repeat however it was switched on. Stopping the show (web UI or
+  schedule) ends repeat mode, so the repeat loop can't restart it, and the
+  button manager clears it when it starts or stops.
+### Fixed
 - **Web UI audio toggle now switches the relay.** It only flipped a flag in
   the API. The API and the button manager now share `audio_on` in
   `config/state.cfg`, so web presses switch the relay (within 0.5 s) and

@@ -52,6 +52,8 @@ Without the service, `bin/start_music_and_lights` (cron) still starts it when `[
 
 The dashboard's audio toggle (and skip and repeat, which switch audio on or off) writes `audio_on` to `config/state.cfg`. The button manager switches the relay to match within half a second, and writes the key back when a physical press or the auto-shutoff changes the relay. This works in every mode, including direct mode with no API password.
 
+Repeat mode is shared the same way, through `repeat_mode` in `config/state.cfg`. The dashboard shows repeat whether it was switched on in the web UI or by holding the physical button, and either one switches it off. The button manager runs the repeat loop either way. Repeat turns off when the show is stopped (web UI or schedule), when it reaches `repeat_max_iterations`, and when the button manager starts or stops.
+
 ### Modes
 
 - `--mode api`: presses go to the API, which runs the show. The API must be running.

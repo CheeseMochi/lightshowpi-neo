@@ -339,3 +339,159 @@ def test_stop_scripts_recognise_the_button_service(tmp_path, cgroup, expected):
         env=dict(os.environ, LSP_PROC_DIR=str(tmp_path), SYNCHRONIZED_LIGHTS_HOME=REPO),
         capture_output=True, text=True, timeout=30)
     assert res.returncode == expected
+
+
+# --- repeat mode: config/state.cfg is the one source of truth ---------------
+
+def test_api_repeat_toggle_writes_state():
+    state = FakeState()
+    svc = make_service(state)
+    assert svc.handle_button_action(ButtonAction.REPEAT_TOGGLE) is True
+    assert state.values['repeat_mode'] == "1"
+    assert svc.handle_button_action(ButtonAction.REPEAT_TOGGLE) is False
+    assert state.values['repeat_mode'] == "0"
+
+
+def test_api_status_follows_physical_repeat():
+    """A hold on the physical button (direct mode) or the max-iterations
+    cutoff shows up in the web UI."""
+    state = FakeState(repeat_mode="0")
+    svc = make_service(state)
+    assert svc.get_status()['repeat_mode'] is False
+    state.values['repeat_mode'] = "1"
+    assert svc.get_status()['repeat_mode'] is True
+    state.values['repeat_mode'] = "0"
+    assert svc.get_status()['repeat_mode'] is False
+
+
+def test_api_repeat_toggle_starts_from_the_shared_state():
+    """Repeat switched on physically is switched off by the next web press."""
+    state = FakeState(repeat_mode="1")
+    svc = make_service(state)
+    assert svc.handle_button_action(ButtonAction.REPEAT_TOGGLE) is False
+    assert state.values['repeat_mode'] == "0"
+
+
+def test_tick_picks_up_web_repeat(bm, monkeypatch):
+    """Repeat switched on in the web UI runs the repeat loop here."""
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'repeat_songs', 7)
+    state.values.update(repeat_mode="1", now_playing="0")
+    with patch.object(mod, 'playsong') as playsong:
+        mod.run_tick(check_repeat=True)
+    assert mod.repeat_mode is True
+    assert mod.repeat_songs == 1  # counter reset on the off->on edge, then one song
+    playsong.assert_called_once_with(-1, replay=True)
+
+
+def test_tick_picks_up_web_repeat_off(bm, monkeypatch):
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'repeat_mode', True)
+    state.values.update(repeat_mode="0", now_playing="0")
+    with patch.object(mod, 'playsong') as playsong:
+        mod.run_tick(check_repeat=True)
+    assert mod.repeat_mode is False
+    playsong.assert_not_called()
+
+
+def test_web_repeat_keeps_audio_past_auto_shutoff(bm, monkeypatch):
+    mod, state, outlet = bm
+    outlet.is_lit = True
+    state.values.update(audio_on="1", repeat_mode="1", now_playing="1")
+    monkeypatch.setattr(mod, 'audio_turnoff', 1)  # long past
+    mod.run_tick(check_repeat=False)
+    assert outlet.is_lit
+
+
+def test_max_iterations_cutoff_reaches_state(bm, monkeypatch):
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'repeat_mode', True)
+    monkeypatch.setattr(mod, 'repeat_songs', mod.REPEAT_MAX_ITERATIONS)
+    state.values.update(repeat_mode="1", now_playing="0")
+    with patch.object(mod, 'playsong') as playsong:
+        mod.run_tick(check_repeat=True)
+    playsong.assert_not_called()
+    assert mod.repeat_mode is False
+    assert state.values['repeat_mode'] == "0"
+
+
+def test_direct_hold_publishes_repeat(bm, monkeypatch):
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'API_ENABLED', False)
+    with patch.object(mod, 'playsong') as playsong, patch.object(mod, 'audio_off') as off:
+        mod.toggleRepeat()
+        assert state.values['repeat_mode'] == "1" and mod.repeat_mode is True
+        playsong.assert_called_once_with(-1)
+        mod.toggleRepeat()
+        assert state.values['repeat_mode'] == "0" and mod.repeat_mode is False
+        off.assert_called_once()
+
+
+def test_direct_hold_flips_the_shared_value_not_a_stale_local(bm, monkeypatch):
+    """Repeat switched on in the web UI; a hold before the next tick turns
+    it off rather than on again."""
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'API_ENABLED', False)
+    state.values['repeat_mode'] = "1"  # local flag still False
+    with patch.object(mod, 'playsong') as playsong, patch.object(mod, 'audio_off') as off:
+        mod.toggleRepeat()
+    assert state.values['repeat_mode'] == "0" and mod.repeat_mode is False
+    playsong.assert_not_called()
+    off.assert_called_once()
+
+
+@pytest.mark.parametrize("before,after", [("0", "1"), ("1", "0")])
+def test_api_hold_applies_what_the_api_wrote(bm, monkeypatch, before, after):
+    """API mode (auto): the daemon takes the API's value. Turning repeat off
+    used to fall through to the direct-mode branch and turn it back on."""
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'API_ENABLED', True)
+    monkeypatch.setattr(mod, 'BUTTON_MODE', 'auto')
+    monkeypatch.setattr(mod, 'repeat_mode', before == "1")
+    state.values['repeat_mode'] = before
+
+    def api_flips(endpoint, method="POST"):
+        state.values['repeat_mode'] = after
+        return True
+
+    monkeypatch.setattr(mod, 'call_api', api_flips)
+    with patch.object(mod, 'playsong') as playsong, patch.object(mod, 'audio_off') as off:
+        mod.toggleRepeat()
+    assert mod.repeat_mode is (after == "1")
+    assert state.values['repeat_mode'] == after
+    playsong.assert_not_called()  # the API started the show itself
+    off.assert_not_called()
+
+
+def test_api_hold_fallback_flips_shared_value(bm, monkeypatch):
+    mod, state, outlet = bm
+    monkeypatch.setattr(mod, 'API_ENABLED', True)
+    monkeypatch.setattr(mod, 'BUTTON_MODE', 'auto')
+    monkeypatch.setattr(mod, 'call_api', lambda *a, **k: False)
+    state.values['repeat_mode'] = "1"
+    with patch.object(mod, 'playsong'), patch.object(mod, 'audio_off') as off:
+        mod.toggleRepeat()
+    assert state.values['repeat_mode'] == "0"
+    off.assert_called_once()
+
+
+def test_cleanup_clears_repeat(bm):
+    mod, state, outlet = bm
+    state.values['repeat_mode'] = "1"
+    with patch.object(mod.sys, 'exit'), patch.object(mod.time, 'sleep'), \
+            patch.object(mod, 'repeat_button', None), patch.object(mod, 'skip_button', None), \
+            patch.object(mod, 'audio_button', None), patch.object(outlet, 'close', create=True):
+        mod.doCleanup()
+    assert state.values['repeat_mode'] == "0"
+
+
+def test_show_stop_ends_repeat(tmp_path, monkeypatch):
+    """A stopped show isn't restarted by the repeat loop."""
+    from types import SimpleNamespace
+    from api.services.lightshow_manager import LightshowManager
+    monkeypatch.setenv("SYNCHRONIZED_LIGHTS_HOME", str(tmp_path))
+    state = FakeState(repeat_mode="1")
+    state.lightshow = SimpleNamespace(playlist_path=str(tmp_path / "x.playlist"))
+    mgr = LightshowManager(state)
+    assert mgr.stop(include_adopted=False)
+    assert state.values['repeat_mode'] == "0"
