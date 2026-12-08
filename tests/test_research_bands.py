@@ -140,9 +140,9 @@ def _render(audio, zoom, **kw):
     bands, band_of = spectrum.pi_bands(7, MAPPING)
     rows = timing.row_count(audio.size, SR)
     opts = bandshow.BandOptions(min_on=0.05, min_off=0.05, zoom=zoom, **kw)
-    out, spans = bandshow.band_levels(spec, bands, band_of, list(range(7)), BEATS, rows, SR, 7,
-                                      opts=opts)
-    return out, spans, timing.row_times(rows, SR)
+    out, overlay = bandshow.band_levels(spec, bands, band_of, list(range(7)), BEATS, rows, SR, 7,
+                                        opts=opts)
+    return out, overlay.spans, timing.row_times(rows, SR)
 
 
 def test_without_zoom_a_run_only_lights_its_own_bands():
@@ -187,10 +187,9 @@ def test_dark_frames_cut_outside_zoom_but_not_inside():
     bands, band_of = spectrum.pi_bands(7, MAPPING)
     rows = timing.row_count(audio.size, SR)
     dark = np.ones(spec.times.size, dtype=bool)               # everything a "drop"
-    out, spans = bandshow.band_levels(spec, bands, band_of, list(range(7)), BEATS, rows, SR, 7,
-                                      opts=bandshow.BandOptions(zoom=True), dark_frames=dark)
-    times = timing.row_times(rows, SR)
-    inside = bandshow.span_mask(times, spans)
+    out, overlay = bandshow.band_levels(spec, bands, band_of, list(range(7)), BEATS, rows, SR, 7,
+                                        opts=bandshow.BandOptions(zoom=True), dark_frames=dark)
+    inside = overlay.window
     assert out[~inside].sum() == 0 and out[inside].sum() > 0
 
 
@@ -237,7 +236,7 @@ def _ctx(audio, channels=7, dead=()):
     spec = spectrum.compute(audio, SR)
     bands, base_band = spectrum.pi_bands(channels, MAPPING)
     rows = timing.row_count(audio.size, SR)
-    feats = SimpleNamespace(beat_times=BEATS)
+    feats = SimpleNamespace(beat_times=BEATS, note_times=None, note_pitch=None)
     layout = Layout(channels, list(dead))
     band_of = [None if c in dead else base_band[c] for c in range(channels)]
     return Context(feats, rows, SR, layout, 25, 0.05, 0.05, np.zeros((rows, channels)),
@@ -263,9 +262,81 @@ def test_band_patterns_need_the_spectrum():
         BY_NAME["bands_calm"].build(ctx)
 
 
-def test_zoom_needs_pi_bands_on_onset_patterns():
+@pytest.mark.parametrize("option", ["zoom", "sweep_runs"])
+def test_zoom_and_sweeps_need_pi_bands_on_onset_patterns(option):
     from lspcompose.variants import PatternError, pattern_variant
     ctx = _ctx(song(descending_scale(4)))
-    v = pattern_variant("x", {"base": "onset_bands", "zoom": True})
+    v = pattern_variant("x", {"base": "onset_bands", option: True})
     with pytest.raises(PatternError, match="bands"):
         v.build(ctx)
+
+
+# ---------------------------------------------------------------------------
+# Run sweeps: a detected scale run lights one band per note, end to end
+# ---------------------------------------------------------------------------
+
+RUN_TIMES = np.round(np.arange(5.0, 5.0 + 8 * 0.12, 0.12), 3)    # 8 fast notes from 5.0 s
+RUN_UP = 60.0 + 2 * np.arange(8)                                # C4 up a whole-tone scale
+
+
+def _overlay(note_times, note_pitch, sweep_runs=True, seconds=12.0):
+    rows = timing.row_count(int(SR * seconds), SR)
+    spec = spectrum.compute(full_band(seconds).astype(np.float32), SR)
+    bands, band_of = spectrum.pi_bands(7, MAPPING)
+    opts = bandshow.BandOptions(min_on=0.05, min_off=0.05, sweep_runs=sweep_runs)
+    ov = bandshow.zoom_overlay(spec, bands, band_of, list(range(7)), BEATS, note_times,
+                               note_pitch, rows, SR, 7, 25, opts)
+    return ov, timing.row_times(rows, SR), band_of
+
+
+def test_a_rising_run_sweeps_from_the_lowest_band_to_the_highest():
+    ov, times, band_of = _overlay(RUN_TIMES, RUN_UP)
+    assert len(ov.runs) == 1 and ov.window.any()
+    first_lit = [times[ov.levels[:, band_of.index(b)] > 0.5].min() for b in range(5)]
+    assert first_lit == sorted(first_lit) and first_lit[0] < first_lit[-1]
+    assert ov.extra()["run_sweeps"] == 1
+
+
+def test_a_falling_run_sweeps_the_other_way():
+    ov, times, band_of = _overlay(RUN_TIMES, RUN_UP[::-1])
+    first_lit = [times[ov.levels[:, band_of.index(b)] > 0.5].min() for b in range(5)]
+    assert first_lit == sorted(first_lit, reverse=True)
+
+
+def test_no_sweeps_unless_asked_or_without_notes():
+    ov, _, _ = _overlay(RUN_TIMES, RUN_UP, sweep_runs=False)
+    assert not ov.window.any() and ov.runs == []
+    ov, _, _ = _overlay(None, None)
+    assert not ov.window.any()
+
+
+def test_overlay_replaces_the_base_only_inside_its_window():
+    ov, _, _ = _overlay(RUN_TIMES, RUN_UP)
+    base = np.ones_like(ov.levels)
+    out = ov.apply(base, list(range(7)))
+    assert np.array_equal(out[~ov.window], base[~ov.window])
+    assert np.array_equal(out[ov.window], ov.levels[ov.window])
+
+
+def test_sweeps_survive_the_drop_cut_in_hit_patterns():
+    from lspcompose.variants import pattern_variant
+    seconds = 12.0
+    audio = song(descending_scale(4))
+    ctx = _ctx(audio)
+    frames = ctx.spectrum.times.size
+    mel_times = ctx.spectrum.times
+    mel_db = np.full((64, frames), -20.0)
+    mel_db[:, mel_times >= 4.9] = -60.0                      # the music drops 40 dB at 4.9 s
+    ctx.feats = SimpleNamespace(
+        beat_times=BEATS, note_times=RUN_TIMES, note_pitch=RUN_UP, mel_times=mel_times,
+        mel_db=mel_db, energy_times=mel_times, energy_db=np.full(frames, -20.0))
+    v = pattern_variant("x", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
+                              "sweep_runs": True})
+    levels = v.build(ctx)
+    times = timing.row_times(ctx.rows, SR)
+    in_run = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[-1])
+    assert levels[in_run].sum() > 0                          # the sweep shows in the drop
+    assert levels[(times > 6.6) & (times < seconds)].sum() == 0   # the rest stays cut
+    assert ctx.extra["x"]["run_sweeps"] == 1
+    plain = pattern_variant("y", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0})
+    assert plain.build(ctx)[in_run].sum() == 0               # without the sweep: cut dark

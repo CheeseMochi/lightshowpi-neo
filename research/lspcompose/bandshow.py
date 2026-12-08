@@ -6,9 +6,14 @@ the band is loud for this song) without the flicker: hysteresis, and on/off
 times in beats, not just relay limits. ``onset_flux`` gives the hit patterns
 the same bands, so their lights separate the music the way the FFT does.
 
-With zoom (spectrum.find_zoom_spans), stretches where the music narrows to
-one or two bands are re-divided across every band, and lights follow the
-loudest note there ("follow"), so a scale run travels end to end.
+``zoom_overlay`` makes runs travel across every light, on top of either look:
+- zoom (spectrum.find_zoom_spans): where the notes sit in one or two of the
+  Pi's bands for a while (a piano run on its own, a solo), that range is
+  re-divided over every band and the lights follow the loudest note;
+- run sweeps (strategies.find_runs): each fast scale run the note tracker
+  finds (often in the short breaks between full-band hits) lights one band
+  per note, from one end of the display to the other.
+Inside the overlay the lights follow it, and the drop cut doesn't apply.
 """
 
 from dataclasses import dataclass
@@ -16,7 +21,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from . import safety
+from . import safety, strategies
 from .spectrum import Spectrum, ZoomOptions, ZoomSpan, find_zoom_spans
 from .timing import row_times, seconds_to_rows
 
@@ -38,11 +43,16 @@ class BandOptions:
     zoom_margin: float = 1.0        # ...and the other bands are this many std quieter
     zoom_seconds: float = 2.0       # shortest zoomed stretch
     zoom_lowest_hz: float = 200.0   # don't zoom bass-only stretches
-    zoom_style: str = "follow"      # follow: light the bands near the loudest note;
-                                    # levels: the FFT look inside the zoomed range
-    follow_db: float = 3.0          # follow: also light bands whose loudest note is this close (dB)
-    follow_smooth: float = 0.12     # follow: smooth each band's loudest note over this long (s), so
-                                    # the light moves with the notes, not every 12 ms frame
+    follow_db: float = 3.0          # zoom: also light bands whose loudest note is this close (dB)
+    follow_smooth: float = 0.12     # zoom: smooth each band's loudest note over this long (s)
+    sweep_runs: bool = False        # light detected scale runs one band per note, end to end
+    zoom_hold_beats: float = 0.5    # zoom and sweeps: each light stays on at least this long
+
+
+# The option names zoom_overlay reads (OnsetOptions carries the same ones)
+OVERLAY_KEYS = ("zoom", "zoom_bands", "zoom_margin", "zoom_seconds", "zoom_lowest_hz",
+                "follow_db", "follow_smooth", "sweep_runs", "zoom_hold_beats", "quiet_db",
+                "min_on", "min_off")
 
 
 def zoom_options(opts) -> ZoomOptions:
@@ -66,23 +76,6 @@ def _span_frames(spec: Spectrum, span: ZoomSpan) -> slice:
     a = int(np.searchsorted(spec.times, span.start))
     b = int(np.searchsorted(spec.times, span.end))
     return slice(a, max(a, b))
-
-
-def zoomed_matrix(spec: Spectrum, bands, spans: List[ZoomSpan], kind: str = "db") -> np.ndarray:
-    """[bands, frames] dB (or flux) on the Pi's bands, zoomed edges inside each span."""
-    n = len(bands)
-    get = spec.bands_db if kind == "db" else spec.bands_flux
-    m = get(bands)
-    for span in spans:
-        sl = _span_frames(spec, span)
-        if sl.stop > sl.start:
-            if kind == "db":
-                m[:, sl] = get(span.edges(n), sl)
-            else:
-                # flux needs the frame before the span to start cleanly
-                lo = max(0, sl.start - 1)
-                m[:, sl] = get(span.edges(n), slice(lo, sl.stop))[:, sl.start - lo:]
-    return m
 
 
 def _smooth(x: np.ndarray, width: int) -> np.ndarray:
@@ -109,12 +102,102 @@ def band_peaks(spec: Spectrum, band_edges, frames: slice) -> np.ndarray:
     return out
 
 
+def follow(spec: Spectrum, span: ZoomSpan, n: int, follow_db: float, smooth_s: float) -> np.ndarray:
+    """[n, span frames] 0/1: the zoomed bands at (or within ``follow_db`` of) the loudest note."""
+    sl = _span_frames(spec, span)
+    peak = band_peaks(spec, span.edges(n), sl)
+    w = max(1, int(round(smooth_s / spec.hop)))
+    peak = 10 * np.log10(np.maximum(_smooth(10 ** (peak / 10), w), 1e-12))
+    return (peak >= peak.max(axis=0, keepdims=True) - follow_db).astype(float)
+
+
+def run_bands(run: "strategies.Run", n: int) -> np.ndarray:
+    """The band each note of a run lands on: its place in the run's pitch range."""
+    lo, hi = float(np.min(run.pitch)), float(np.max(run.pitch))
+    return np.rint((np.asarray(run.pitch) - lo) / max(hi - lo, 1e-9) * (n - 1)).astype(int)
+
+
 def span_mask(times: np.ndarray, spans: List[ZoomSpan]) -> np.ndarray:
     """True where ``times`` fall inside a zoom span."""
     out = np.zeros(len(times), dtype=bool)
     for s in spans:
         out |= (times >= s.start) & (times < s.end)
     return out
+
+
+def beat_period_of(beat_times) -> float:
+    beats = np.asarray(beat_times, dtype=float)
+    return float(np.median(np.diff(beats))) if beats.size > 1 else 0.5
+
+
+@dataclass
+class Overlay:
+    levels: np.ndarray            # [rows, channels] 0/1, relay-safe on its own
+    window: np.ndarray            # bool per row: where the overlay replaces the base look
+    spans: List[ZoomSpan]
+    runs: list                    # strategies.Run
+
+    def apply(self, base: np.ndarray, active: Sequence[int]) -> np.ndarray:
+        """The base look with the overlay's lights inside its window."""
+        out = np.array(base, dtype=float)
+        if self.window.any():
+            cols = list(active)
+            out[np.ix_(self.window, cols)] = self.levels[np.ix_(self.window, cols)]
+        return out
+
+    def extra(self) -> dict:
+        return {"zoom_spans": float(len(self.spans)),
+                "zoom_seconds": float(sum(s.end - s.start for s in self.spans)),
+                "run_sweeps": float(len(self.runs))}
+
+
+def zoom_overlay(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active: Sequence[int],
+                 beat_times, note_times, note_pitch, rows: int, sample_rate: int, channels: int,
+                 timing_ms: int, opts) -> Overlay:
+    """Zoomed stretches and run sweeps as lights, for the band and hit patterns (see top)."""
+    n = len(bands)
+    times = row_times(rows, sample_rate, timing_ms)
+    out = np.zeros((rows, channels))
+    window = np.zeros(rows, dtype=bool)
+    lights = band_lights(band_of, active, n)
+    period = beat_period_of(beat_times)
+    hold = max(opts.min_on, opts.zoom_hold_beats * period)
+    spans: List[ZoomSpan] = []
+    runs: list = []
+    if rows == 0 or not any(lights) or n < 2:
+        return Overlay(out, window, spans, runs)
+
+    if opts.zoom and spec.times.size > 2:
+        spans = find_zoom_spans(spec, bands, beat_times, zoom_options(opts))
+        for span in spans:
+            on = follow(spec, span, n, opts.follow_db, opts.follow_smooth)
+            sl = _span_frames(spec, span)
+            if on.shape[1] == 0:
+                continue
+            here = (times >= span.start) & (times < span.end)
+            frame = np.clip(np.searchsorted(spec.times[sl], times[here]), 0, on.shape[1] - 1)
+            for b, cols in enumerate(lights):
+                for c in cols:
+                    out[here, c] = on[b, frame]
+            window |= here
+
+    if opts.sweep_runs and note_times is not None and note_pitch is not None:
+        runs = strategies.find_runs(note_times, note_pitch)
+        for run in runs:
+            here = (times >= run.start - 1e-9) & (times < run.end + hold)
+            out[here] = 0.0
+            pos = run_bands(run, n)
+            ends = list(run.times[1:]) + [run.end + hold]
+            for t0, t1, b in zip(run.times, ends, pos):
+                note = (times >= t0 - 1e-9) & (times < t1)
+                for c in lights[b]:
+                    out[note, c] = 1.0
+            window |= here
+
+    out = safety.apply(out, seconds_to_rows(hold, sample_rate, timing_ms),
+                       seconds_to_rows(opts.min_off, sample_rate, timing_ms))
+    out[~window] = 0.0
+    return Overlay(out, window, spans, runs)
 
 
 def _pi_level(db: np.ndarray, sd_low: float, sd_high: float) -> np.ndarray:
@@ -142,49 +225,24 @@ def musical_limits(min_on: float, min_off: float, on_beats: float, off_beats: fl
     return max(min_on, on_beats * beat_period), max(min_off, off_beats * beat_period)
 
 
-def beat_period_of(beat_times) -> float:
-    beats = np.asarray(beat_times, dtype=float)
-    return float(np.median(np.diff(beats))) if beats.size > 1 else 0.5
-
-
 def band_levels(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active: Sequence[int],
                 beat_times, rows: int, sample_rate: int, channels: int, timing_ms: int = 25,
-                opts: Optional[BandOptions] = None, dark_frames: Optional[np.ndarray] = None
-                ) -> Tuple[np.ndarray, List[ZoomSpan]]:
+                opts: Optional[BandOptions] = None, dark_frames: Optional[np.ndarray] = None,
+                note_times=None, note_pitch=None) -> Tuple[np.ndarray, Overlay]:
     """
-    The FFT look on the Pi's bands, calmer; with zoom, narrow stretches spread
-    across every band. Returns ([rows, channels] 0/1, zoom spans used).
+    The FFT look on the Pi's bands, calmer, plus the zoom/sweep overlay when
+    asked. Returns ([rows, channels] 0/1, the overlay).
 
-    ``dark_frames`` (bool per spectrum frame) forces dark outside zoom spans,
+    ``dark_frames`` (bool per spectrum frame) forces dark outside the overlay,
     after the relay pass (the drop cut).
     """
     opts = opts or BandOptions()
     out = np.zeros((rows, channels))
-    n = len(bands)
-    lights = band_lights(band_of, active, n)
+    lights = band_lights(band_of, active, len(bands))
     if rows == 0 or not any(lights) or spec.times.size < 3:
-        return out, []
-    spans = find_zoom_spans(spec, bands, beat_times, zoom_options(opts)) if opts.zoom else []
-    db = zoomed_matrix(spec, bands, spans)
+        return out, Overlay(out.copy(), np.zeros(rows, dtype=bool), [], [])
 
-    # Normalise like the Pi, but each zoom span against itself (a quiet solo would
-    # otherwise sit below the song-wide threshold the whole time)
-    zoomed = span_mask(spec.times, spans)
-    level = np.zeros_like(db)
-    if (~zoomed).any():
-        level[:, ~zoomed] = _pi_level(db[:, ~zoomed], opts.sd_low, opts.sd_high)
-    for span in spans:
-        sl = _span_frames(spec, span)
-        if sl.stop <= sl.start:
-            continue
-        if opts.zoom_style == "follow":
-            peak = band_peaks(spec, span.edges(n), sl)
-            w = max(1, int(round(opts.follow_smooth / spec.hop)))
-            peak = 10 * np.log10(np.maximum(_smooth(10 ** (peak / 10), w), 1e-12))
-            level[:, sl] = (peak >= peak.max(axis=0, keepdims=True) - opts.follow_db).astype(float)
-        else:
-            level[:, sl] = _pi_level(db[:, sl], opts.sd_low, opts.sd_high)
-
+    level = _pi_level(spec.bands_db(bands), opts.sd_low, opts.sd_high)
     times = row_times(rows, sample_rate, timing_ms)
     frame = np.clip(np.searchsorted(spec.times, times), 0, spec.times.size - 1)
     on = hysteresis_rows(level[:, frame].T, opts.on_above, opts.off_below)
@@ -192,41 +250,21 @@ def band_levels(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active:
         for c in cols:
             out[:, c] = on[:, b]
 
+    overlay = zoom_overlay(spec, bands, band_of, active, beat_times, note_times, note_pitch,
+                           rows, sample_rate, channels, timing_ms, opts)
+    out = overlay.apply(out, active)
     period = beat_period_of(beat_times)
     min_on, min_off = musical_limits(opts.min_on, opts.min_off, opts.min_on_beats,
                                      opts.min_off_beats, period)
     out = safety.apply(out, seconds_to_rows(min_on, sample_rate, timing_ms),
                        seconds_to_rows(min_off, sample_rate, timing_ms))
     if dark_frames is not None:
-        dark_rows = np.asarray(dark_frames, dtype=bool)[frame] & ~span_mask(times, spans)
-        out = cut_rows(out, dark_rows, seconds_to_rows(min_on, sample_rate, timing_ms),
-                       seconds_to_rows(min_off, sample_rate, timing_ms))
-    return out, spans
+        dark_rows = np.asarray(dark_frames, dtype=bool)[frame] & ~overlay.window
+        out = strategies.cut(out, dark_rows, seconds_to_rows(min_on, sample_rate, timing_ms),
+                             seconds_to_rows(min_off, sample_rate, timing_ms))
+    return out, overlay
 
 
-def cut_rows(levels: np.ndarray, dark: np.ndarray, min_on_rows: int, min_off_rows: int) -> np.ndarray:
-    """strategies.cut (dark rows off, relay limits repaired); imported late: strategies imports us."""
-    from .strategies import cut
-    return cut(levels, dark, min_on_rows, min_off_rows)
-
-
-def onset_flux(spec: Spectrum, bands, beat_times, opts) -> Tuple[np.ndarray, List[ZoomSpan]]:
-    """
-    Flux per Pi band for onset_bands (zoomed inside spans when ``opts.zoom``).
-
-    A zoomed span is rescaled so its strongest band's 99th percentile matches
-    the rest of the song's: a quiet solo's notes then clear the song-wide hit
-    floor the way the loud parts' hits do.
-    """
-    spans = find_zoom_spans(spec, bands, beat_times, zoom_options(opts)) if opts.zoom else []
-    flux = zoomed_matrix(spec, bands, spans, kind="flux")
-    zoomed = span_mask(spec.times, spans)
-    if spans and (~zoomed).any():
-        ref = float(np.percentile(flux[:, ~zoomed], 99, axis=1).max())
-        for span in spans:
-            sl = _span_frames(spec, span)
-            if sl.stop > sl.start:
-                here = float(np.percentile(flux[:, sl], 99, axis=1).max())
-                if here > 1e-9:
-                    flux[:, sl] *= ref / here
-    return flux, spans
+def onset_flux(spec: Spectrum, bands) -> np.ndarray:
+    """Positive spectral flux per Pi band, for onset_bands (``bands = "pi"``)."""
+    return spec.bands_flux(bands)

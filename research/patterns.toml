@@ -20,13 +20,15 @@
 #   alternate       period (seconds)
 #   bands           the Pi's FFT bands and mapping, calmer: on_above, off_below, sd_low,
 #                   sd_high, min_on_beats, min_off_beats, drop_db, quiet_db, zoom,
-#                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz,
-#                   zoom_style (follow|levels), follow_db
+#                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz, follow_db,
+#                   follow_smooth, sweep_runs, zoom_hold_beats
 #   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
-#                   bridge_beats, and with bands = "pi" the zoom options above
+#                   bridge_beats, and with bands = "pi" the zoom and sweep options above
 #
 # zoom: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for at
-# least zoom_seconds, that range is spread over every light for the stretch.
+# least zoom_seconds, that range is spread over every light and the lights follow the
+# loudest note. sweep_runs: each fast scale run the note tracker finds (often in the short
+# breaks between hits) lights one band per note, end to end. Neither is cut dark as a drop.
 #
 # Every pattern also takes min_on / min_off (seconds) to override the relay preset.
 #
@@ -129,9 +131,10 @@ base = "bands"
 
 [patterns.bands_zoom]
 title = "Today's show, calm + zoom"
-description = "The calm FFT look, plus: when the music narrows to one or two bands (a piano run, a solo), that range is spread over every light for the stretch and the lights follow the loudest note, so the run sweeps end to end instead of flickering one light."
+description = "The calm FFT look, plus runs that travel: when the music narrows to one or two bands (a piano solo) that range is spread over every light and the lights follow the loudest note, and each fast scale run (often between hits) sweeps one light per note from one end to the other."
 base = "bands"
 zoom = true
+sweep_runs = true
 
 [patterns.onset_pi]
 title = "Hits on the FFT's bands"
@@ -144,13 +147,14 @@ bridge_beats = 0.25
 
 [patterns.onset_pi_zoom]
 title = "Hits on the FFT's bands + zoom"
-description = "Hits on the FFT's bands, plus the zoom: when the music narrows to one or two bands, that range is spread over every light so a run's notes hit lights end to end (and aren't cut dark as a 'drop')."
+description = "Hits on the FFT's bands, plus runs that travel (the zoom and run sweeps of 'Today's show, calm + zoom'), which aren't cut dark as a 'drop'."
 base = "onset_bands"
 dynamic = true
 drop_db = 10.0
 bands = "pi"
 bridge_beats = 0.25
 zoom = true
+sweep_runs = true
 
 [patterns.test_alternate]
 title = "Test pattern"

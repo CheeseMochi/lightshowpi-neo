@@ -207,6 +207,10 @@ class OnsetOptions:
     zoom_margin: float = 1.0
     zoom_seconds: float = 2.0
     zoom_lowest_hz: float = 200.0
+    follow_db: float = 3.0
+    follow_smooth: float = 0.12
+    sweep_runs: bool = False           # "pi" bands: light scale runs one band per note
+    zoom_hold_beats: float = 0.5
 
 
 RELAY_PRESETS = {

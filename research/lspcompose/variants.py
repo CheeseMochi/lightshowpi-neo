@@ -110,9 +110,8 @@ def _need_bands(ctx, name):
         raise PatternError(f"{name}: needs the band spectrum (bundle.py computes it)")
 
 
-def _zoom_extra(ctx, name, spans):
-    ctx.extra[name] = {"zoom_spans": float(len(spans)),
-                       "zoom_seconds": float(sum(s.end - s.start for s in spans))}
+def _notes(f):
+    return getattr(f, "note_times", None), getattr(f, "note_pitch", None)
 
 
 def _b_onset(ctx, opts, name):
@@ -120,21 +119,28 @@ def _b_onset(ctx, opts, name):
     o = _onset_options(ctx, opts)
     if o.bands not in ("mel", "pi"):
         raise PatternError(f"{name}: bands must be \"mel\" or \"pi\"")
-    if o.zoom and o.bands != "pi":
-        raise PatternError(f"{name}: zoom needs bands = \"pi\"")
+    if (o.zoom or o.sweep_runs) and o.bands != "pi":
+        raise PatternError(f"{name}: zoom and sweep_runs need bands = \"pi\"")
     if o.bands == "mel":
         return strategies.onset_bands(f.mel_times, f.mel_db, f.beat_times, f.energy_times,
                                       f.energy_db, ctx.rows, ctx.sample_rate, ctx.layout,
                                       ctx.timing_ms, o)
     _need_bands(ctx, name)
-    flux, spans = bandshow.onset_flux(ctx.spectrum, ctx.pi_bands, f.beat_times, o)
-    times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
-    _zoom_extra(ctx, name, spans)
-    return strategies.onset_bands(
+    active = ctx.layout.active
+    overlay = bandshow.zoom_overlay(ctx.spectrum, ctx.pi_bands, ctx.band_of, active,
+                                    f.beat_times, *_notes(f), ctx.rows, ctx.sample_rate,
+                                    ctx.layout.channels, ctx.timing_ms, o)
+    ctx.extra[name] = overlay.extra()
+    levels = strategies.onset_bands(
         f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
-        ctx.sample_rate, ctx.layout, ctx.timing_ms, o, flux=flux, flux_times=ctx.spectrum.times,
-        band_cols=bandshow.band_lights(ctx.band_of, ctx.layout.active, len(ctx.pi_bands)),
-        keep_rows=bandshow.span_mask(times, spans))
+        ctx.sample_rate, ctx.layout, ctx.timing_ms, o,
+        flux=bandshow.onset_flux(ctx.spectrum, ctx.pi_bands), flux_times=ctx.spectrum.times,
+        band_cols=bandshow.band_lights(ctx.band_of, active, len(ctx.pi_bands)),
+        keep_rows=overlay.window)
+    if not overlay.window.any():
+        return levels
+    return strategies.relay_safe(overlay.apply(levels, active), ctx.sample_rate, ctx.timing_ms,
+                                 o.min_on, o.min_off)
 
 
 def _band_options(ctx, opts) -> BandOptions:
@@ -146,8 +152,6 @@ def _band_options(ctx, opts) -> BandOptions:
 def _b_bands(ctx, opts, name):
     _need_bands(ctx, name)
     o = _band_options(ctx, opts)
-    if o.zoom_style not in ("follow", "levels"):
-        raise PatternError(f"{name}: zoom_style must be \"follow\" or \"levels\"")
     f = ctx.feats
     dark = None
     if o.drop_db is not None:
@@ -155,11 +159,12 @@ def _b_bands(ctx, opts, name):
         dark_mel = strategies.dark_frames(f.mel_db, f.mel_times, o.drop_db, quiet_db=o.quiet_db,
                                           momentary_s=max(0.3, bp))
         dark = np.interp(ctx.spectrum.times, f.mel_times, dark_mel.astype(float)) > 0.5
-    levels, spans = bandshow.band_levels(ctx.spectrum, ctx.pi_bands, ctx.band_of,
-                                         ctx.layout.active, f.beat_times, ctx.rows,
-                                         ctx.sample_rate, ctx.layout.channels, ctx.timing_ms, o,
-                                         dark_frames=dark)
-    _zoom_extra(ctx, name, spans)
+    levels, overlay = bandshow.band_levels(ctx.spectrum, ctx.pi_bands, ctx.band_of,
+                                           ctx.layout.active, f.beat_times, ctx.rows,
+                                           ctx.sample_rate, ctx.layout.channels, ctx.timing_ms, o,
+                                           dark_frames=dark, note_times=_notes(f)[0],
+                                           note_pitch=_notes(f)[1])
+    ctx.extra[name] = overlay.extra()
     return levels
 
 

@@ -14,13 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `bands_calm` is today's FFT look on the Pi's own bands and `custom_channel_mapping`,
     with on/off minimums in beats. On Wizards in Winter each light switches 75 times a
     minute, against the FFT's 191.
-  - `bands_zoom` adds Steve's zoom idea. When a passage's notes sit in one or two bands
-    (the piano runs in Wizards in Winter), that range is spread over every light and the
-    lights follow the loudest note, so the run travels across the display.
+  - `bands_zoom` makes runs travel across the display:
+    - Steve's zoom: when a passage's notes sit in one or two bands (the 92–97 s piano
+      passage in Wizards in Winter), that range is spread over every light and the lights
+      follow the loudest note.
+    - Run sweeps: each fast scale run the note tracker finds lights one band per note,
+      end to end. These cover the short runs between hits.
   - `onset_pi` and `onset_pi_zoom` are the dynamic hit pattern on the FFT's bands instead
-    of an even mel split, with short gaps bridged.
+    of an even mel split, with short gaps bridged. The zoom and sweeps are exempt from the
+    drop cut, which had been erasing `onset_runs`' sweeps.
   - Existing patterns render byte-for-byte as before. New options: `bands` (base),
-    `onset_bands` `bands = "pi"`, `bridge_beats` and `zoom*`.
+    `onset_bands` `bands = "pi"`, `bridge_beats`, `zoom*`, `follow_*` and `sweep_runs`.
 - **Button manager as its own service** (`bin/install_buttons_service.sh`).
   The button manager drives the physical buttons and the audio relay, but
   only cron's `bin/start_music_and_lights` started it, and
