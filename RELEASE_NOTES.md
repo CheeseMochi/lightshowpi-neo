@@ -99,6 +99,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### 🐛 Notable Fixes
 
+- Repeat mode is the same in the web UI and on the buttons: the dashboard
+  shows it whether you switched it on there or held the physical button, and
+  either one switches it off. Stopping the show ends repeat mode.
 - LED strips and matrices over sACN (e.g. an ESPixelStick) light up again: they
   no longer need BiblioPixel, which can't be installed on Neo. All matrix
   patterns draw exactly as before. SPI and SERIAL LED configs still need

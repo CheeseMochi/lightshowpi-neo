@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
 import event_log
 from api.core.config import APIConfig
 from api.models.schemas import LightshowState
+from api.services.button_manager import REPEAT_STATE_KEY
 from api.services.show_processes import default_runner, find_show_pids, show_loop_pid
 
 log = logging.getLogger(__name__)
@@ -418,6 +419,8 @@ class LightshowManager:
         """
         Stop the lightshow (and the playlist loop, so no next song starts).
 
+        Also ends repeat mode, which would otherwise start the next song.
+
         Args:
             graceful: If True, send SIGTERM; if False, send SIGKILL
             source: Who asked, for the event log (api, schedule, button)
@@ -428,6 +431,7 @@ class LightshowManager:
         Returns:
             bool: True if stopped successfully
         """
+        self._end_repeat_mode()
         was_running = self.process is not None or self._looping()
         if not was_running and include_adopted:
             found = self.adopted_show(fresh=True)
@@ -447,6 +451,20 @@ class LightshowManager:
                 record_event("error", source=source, user=user, action="stop",
                              message=self.error_message)
         return ok
+
+    def _end_repeat_mode(self) -> None:
+        """Turn repeat mode off in the shared state file.
+
+        The button manager's repeat loop queues a song whenever none is
+        playing, so a stopped show (web UI, schedule) would start again.
+        """
+        try:
+            self.config.reload_state()
+            if self.config.get_state(REPEAT_STATE_KEY, "") == "1":
+                self.config.update_state(REPEAT_STATE_KEY, "0")
+                log.info("Repeat mode ended by show stop")
+        except Exception as e:  # noqa: BLE001 - stopping must not fail on this
+            log.warning(f"Could not clear {REPEAT_STATE_KEY}: {e}")
 
     def _stop(self, graceful: bool = True) -> bool:
         """Stop the show process (see stop())."""
