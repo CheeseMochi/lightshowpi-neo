@@ -198,6 +198,15 @@ class OnsetOptions:
     drop_window: float = 3.0           # "recent peak" = loudest point in this many seconds (s)
     scheduler: str = "smart"           # "smart": shorten/overflow/strongest-wins; "first": first hit wins
     overflow: int = 1                  # smart: try neighbour lights up to this many places away
+    bands: str = "mel"                 # "mel": 64 mel bins split evenly (the original);
+                                       # "pi": the Pi's own FFT bands and channel mapping
+    bridge_beats: float = 0.0          # fill OFF gaps up to this many beats (calmer: busy
+                                       # bands stay lit instead of blinking on every hit)
+    zoom: bool = False                 # "pi" bands: spread narrow stretches over every light
+    zoom_bands: int = 2                # (see bandshow.BandOptions)
+    zoom_margin: float = 1.0
+    zoom_seconds: float = 2.0
+    zoom_lowest_hz: float = 200.0
 
 
 RELAY_PRESETS = {
@@ -381,6 +390,20 @@ def cut(levels: np.ndarray, dark: np.ndarray, min_on_rows: int,
     return out
 
 
+def bridge_gaps(levels: np.ndarray, max_gap_rows: int) -> np.ndarray:
+    """Fill OFF gaps of at most ``max_gap_rows`` between two ON runs, per column."""
+    out = np.array(levels, dtype=float)
+    if max_gap_rows <= 0:
+        return out
+    for c in range(out.shape[1]):
+        prev_end = None
+        for start, end in safety.runs(out[:, c] > 0.5):
+            if prev_end is not None and start - prev_end <= max_gap_rows:
+                out[prev_end:start, c] = 1.0
+            prev_end = end
+    return out
+
+
 def _moving_median(x: np.ndarray, width: int) -> np.ndarray:
     width = max(1, width | 1)
     pad = width // 2
@@ -398,12 +421,20 @@ def band_flux(mel_db: np.ndarray, groups: int) -> np.ndarray:
 
 def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: int,
                 sample_rate: int, layout: Layout, timing_ms: int = 25,
-                opts: Optional[OnsetOptions] = None) -> np.ndarray:
+                opts: Optional[OnsetOptions] = None, flux: Optional[np.ndarray] = None,
+                flux_times: Optional[np.ndarray] = None,
+                band_cols: Optional[List[List[int]]] = None,
+                keep_rows: Optional[np.ndarray] = None) -> np.ndarray:
     """
     Event-based band triggering: the FFT show's "one band per channel" idea,
     but channels fire on hits (spectral flux peaks) instead of sustained level.
     Hits near a beat snap onto it; each pulse holds about half a beat; at most
     half the channels may start in any one beat (the strongest win).
+
+    By default each active channel gets an even share of the mel bins. Pass
+    ``flux`` ([bands, frames] at ``flux_times``) and ``band_cols`` (the lights
+    of each band) to use other bands, e.g. the Pi's (bandshow.onset_flux).
+    ``keep_rows`` (bool per row) are exempt from the drop cut (zoomed runs).
     """
     opts = opts or OnsetOptions()
     times = row_times(rows, sample_rate, timing_ms)
@@ -415,7 +446,11 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
     beats = np.asarray(beat_times, dtype=float)
     beat_period = float(np.median(np.diff(beats))) if beats.size > 1 else 0.5
     hold = float(np.clip(opts.hold_beats * beat_period, opts.min_on, max(opts.min_on, beat_period)))
-    hop = float(np.median(np.diff(mel_times)))
+    if flux is None:
+        flux, flux_times = band_flux(mel_db, len(active)), mel_times
+        band_cols = [[c] for c in active]
+    flux_times = np.asarray(flux_times, dtype=float)
+    hop = float(np.median(np.diff(flux_times)))
     width = int(round(opts.window / hop))
     smart = opts.scheduler == "smart"
     # "first" (the original): one hit per band per hold + gap. "smart": detect
@@ -429,10 +464,11 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
     rank = loudness_rank(energy_db) if energy_db.size else None
 
     hits = []   # (time, strength, channel)
-    flux = band_flux(mel_db, len(active))
     # strongest band's 99th percentile: robust to hits being a tiny share of frames
     floor = opts.floor * float(np.percentile(flux, 99, axis=1).max()) if flux.size else 0.0
-    for band, channel in enumerate(active):
+    for band, channels in enumerate(band_cols):
+        if not channels:
+            continue
         f = flux[band]
         med = _moving_median(f, width)
         mad = _moving_median(np.abs(f - med), width) + 1e-6
@@ -443,7 +479,7 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
             if t - last < min_gap:
                 continue
             last = t
-            hits.append((mel_times[t], float(score[t]), channel))
+            hits.extend((flux_times[t], float(score[t]), channel) for channel in channels)
 
     if beats.size:
         snapped = []
@@ -492,12 +528,17 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
             r0 = int(np.searchsorted(times, t - 1e-9))
             out[r0:r0 + hold_rows, channel] = 1.0
     out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
+    if opts.bridge_beats > 0:
+        out = bridge_gaps(out, seconds_to_rows(opts.bridge_beats * beat_period, sample_rate,
+                                               timing_ms))
     if opts.drop_db is None:
         return out
     # Track drops immediately: near-silence and sudden sustained drops go dark
     dark = dark_frames(mel_db, mel_times, opts.drop_db, opts.drop_sustain, opts.drop_window,
                        opts.quiet_db, momentary_s=max(0.3, beat_period))
     dark_rows = np.interp(times, mel_times, dark.astype(float)) > 0.5
+    if keep_rows is not None:
+        dark_rows &= ~np.asarray(keep_rows, dtype=bool)
     return cut(out, dark_rows, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
                seconds_to_rows(opts.min_off, sample_rate, timing_ms))
 

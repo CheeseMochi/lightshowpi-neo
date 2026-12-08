@@ -31,7 +31,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lspcompose import audio as audio_mod  # noqa: E402
-from lspcompose import baseline, csvio, metrics, preview, stems, strategies  # noqa: E402
+from lspcompose import baseline, csvio, metrics, preview, spectrum, stems, strategies  # noqa: E402
 from lspcompose.preview import spans_by_channel  # noqa: E402
 from lspcompose.timing import frames_per_row, row_count, row_period  # noqa: E402
 from lspcompose import layout as layout_mod  # noqa: E402
@@ -166,8 +166,15 @@ def bundle_one(song, args):
             stem_feats = stems.features_cached(song, pcm, sr, os.path.join(args.out_dir, ".cache"))
         except Exception as e:   # model download or torch failure: skip stems, keep the rest
             print(f"  ! instrument separation failed ({type(e).__name__}: {e}); skipping 'stems'")
+    # The band patterns: the Pi's bands and mapping (virtual columns show their mirror's band)
+    spec = spectrum.compute_cached(song, audio.samples, sr, os.path.join(args.out_dir, ".cache"))
+    bands, base_band = spectrum.pi_bands(base, mapping)
+    band_of = [None if c in layout.dead else
+               base_band[c if c < base else pi_layout.mirror_source(c)]
+               for c in range(args.channels)]
     ctx = Context(feats, rows, sr, layout, args.timing_ms, args.min_on, args.min_off, fft_grid,
-                  stem_feats, order=parse_channels(args.order) or None)
+                  stem_feats, order=parse_channels(args.order) or None, spectrum=spec,
+                  pi_bands=bands, band_of=band_of)
 
     # Clip: row-aligned, so clip row i == full row (k + i)
     # Default clip: around the biggest drop (to show the drop cut), else the loudest part

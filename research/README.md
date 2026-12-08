@@ -107,7 +107,21 @@ ssh. That's useful for 30 s A/B clips back to back.
 | 11 | `vu_meter` | A bar graph from channel 1 up, refreshed on each beat. |
 | 12 | `beat_ab` | Odd and even channels swap on every beat. |
 | 13 | `sections` | A different look per song section (sparse → A/B → chase → all-pulse, by loudness), and the same look when a section repeats. A short blackout and a flash lead into louder sections. |
-| 14 | `test_alternate` | Odd/even swap every 0.5 s whatever the music does. It checks the CSV path and audio/light sync. |
+| 14 | `bands_calm` | **Today's show, calm.** The FFT show's own bands and channel mapping (`custom_channel_mapping`; production is 5 bands on 7 lights), so lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat. Wizards in Winter: 75 switches per light per minute against the FFT's 191. |
+| 15 | `bands_zoom` | `bands_calm` plus **zoom**: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for 2 s or more, that range is spread over every band for the stretch and the lights follow the loudest note, so the run travels end to end. Bass-only stretches don't zoom. |
+| 16 | `onset_pi` | `onset_dynamic` on the **FFT's bands** (`bands = "pi"`) instead of an even mel split, which put kick, bass and melody on light 1 and four lights above 1.8 kHz. Gaps under a quarter beat are bridged (`bridge_beats`), so a busy band stays lit instead of blinking every hit. |
+| 17 | `onset_pi_zoom` | `onset_pi` plus zoom. A zoomed run is exempt from the drop cut, which otherwise reads a quiet solo after a loud part as a "drop" and goes dark. |
+| 18 | `test_alternate` | Odd/even swap every 0.5 s whatever the music does. It checks the CSV path and audio/light sync. |
+
+**Band patterns and zoom** (14–17): `research/lspcompose/spectrum.py` computes a semitone
+spectrogram once per song (cached next to the features), and the patterns sum it into the
+Pi's bands, using fft.py's exact edges and your `--fft-mapping`. Lights that share a band
+(1 and 2, 4 and 6 in production) stay identical. Zoom finds stretches where at most
+`zoom_bands` bands (judged below 4.2 kHz: above that it's overtones and cymbals) are within
+`zoom_margin` std of the loudest, for at least `zoom_seconds`. The zoomed range follows where
+the loudest note goes, and its bands are spread in the Pi's band order, low to high. The
+manifest reports `zoom_spans` and `zoom_seconds` per variant. Every option is in the
+`patterns.toml` header.
 
 **The drop cut** (variants 4–8): the cut lands on the loudness cliff itself (on Deck
 the Halls at 44.8 s it switches off within one 25 ms row of the drop). The lights stay dark until
@@ -204,7 +218,7 @@ Each variant starts a fresh show process, so expect a few seconds of dark betwee
 that stops early (for example a column mismatch) is reported with the end of the log. Judge
 `sections` in full-song mode (`m`), because a 30 s clip usually sits inside one section.
 
-**Step 0:** play `test_alternate` (menu 14) first. It passes when odd and even channels swap steadily every
+**Step 0:** play `test_alternate` (menu 18) first. It passes when odd and even channels swap steadily every
 0.5 s and stay in time with the music, with no audio dropouts.
 
 ## Single-strategy tool

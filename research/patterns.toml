@@ -18,6 +18,15 @@
 #                   every_beats (1 = every beat, 2 = every other beat)
 #   sections        the beat_chase options (each section picks its own pattern)
 #   alternate       period (seconds)
+#   bands           the Pi's FFT bands and mapping, calmer: on_above, off_below, sd_low,
+#                   sd_high, min_on_beats, min_off_beats, drop_db, quiet_db, zoom,
+#                   zoom_bands, zoom_margin, zoom_seconds, zoom_lowest_hz,
+#                   zoom_style (follow|levels), follow_db
+#   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
+#                   bridge_beats, and with bands = "pi" the zoom options above
+#
+# zoom: when the notes sit in one or two of the Pi's bands (a piano run, a solo) for at
+# least zoom_seconds, that range is spread over every light for the stretch.
 #
 # Every pattern also takes min_on / min_off (seconds) to override the relay preset.
 #
@@ -110,6 +119,38 @@ pattern = "ab"
 title = "Sections"
 description = "A different look per song section (sparse, A/B, chase, all-pulse by loudness), the same look when a section repeats; a blackout and flash into louder sections."
 base = "sections"
+
+# --- Band patterns: the Pi's own FFT bands and channel mapping, calmer, with zoom ---------
+
+[patterns.bands_calm]
+title = "Today's show, calm"
+description = "The FFT show's own bands and channel mapping, so the lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat. Far less blinking."
+base = "bands"
+
+[patterns.bands_zoom]
+title = "Today's show, calm + zoom"
+description = "The calm FFT look, plus: when the music narrows to one or two bands (a piano run, a solo), that range is spread over every light for the stretch and the lights follow the loudest note, so the run sweeps end to end instead of flickering one light."
+base = "bands"
+zoom = true
+
+[patterns.onset_pi]
+title = "Hits on the FFT's bands"
+description = "Hits per band, dynamic, with the drop cut, but on the FFT show's bands and mapping (bass, kick and melody on separate lights, as today), and a busy band stays lit instead of blinking on every hit."
+base = "onset_bands"
+dynamic = true
+drop_db = 10.0
+bands = "pi"
+bridge_beats = 0.25
+
+[patterns.onset_pi_zoom]
+title = "Hits on the FFT's bands + zoom"
+description = "Hits on the FFT's bands, plus the zoom: when the music narrows to one or two bands, that range is spread over every light so a run's notes hit lights end to end (and aren't cut dark as a 'drop')."
+base = "onset_bands"
+dynamic = true
+drop_db = 10.0
+bands = "pi"
+bridge_beats = 0.25
+zoom = true
 
 [patterns.test_alternate]
 title = "Test pattern"
