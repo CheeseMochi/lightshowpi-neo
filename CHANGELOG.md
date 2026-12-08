@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `bands_voices` and `onset_pi_voices` use all three, for a cappella songs and quiet solos.
     Voices zoom lights one light at a time, held at least a beat (`voice_hold_beats`), at
     least 4 semitones per light (`voice_semitones`).
+  - Run sweeps keep time with the run: they light from the run's first note even after a
+    drop (`sweep_dark_beats`, 0), each step lasts its note (not half a beat), long runs are
+    paced over the lights left instead of parking on the end light, the last light lets go
+    at the next note, and run notes are snapped onto the audio's onsets.
 - **`/api/layout` reports `always_off`**: the `[lightshow] always_off_channels` as 0-based
   show channels. The pattern lab keeps them dark in every build (`bundle.py --dead`
   overrides; `--dead none` for none).

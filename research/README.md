@@ -124,8 +124,11 @@ Pi's bands, using fft.py's exact edges and your `--fft-mapping`. Lights that sha
 the loudest note goes. Run sweeps (`sweep_runs`) use the same run detector as `onset_runs`.
 Sweeps walk (`sweep_style = "walk"`): a light up per rising note, down per falling one,
 stopping at the ends; a run within a beat of the last carries on from where it stopped,
-else it starts at the end it moves away from. A run that starts in a drop starts walking
-after the half beat of dark. `"pitch"` (each note's place in the run's range, which skips
+else it starts at the end it moves away from. A run with more moves than lights left is
+paced so it reaches the end on its last note, and it lets go when the next note sounds (or
+after `zoom_hold_beats`). Run notes are snapped onto the audio's onsets (the note tracker
+hears attacks ~35 ms late). A run that starts in a drop lights from its first note: the run
+is the music coming back (`sweep_dark_beats`, 0; zoom still waits `zoom_dark_beats`). `"pitch"` (each note's place in the run's range, which skips
 lights on short runs) and `"fill"` are the alternatives. Zoom still follows the loudest
 note's place in the zoomed range.
 Both give every light that is on in the show its own step, in `--order` if given (else

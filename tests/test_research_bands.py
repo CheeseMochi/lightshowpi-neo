@@ -384,13 +384,16 @@ def test_sweeps_survive_the_drop_cut_in_hit_patterns():
         beat_times=BEATS, note_times=RUN_TIMES, note_pitch=RUN_UP, mel_times=mel_times,
         mel_db=mel_db, energy_times=mel_times, energy_db=np.full(frames, -20.0))
     v = pattern_variant("x", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
-                              "sweep_runs": True})
+                              "sweep_runs": True, "sweep_dark_beats": 0.5})
     levels = v.build(ctx)
     times = timing.row_times(ctx.rows, SR)
     in_run = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[-1])
     assert levels[in_run].sum() > 0                          # the sweep shows in the drop
     first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)
     assert levels[first].sum() == 0                          # ...after half a beat of dark
+    default = pattern_variant("d", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
+                                    "sweep_runs": True}).build(ctx)
+    assert default[(times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.05)].sum() > 0  # first note
     assert levels[(times > 6.6) & (times < seconds)].sum() == 0   # the rest stays cut
     assert ctx.extra["x"]["run_sweeps"] == 1
     plain = pattern_variant("y", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0})
@@ -420,14 +423,15 @@ def test_onset_runs_pattern_fills_on_the_fft_bands_and_shows_in_a_drop():
     ctx = _drop_ctx()
     levels = BY_NAME["onset_runs"].build(ctx)
     times = timing.row_times(ctx.rows, SR)
-    # The walk starts after half a beat of dark: the 5 notes left fill lights 1-5
+    # A run is the music coming back: it lights from its first note, even in a drop,
+    # and its 8 notes are paced over the display so the last one fills it
+    first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.05)
+    assert levels[first].sum() > 0
     late = (times >= RUN_TIMES[-1]) & (times < RUN_TIMES[-1] + 0.05)
-    assert levels[late][:, :5].min() == 1.0 and levels[late][:, 5:].max() == 0.0
-    first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)
-    assert levels[first].sum() == 0                          # half a beat of dark first
-    walked = times >= RUN_TIMES[0] + 0.25
-    first_lit = [times[walked & (levels[:, c] > 0.5)].min() for c in range(5)]
-    assert first_lit == sorted(first_lit)                    # one light more per note
+    assert levels[late].min() == 1.0
+    walked = times >= RUN_TIMES[0]
+    first_lit = [times[walked & (levels[:, c] > 0.5)].min() for c in range(levels.shape[1])]
+    assert first_lit == sorted(first_lit)                    # lights fill one way
     assert ctx.extra["onset_runs"]["run_sweeps"] == 1
 
 
@@ -523,7 +527,7 @@ def test_a_sweep_in_a_drop_walks_from_the_first_light_after_the_dark():
     from lspcompose.variants import pattern_variant
     ctx = _drop_ctx()
     levels = pattern_variant("x", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
-                                   "sweep_runs": True}).build(ctx)
+                                   "sweep_runs": True, "sweep_dark_beats": 0.5}).build(ctx)
     times = timing.row_times(ctx.rows, SR)
     after = (times >= RUN_TIMES[0] + 0.25) & (times < RUN_TIMES[-1])
     first_row = np.flatnonzero(after & (levels.max(axis=1) > 0.5))[0]
@@ -809,3 +813,16 @@ def test_dwell_holds_before_moving():
     assert bandshow.dwell(np.array([0, 1, 0, 2, 2, 2, 1, 1]), 3).tolist() == [0, 0, 0, 2, 2, 2, 1, 1]
     wide = bandshow.widen(spectrum.ZoomSpan(0, 1, (1, 2), 400.0, 500.0), 24)
     assert np.log2(wide.hi_hz / wide.lo_hz) == pytest.approx(2.0)
+
+
+def test_long_runs_are_paced_over_the_lights_left():
+    # 10 rising notes on 6 lights: the walk reaches the top on the last note, not the 6th
+    pos = bandshow.walk_positions(60.0 + np.arange(10), 6, 0).tolist()
+    assert pos[0] == 0 and pos[-1] == 5 and pos == sorted(pos)
+    assert max(pos[:-1]) < 5                                 # not parked at the end early
+    assert bandshow.walk_positions([60, 62, 64], 6, 0).tolist() == [0, 1, 2]   # short: per note
+
+
+def test_run_notes_snap_onto_the_audio_onsets():
+    snapped = bandshow.snap_notes([1.03, 2.5, 3.0], [1.0, 2.0, 3.02])
+    assert snapped.tolist() == [1.0, 2.5, 3.02]              # 2.5 has no onset within 60 ms

@@ -139,7 +139,9 @@ def _steps(ctx) -> List[List[int]]:
 
 
 def _notes(f):
-    return getattr(f, "note_times", None), getattr(f, "note_pitch", None)
+    """Note onsets (snapped onto the audio's own onsets) and pitches, for run sweeps."""
+    return (bandshow.snap_notes(getattr(f, "note_times", None), getattr(f, "onset_times", None)),
+            getattr(f, "note_pitch", None))
 
 
 def _b_onset(ctx, opts, name):

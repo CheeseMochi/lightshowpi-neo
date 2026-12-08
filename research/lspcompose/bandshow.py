@@ -57,7 +57,9 @@ class BandOptions:
                                     # lights stay on behind it; "pitch": each note's light
                                     # is its place in the run's pitch range
     zoom_hold_beats: float = 0.5    # zoom and sweeps: each light stays on at least this long
-    zoom_dark_beats: float = 0.5    # a zoom or sweep starting in a drop stays dark this long first
+    zoom_dark_beats: float = 0.5    # a zoom starting in a drop stays dark this long first
+    sweep_dark_beats: float = 0.0   # ...and a run sweep this long (0: a run is the music coming
+                                    # back, so it lights from its first note)
     repeats: str = "off"            # steady pulsing (a chug) after repeat_beats: "chase"
                                     # moves each pulse along the pulsing lights, "thin"
                                     # drops off-beats then every other beat (repeats.py)
@@ -72,7 +74,7 @@ OVERLAY_KEYS = ("zoom", "zoom_bands", "zoom_margin", "zoom_seconds", "zoom_lowes
                 "zoom_bassless_db",
                 "follow_db", "follow_smooth", "voice_semitones", "voice_hold_beats",
                 "sweep_runs", "sweep_style", "zoom_hold_beats",
-                "zoom_dark_beats", "quiet_db",
+                "zoom_dark_beats", "sweep_dark_beats", "quiet_db",
                 "min_on", "min_off")
 
 
@@ -175,6 +177,19 @@ def follow_voice(spec: Spectrum, span: ZoomSpan, n: int, semitones: float, hold_
     return out
 
 
+def snap_notes(note_times, onset_times, reach: float = 0.06):
+    """Note onsets moved onto the nearest audio onset within ``reach`` s (the
+    note tracker hears attacks a little late); others stay put."""
+    if note_times is None or onset_times is None or len(onset_times) == 0:
+        return note_times
+    t = np.asarray(note_times, dtype=float)
+    on = np.sort(np.asarray(onset_times, dtype=float))
+    i = np.clip(np.searchsorted(on, t), 1, max(on.size - 1, 1))
+    prev, nxt = on[np.maximum(i - 1, 0)], on[np.minimum(i, on.size - 1)]
+    best = np.where(np.abs(t - prev) <= np.abs(nxt - t), prev, nxt)
+    return np.where(np.abs(best - t) <= reach, best, t)
+
+
 def run_bands(run: "strategies.Run", n: int) -> np.ndarray:
     """The band each note of a run lands on: its place in the run's pitch range."""
     lo, hi = float(np.min(run.pitch)), float(np.max(run.pitch))
@@ -188,14 +203,30 @@ def walk_positions(pitch, n: int, start: int) -> np.ndarray:
     """
     The light each note of a run lands on, walking from ``start``: one light up
     when the note rises, one down when it falls, staying put on a repeat, and
-    stopping at the ends (never wrapping or bouncing back).
+    stopping at the ends (never wrapping or bouncing back). A run with more
+    moves one way than lights left that way is paced: its moves are spread
+    over the lights left, so it reaches the end on its last note instead of
+    sitting there for the rest of the run.
     """
     pitch = np.asarray(pitch, dtype=float)
     pos = np.empty(pitch.size, dtype=int)
     p = int(np.clip(start, 0, n - 1))
+    steps = np.sign(np.rint(np.diff(pitch))) if pitch.size > 1 else np.zeros(0)
+    ups, downs = int((steps > 0).sum()), int((steps < 0).sum())
+    one_way = (ups == 0) != (downs == 0)
+    moves = ups + downs
+    room = (n - 1 - p) if ups else p
+    if one_way and moves > room > 0:
+        direction = 1 if ups else -1
+        k = 0
+        pos[0] = p
+        for i, step in enumerate(steps, start=1):
+            k += bool(step)
+            pos[i] = p + direction * (k * room // moves)
+        return pos
     for i in range(pitch.size):
         if i:
-            p = int(np.clip(p + np.sign(np.rint(pitch[i] - pitch[i - 1])), 0, n - 1))
+            p = int(np.clip(p + steps[i - 1], 0, n - 1))
         pos[i] = p
     return pos
 
@@ -232,6 +263,7 @@ class Overlay:
     window: np.ndarray            # bool per row: where the overlay replaces the base look
     spans: List[ZoomSpan]
     runs: list                    # strategies.Run
+    run_rows: Optional[np.ndarray] = None   # bool per row: rows a run sweep owns
 
     def apply(self, base: np.ndarray, active: Sequence[int]) -> np.ndarray:
         """The base look with the overlay's lights inside its window."""
@@ -241,17 +273,21 @@ class Overlay:
             out[np.ix_(self.window, cols)] = self.levels[np.ix_(self.window, cols)]
         return out
 
-    def delay_after_dark(self, dark_rows: np.ndarray, delay_rows: int) -> None:
+    def delay_after_dark(self, dark_rows: np.ndarray, delay_rows: int,
+                         run_delay_rows: Optional[int] = None) -> None:
         """
-        A zoom or sweep that starts while the lights are cut dark (a drop) stays
-        dark for its first ``delay_rows``: the drop reads first, then the run.
+        A zoom that starts while the lights are cut dark (a drop) stays dark for
+        its first ``delay_rows``: the drop reads first, then the zoom. A run
+        sweep waits ``run_delay_rows`` instead (default: the same).
         """
-        if delay_rows <= 0:
+        run_delay_rows = delay_rows if run_delay_rows is None else run_delay_rows
+        if delay_rows <= 0 and run_delay_rows <= 0:
             return
         dark_rows = np.asarray(dark_rows, dtype=bool)
         for start, end in safety.runs(self.window):
             if starts_dark(dark_rows, start):
-                stop = min(end, start + delay_rows)
+                is_run = self.run_rows is not None and bool(self.run_rows[start])
+                stop = min(end, start + (run_delay_rows if is_run else delay_rows))
                 self.window[start:stop] = False
                 self.levels[start:stop] = 0.0
 
@@ -313,19 +349,27 @@ def zoom_overlay(spec: Spectrum, bands, steps: Sequence[Sequence[int]], beat_tim
 
     dark = None if dark_rows is None else np.asarray(dark_rows, dtype=bool)
     delay_s = opts.zoom_dark_beats * period
+    run_delay_s = getattr(opts, "sweep_dark_beats", opts.zoom_dark_beats) * period
+    run_rows = np.zeros(rows, dtype=bool)
     if opts.sweep_runs and note_times is not None and note_pitch is not None:
         runs = strategies.find_runs(note_times, note_pitch)
         style = getattr(opts, "sweep_style", "walk")
         carry, carry_until = None, -np.inf
+        notes_after = np.sort(np.asarray(note_times, dtype=float))
         for run in runs:
-            here = (times >= run.start - 1e-9) & (times < run.end + hold)
+            # let go when the next note after the run sounds, or after the hold
+            k = int(np.searchsorted(notes_after, run.end + 0.03))
+            release = min(run.end + hold, notes_after[k]) if k < notes_after.size else run.end + hold
+            release = max(release, run.end + opts.min_on)
+            here = (times >= run.start - 1e-9) & (times < release)
             out[here] = 0.0
             window |= here
+            run_rows |= here
             t, pitch = np.asarray(run.times), np.asarray(run.pitch)
             first_row = int(np.searchsorted(times, run.start - 1e-9))
-            if (dark is not None and delay_s > 0 and first_row < rows
+            if (dark is not None and run_delay_s > 0 and first_row < rows
                     and starts_dark(dark, first_row)):
-                keep = t >= run.start + delay_s - 1e-9      # walk from the first note after
+                keep = t >= run.start + run_delay_s - 1e-9  # walk from the first note after
                 t, pitch = t[keep], pitch[keep]
             if t.size == 0:
                 continue
@@ -335,24 +379,31 @@ def zoom_overlay(spec: Spectrum, bands, steps: Sequence[Sequence[int]], beat_tim
                 start = walk_start(run.direction, n, carry if t[0] <= carry_until else None)
                 pos = walk_positions(pitch, n, start)
                 carry, carry_until = int(pos[-1]), run.end + period
-            ends = list(t[1:]) + [run.end + hold]
+            ends = list(t[1:]) + [release]
             per_step = np.zeros((rows, n))
             for t0, t1, p in zip(t, ends, pos):
                 if style == "fill":                 # everything walked so far stays on
                     lo, hi = sorted((int(pos[0]), int(p)))
-                    per_step[(times >= t0 - 1e-9) & (times < run.end + hold), lo:hi + 1] = 1.0
+                    per_step[(times >= t0 - 1e-9) & (times < release), lo:hi + 1] = 1.0
                 else:
                     per_step[(times >= t0 - 1e-9) & (times < t1), p] = 1.0
             for b, cols in enumerate(lights):
                 for c in cols:
                     out[here, c] = per_step[here, b]
 
-    out = safety.apply(out, seconds_to_rows(hold, sample_rate, timing_ms),
-                       seconds_to_rows(opts.min_off, sample_rate, timing_ms))
+    off_rows = seconds_to_rows(opts.min_off, sample_rate, timing_ms)
+    held = safety.apply(out, seconds_to_rows(hold, sample_rate, timing_ms), off_rows)
+    if run_rows.any():                      # a run's steps follow its notes: relay minimum only
+        steps_only = safety.apply(out, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
+                                  off_rows)
+        out = np.where(run_rows[:, None], steps_only, held)
+    else:
+        out = held
     out[~window] = 0.0
-    overlay = Overlay(out, window, spans, runs)
+    overlay = Overlay(out, window, spans, runs, run_rows)
     if dark is not None:
-        overlay.delay_after_dark(dark, seconds_to_rows(delay_s, sample_rate, timing_ms))
+        overlay.delay_after_dark(dark, seconds_to_rows(delay_s, sample_rate, timing_ms),
+                                 seconds_to_rows(run_delay_s, sample_rate, timing_ms))
     return overlay
 
 
