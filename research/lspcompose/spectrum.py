@@ -55,9 +55,18 @@ class Spectrum:
         """Power per band in dB: [bands, frames]."""
         return 10.0 * np.log10(np.maximum(self.bands_power(band_edges, frames), 1e-12))
 
-    def bands_flux(self, band_edges, frames: Optional[slice] = None) -> np.ndarray:
-        """Positive spectral flux per band (dB rises summed over the band's bins)."""
+    def bands_flux(self, band_edges, frames: Optional[slice] = None,
+                   floor_db: float = 0.0) -> np.ndarray:
+        """
+        Positive spectral flux per band (dB rises summed over the band's bins).
+        ``floor_db`` > 0: bins are floored that far below the song's loud level
+        first, so a silent band's noise (whose dB wobbles as much as a loud
+        note's) adds nothing.
+        """
         db = self.db if frames is None else self.db[:, frames]
+        if floor_db > 0:
+            ref = float(np.percentile(self.db.max(axis=0), 95))
+            db = np.maximum(db, ref - floor_db)
         rise = np.maximum(0.0, np.diff(db.astype(np.float64), axis=1, prepend=db[:, :1]))
         w = np.array([self.weights(lo, hi) for lo, hi in band_edges])
         return w @ rise
@@ -84,6 +93,32 @@ def pi_bands(channels: int, mapping: Optional[Sequence[int]] = None, fmin: float
     e = fmin * step ** np.arange(n + 1)
     bands = [(float(x), float(y)) for x, y in zip(e[:-1], e[1:])]
     return bands, ([int(m) - 1 for m in mapping] if custom else list(range(channels)))
+
+
+def song_range(spec: "Spectrum", low_q: float = 0.03, high_q: float = 0.97,
+               within_db: float = 30.0, alive_db: float = 35.0) -> Tuple[float, float]:
+    """
+    The song's own range (Hz): where its notes are in play. A bin is in play in
+    a frame when it's within ``within_db`` of that frame's loudest bin (frames
+    within ``alive_db`` of the song's loud level, quiet passages included); the
+    range spans ``low_q``..``high_q`` of all in-play bins.
+    """
+    top = spec.db.max(axis=0)
+    alive = top >= np.percentile(top, 95) - alive_db
+    if not alive.any():
+        return FMIN, FMAX
+    rel = spec.db[:, alive] - top[alive]
+    occ = (rel > -within_db).sum(axis=1).astype(float)
+    cum = np.cumsum(occ) / max(occ.sum(), 1.0)
+    centres = np.sqrt(spec.edges[:-1] * spec.edges[1:])
+    lo = float(centres[min(np.searchsorted(cum, low_q), centres.size - 1)])
+    hi = float(centres[min(np.searchsorted(cum, high_q), centres.size - 1)])
+    return max(lo, FMIN), min(max(hi, lo * 4), FMAX)
+
+
+def song_bands(spec: "Spectrum", n: int) -> List[Tuple[float, float]]:
+    """n log-spaced bands over the song's own range (song_range), low to high."""
+    return log_edges(*song_range(spec), n)
 
 
 def _weight_matrix(freqs: np.ndarray, edges: np.ndarray) -> np.ndarray:
@@ -154,6 +189,11 @@ class ZoomOptions:
     min_semitones: float = 12.0  # zoomed range is at least this wide
     notes_below_hz: float = 4200.0  # judge only bands centred below this (the top of a piano):
                                     # above it is harmonics and cymbals, not notes
+    bassless_db: float = 0.0    # also zoom where the bass drops out (everything under
+                                # bassless_hz this many dB under the loudest band), however many
+                                # bands the rest use: a cappella voices, a solo over bells (0 = off)
+    bassless_hz: float = 75.0   # "bass" = kick, beatbox and bass guitar (the Pi's lowest band),
+                                # judged the same whatever the bands, so a bass singer isn't it
     lowest_hz: float = 200.0    # don't zoom stretches carried by the bass alone (narrow bands
                                 # centred below this): that's drums and bass, not a run
 
@@ -165,6 +205,8 @@ class ZoomSpan:
     bands: Tuple[int, int]      # the Pi bands (first, last) the music sat in
     lo_hz: float                # the zoomed range, spread over every band
     hi_hz: float
+    voices: bool = False        # found because the bass dropped out (bassless_db), not narrow:
+                                # followed calmer (bandshow.zoom_overlay)
 
     def edges(self, n: int) -> List[Tuple[float, float]]:
         return log_edges(self.lo_hz, self.hi_hz, n)
@@ -191,9 +233,10 @@ def _snap(t: float, beats: np.ndarray, reach: float) -> float:
 
 
 def narrow_frames(spec: Spectrum, bands: List[Tuple[float, float]],
-                  opts: ZoomOptions) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+                  opts: ZoomOptions) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Per frame: is the music narrow, and which bands (first, last) carry it.
+    Per frame: is the music narrow, which bands (first, last) carry it, and is
+    it zoomable only because the bass dropped out (voices).
 
     Each band is scored like the FFT show does: its level against its own
     song-wide mean and spread (z). A frame is narrow when the bands within
@@ -212,7 +255,13 @@ def narrow_frames(spec: Spectrum, bands: List[Tuple[float, float]],
     last = active.shape[0] - 1 - active[::-1].argmax(axis=0)
     contiguous = active.sum(axis=0) == last - first + 1
     narrow = loud & contiguous & (last - first + 1 <= opts.max_bands)
-    return narrow, first, last
+    voices = np.zeros_like(narrow)
+    if opts.bassless_db > 0:
+        sub = _smooth_rows(spec.bands_power([(FMIN, opts.bassless_hz)]), width)[0]
+        sub_db = 10 * np.log10(np.maximum(sub, 1e-12))
+        voices = loud & (db.max(axis=0) - sub_db >= opts.bassless_db) & ~narrow
+        narrow = narrow | voices
+    return narrow, first, last, voices
 
 
 def find_zoom_spans(spec: Spectrum, bands: List[Tuple[float, float]], beat_times=(),
@@ -228,7 +277,7 @@ def find_zoom_spans(spec: Spectrum, bands: List[Tuple[float, float]], beat_times
     opts = opts or ZoomOptions()
     if len(bands) < 2 or spec.times.size < 3:
         return []
-    narrow, first, last = narrow_frames(spec, bands, opts)
+    narrow, first, last, voice_frames = narrow_frames(spec, bands, opts)
     hop = spec.hop
     gap = int(round(opts.bridge / hop))
     runs = _runs(narrow)
@@ -266,5 +315,6 @@ def find_zoom_spans(spec: Spectrum, bands: List[Tuple[float, float]], beat_times
         start = _snap(float(spec.times[s]), beats, period / 2)
         end = _snap(float(spec.times[min(e, spec.times.size - 1)]), beats, period / 2)
         if end - start >= opts.min_seconds * 0.75:
-            spans.append(ZoomSpan(start, end, (b0, b1), float(2 ** p_lo), float(2 ** p_hi)))
+            spans.append(ZoomSpan(start, end, (b0, b1), float(2 ** p_lo), float(2 ** p_hi),
+                                  voices=bool(voice_frames[s:e].mean() > 0.5)))
     return spans

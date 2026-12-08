@@ -4,6 +4,7 @@ the Pi's own FFT bands, the calm band look, hits on the Pi's bands, and zoom.
 numpy only (no librosa), so these run in CI.
 """
 
+import dataclasses
 import os
 import sys
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ import pytest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "research"))
 
-from lspcompose import bandshow, spectrum, strategies, timing  # noqa: E402
+from lspcompose import bandshow, repeats, spectrum, strategies, timing  # noqa: E402
 from lspcompose.strategies import Layout, OnsetOptions  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -383,13 +384,16 @@ def test_sweeps_survive_the_drop_cut_in_hit_patterns():
         beat_times=BEATS, note_times=RUN_TIMES, note_pitch=RUN_UP, mel_times=mel_times,
         mel_db=mel_db, energy_times=mel_times, energy_db=np.full(frames, -20.0))
     v = pattern_variant("x", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
-                              "sweep_runs": True})
+                              "sweep_runs": True, "sweep_dark_beats": 0.5})
     levels = v.build(ctx)
     times = timing.row_times(ctx.rows, SR)
     in_run = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[-1])
     assert levels[in_run].sum() > 0                          # the sweep shows in the drop
     first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)
     assert levels[first].sum() == 0                          # ...after half a beat of dark
+    default = pattern_variant("d", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
+                                    "sweep_runs": True}).build(ctx)
+    assert default[(times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.05)].sum() > 0  # first note
     assert levels[(times > 6.6) & (times < seconds)].sum() == 0   # the rest stays cut
     assert ctx.extra["x"]["run_sweeps"] == 1
     plain = pattern_variant("y", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0})
@@ -419,10 +423,15 @@ def test_onset_runs_pattern_fills_on_the_fft_bands_and_shows_in_a_drop():
     ctx = _drop_ctx()
     levels = BY_NAME["onset_runs"].build(ctx)
     times = timing.row_times(ctx.rows, SR)
+    # A run is the music coming back: it lights from its first note, even in a drop,
+    # and its 8 notes are paced over the display so the last one fills it
+    first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.05)
+    assert levels[first].sum() > 0
     late = (times >= RUN_TIMES[-1]) & (times < RUN_TIMES[-1] + 0.05)
-    assert levels[late][:, list(range(7))].min() == 1.0      # filled end to end
-    first = (times >= RUN_TIMES[0]) & (times < RUN_TIMES[0] + 0.25)
-    assert levels[first].sum() == 0                          # half a beat of dark first
+    assert levels[late].min() == 1.0
+    walked = times >= RUN_TIMES[0]
+    first_lit = [times[walked & (levels[:, c] > 0.5)].min() for c in range(levels.shape[1])]
+    assert first_lit == sorted(first_lit)                    # lights fill one way
     assert ctx.extra["onset_runs"]["run_sweeps"] == 1
 
 
@@ -457,3 +466,363 @@ def test_sweep_style_is_checked():
     with pytest.raises(PatternError, match="sweep_style"):
         pattern_variant("x", {"base": "onset_bands", "bands": "pi",
                               "sweep_style": "zigzag"}).build(ctx)
+
+
+@pytest.mark.parametrize("name, kind", [
+    ("fft", "FFT"),
+    ("onset_dynamic", "hits · mel bands · dynamic"),
+    ("onset_pi", "hits · FFT bands · dynamic · song hits · quiet limit · chase repeats"),
+    ("onset_runs", "hits · FFT bands · dynamic · song hits · quiet limit · fill sweeps · "
+                   "start flash · chase repeats"),
+    ("bands_zoom", "FFT bands, calm · quiet limit · zoom · sweeps · chase repeats"),
+    ("bands_voices", "FFT bands, calm · quiet limit · song bands · zoom · voices · sweeps · "
+                     "chase repeats"),
+    ("vu_meter", "VU meter"),
+    ("test_alternate", "test"),
+])
+def test_pattern_chips_say_what_each_pattern_does(name, kind):
+    from lspcompose.variants import kind_label, load_library
+    assert kind_label(load_library(local=None).patterns[name]) == kind
+
+
+# ---------------------------------------------------------------------------
+# Walking sweeps, song-wide hits, quiet passages
+# ---------------------------------------------------------------------------
+
+def test_a_walk_moves_one_light_per_note_change_and_stops_at_the_ends():
+    pitch = [60, 62, 62, 64, 59, 57, 65, 67, 69, 71, 72]
+    assert list(bandshow.walk_positions(pitch, 4, 0)) == [0, 1, 1, 2, 1, 0, 1, 2, 3, 3, 3]
+    assert list(bandshow.walk_positions([70, 60, 50], 4, 0)) == [0, 0, 0]   # no wrap at 0
+
+
+def _switched_on(levels, t, at):
+    """The lights that switch on at time ``at``."""
+    r = int(np.searchsorted(t, at - 1e-9))
+    return np.flatnonzero((levels[r] > 0.5) & (levels[r - 1] <= 0.5)).tolist()
+
+
+def test_a_short_run_steps_to_the_next_light_instead_of_skipping():
+    times = RUN_TIMES[:5]
+    pitch = 60.0 + 2 * np.arange(5)                          # 5 notes on 7 lights
+    walk, t, _ = _overlay(times, pitch)
+    jump, _, _ = _overlay(times, pitch, style="pitch")
+    assert [_switched_on(walk.levels, t, x) for x in times] == [[0], [1], [2], [3], [4]]
+    # by place in the run's range, the same run skipped lights
+    assert [_switched_on(jump.levels, t, x) for x in times] == [[0], [2], [3], [4], [6]]
+
+
+def test_a_falling_run_right_after_a_rising_one_walks_back_from_where_it_stopped():
+    up = np.round(np.arange(5.0, 5.0 + 5 * 0.12, 0.12), 3)            # 5 notes up
+    down = np.round(np.arange(up[-1] + 0.4, up[-1] + 0.4 + 5 * 0.12, 0.12), 3)
+    times = np.concatenate([up, down])
+    pitch = np.concatenate([60.0 + 2 * np.arange(5), 70.0 - 2 * np.arange(5)])
+    ov, t, _ = _overlay(times, pitch)
+    assert len(ov.runs) == 2
+    lit_at = [_switched_on(ov.levels, t, x) for x in times]
+    assert lit_at[:5] == [[0], [1], [2], [3], [4]]
+    assert lit_at[5:] == [[4], [3], [2], [1], [0]]           # carried on, not from light 7
+
+
+def test_a_sweep_in_a_drop_walks_from_the_first_light_after_the_dark():
+    from lspcompose.variants import pattern_variant
+    ctx = _drop_ctx()
+    levels = pattern_variant("x", {"base": "onset_bands", "bands": "pi", "drop_db": 10.0,
+                                   "sweep_runs": True, "sweep_dark_beats": 0.5}).build(ctx)
+    times = timing.row_times(ctx.rows, SR)
+    after = (times >= RUN_TIMES[0] + 0.25) & (times < RUN_TIMES[-1])
+    first_row = np.flatnonzero(after & (levels.max(axis=1) > 0.5))[0]
+    assert np.flatnonzero(levels[first_row] > 0.5).tolist() == [0]
+
+
+def _flux_with_solo_blips(frames=1000, seed=3):
+    """5 bands: shared hits every 50 frames in every band, plus band 0 blipping alone."""
+    rng = np.random.default_rng(seed)
+    flux = 0.05 * rng.random((5, frames))
+    flux[:, 25::50] += 1.0                                   # 20 song-wide hits
+    flux[0, 10::50] += 0.3                                   # 20 small bass-only blips
+    flux[4, 25::100] = 0.05                                  # band 4 sits out every other hit
+    return flux, np.arange(frames) * 0.0116
+
+
+def test_song_hits_fire_on_shared_hits_not_one_band_blipping():
+    flux, ft = _flux_with_solo_blips()
+    cols = [[0], [1], [2], [3], [4]]
+    hits = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.5, 43, 5)
+    times = sorted({round(h[0], 4) for h in hits})
+    assert len(times) == 20 and all(round(t / 0.0116) % 50 == 25 for t in times)
+    per_band = {c: sum(1 for h in hits if h[2] == c) for c in range(5)}
+    assert per_band[0] == per_band[1] == 20 and per_band[4] == 10   # band 4: half the hits
+
+
+def test_song_hits_light_bands_together():
+    from lspcompose.variants import pattern_variant
+    ctx = _ctx(song(descending_scale(4)))
+    spec = ctx.spectrum
+    flux = bandshow.onset_flux(spec, ctx.pi_bands)
+    ctx.feats = SimpleNamespace(beat_times=BEATS, note_times=None, note_pitch=None,
+                                mel_times=spec.times, mel_db=np.full((64, spec.times.size), -20.0),
+                                energy_times=spec.times,
+                                energy_db=np.full(spec.times.size, -20.0))
+    assert flux.shape[0] == 5
+    for hits in ("band", "song"):
+        levels = pattern_variant("x", {"base": "onset_bands", "bands": "pi",
+                                       "hits": hits}).build(ctx)
+        assert levels.shape == (ctx.rows, 7)
+    with pytest.raises(Exception, match="hits"):
+        pattern_variant("x", {"base": "onset_bands", "hits": "all"}).build(ctx)
+
+
+def test_dynamic_bands_stop_a_faint_band_blipping_in_a_quiet_passage():
+    # Loud full band, then 5 s where only a faint treble figure plays, then loud again.
+    # The treble sits around its own song average all along, so the FFT look blips it
+    # through the quiet passage too.
+    t = np.arange(int(SR * 15)) / SR
+    loud = ((t < 5) | (t >= 10)).astype(float)
+    gate = (np.floor(t / 0.25) % 2 == 0).astype(float)      # on/off every quarter second
+    audio = (loud * (tone(60, 15) + tone(500, 15) + tone(2000, 15))
+             + 0.02 * gate * np.sin(2 * np.pi * 8000 * t)
+             + 1e-3 * np.random.default_rng(9).standard_normal(t.size)).astype(np.float32)
+    spec = spectrum.compute(audio, SR)
+    bands, band_of = spectrum.pi_bands(7, MAPPING)
+    rows = timing.row_count(audio.size, SR)
+    times = timing.row_times(rows, SR)
+    beats = np.arange(0, 15, 0.5)
+
+    def lit(dynamic):
+        out, _ = bandshow.band_levels(spec, bands, band_of, list(range(7)), beats, rows, SR, 7,
+                                      opts=bandshow.BandOptions(min_on=0.05, min_off=0.05,
+                                                                dynamic=dynamic, quiet_damp=0.5))
+        return out.sum(axis=1)
+
+    plain, damped = lit(False), lit(True)
+    mid = (times > 5.5) & (times < 9.5)
+    edge = (times > 1) & (times < 4)
+    assert plain[mid].sum() > 0                              # the blips the FFT look shows
+    assert damped[mid].sum() < 0.5 * plain[mid].sum()
+    assert damped[edge].mean() >= 0.8 * plain[edge].mean()   # loud parts barely change
+
+
+# ---------------------------------------------------------------------------
+# Steady repetition (repeats.py) and the hit patterns' quiet limit
+# ---------------------------------------------------------------------------
+
+BEAT_ROWS = 16.0                                   # a 0.4 s beat at 25 ms rows
+GRID = np.arange(0, 40) * BEAT_ROWS                 # 40 beats
+
+
+def _pulses(cols, beats_from, beats_to, per_beat=2, rows=40 * 16, length=4, base=None):
+    """0/1 levels with each column in ``cols`` pulsing ``per_beat`` times a beat."""
+    out = np.zeros((rows, 7)) if base is None else base
+    step = BEAT_ROWS / per_beat
+    for k in range(int(beats_from * per_beat), int(beats_to * per_beat)):
+        r = int(round(k * step))
+        out[r:r + length, cols] = 1.0
+    return out
+
+
+def test_a_steady_8th_chug_is_found_and_a_held_note_ends_it():
+    lv = _pulses([4], 0, 12)
+    lv[int(12 * BEAT_ROWS):int(16 * BEAT_ROWS), 4] = 1.0     # then a held note
+    found = repeats.find_repeats(lv, [4], GRID, min_beats=8)
+    assert len(found) == 1 and len(found[0].pulses) == 24
+    assert found[0].end <= int(12 * BEAT_ROWS)
+
+
+def test_uneven_8ths_from_beat_snapping_still_count_but_short_runs_do_not():
+    lv = np.zeros((40 * 16, 7))
+    for k in range(24):                                      # 12 beats, off-beats 2 rows late
+        r = int(k * 8 + (2 if k % 2 else 0))
+        lv[r:r + 4, 3] = 1.0
+    assert len(repeats.find_repeats(lv, [3], GRID, min_beats=8)) == 1
+    assert repeats.find_repeats(_pulses([3], 0, 6), [3], GRID, min_beats=8) == []
+
+
+def test_chase_moves_each_pulse_along_the_pulsing_lights_after_two_bars():
+    lv = _pulses([4, 5, 6], 0, 16)
+    out, n = repeats.vary_repeats(lv, [0, 2, 3, 4, 5, 6], GRID, "chase", 8)
+    assert n == 1
+    first = slice(0, int(8 * BEAT_ROWS))
+    assert np.array_equal(out[first], lv[first])            # as-is for two bars
+    lit = [np.flatnonzero(out[int(k * 8)] > 0.5).tolist() for k in range(16, 24)]
+    assert lit == [[4], [5], [6], [4], [5], [6], [4], [5]]   # three lights cycle: none keeps the beat
+
+
+def test_four_lights_bounce_end_to_end():
+    lv = _pulses([3, 4, 5, 6], 0, 16)
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5, 6], GRID, "chase", 8)
+    lit = [np.flatnonzero(out[int(k * 8)] > 0.5).tolist() for k in range(16, 22)]
+    assert lit == [[3], [4], [5], [6], [5], [4]]
+
+
+def test_a_lone_light_borrows_only_a_dark_neighbour_and_else_thins():
+    lv = _pulses([4], 0, 16)
+    lv[:, 5] = 1.0                                          # the next light is busy holding a note
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5], GRID, "chase", 8)
+    assert np.array_equal(out[:, 5], lv[:, 5])              # left alone
+    assert out[int(16 * 8), 3] == 1.0 and out[int(17 * 8), 4] == 1.0   # chases with light 3
+    lv[:, 3] = 1.0                                          # both neighbours busy: thin instead
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5], GRID, "chase", 8)
+    assert np.array_equal(out[:, [3, 5]], lv[:, [3, 5]])
+    assert [out[int(k * 8), 4] for k in range(16, 20)] == [1.0, 0.0, 1.0, 0.0]
+
+
+def test_chase_keeps_what_a_shorter_member_does_after_its_chug():
+    lv = _pulses([4, 5], 0, 24)
+    lv[int(12 * BEAT_ROWS):, 5] = 0.0
+    lv[int(12 * BEAT_ROWS):int(16 * BEAT_ROWS), 5] = 1.0    # light 5 stops chugging, holds a note
+    out, _ = repeats.vary_repeats(lv, [4, 5], GRID, "chase", 8)
+    held = slice(int(12 * BEAT_ROWS) + 2, int(16 * BEAT_ROWS))
+    assert out[held, 5].all()
+
+
+def test_a_lone_pulsing_light_chases_with_its_neighbour():
+    lv = _pulses([0], 0, 16, per_beat=1)
+    out, _ = repeats.vary_repeats(lv, [0, 2, 3], GRID, "chase", 8)
+    lit = [np.flatnonzero(out[int(k * BEAT_ROWS)] > 0.5).tolist() for k in range(8, 12)]
+    assert lit == [[0], [2], [0], [2]]                      # light 2 is always off: skipped
+
+
+def test_thin_drops_every_other_pulse_then_three_in_four():
+    lv = _pulses([4], 0, 32, per_beat=1)
+    out, _ = repeats.vary_repeats(lv, [3, 4, 5], GRID, "thin", 8)
+    on = [bool(out[int(k * BEAT_ROWS), 4]) for k in range(32)]
+    assert all(on[:8])
+    assert on[8:16] == [True, False] * 4
+    assert on[16:24] == [True, False, False, False] * 2
+
+
+def test_repeats_leave_kept_rows_and_off_alone():
+    lv = _pulses([4, 5], 0, 16)
+    keep = np.zeros(lv.shape[0], dtype=bool)
+    keep[int(8 * BEAT_ROWS):] = True                          # a sweep owns the rest
+    assert np.array_equal(repeats.vary_repeats(lv, [4, 5], GRID, "chase", 8, keep=keep)[0], lv)
+    assert np.array_equal(repeats.vary_repeats(lv, [4, 5], GRID, "off", 8)[0], lv)
+
+
+def test_repeats_option_is_checked():
+    from lspcompose.variants import PatternError, pattern_variant
+    ctx = _ctx(song(descending_scale(4)))
+    for base in ("bands", "onset_bands"):
+        with pytest.raises(PatternError, match="repeats"):
+            pattern_variant("x", {"base": base, "repeats": "shuffle"}).build(ctx)
+
+
+def test_quiet_moments_need_bigger_song_hits():
+    flux, ft = _flux_with_solo_blips()
+    cols = [[0], [1], [2], [3], [4]]
+    flux[:, 50:500:50] += 1.0                                # a busy loud first half
+    flux[:, 525::50] *= 0.3                                  # the second half's hits are small
+    plain = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.3, 43, 5)
+    # ...and it's quiet there: the most quiet_damp 0.5 can ask (floor + damp)
+    need = np.where(np.arange(flux.shape[1]) >= 500, 0.65, 0.15)
+    damped = strategies.song_hits(flux, ft, cols, 3.0, 0.15, 0.3, 43, 5, need)
+    late = lambda hits: {round(h[0], 4) for h in hits if h[0] >= 500 * 0.0116}  # noqa: E731
+    early = lambda hits: {round(h[0], 4) for h in hits if h[0] < 500 * 0.0116}  # noqa: E731
+    assert late(plain) and not late(damped)
+    assert early(plain) == early(damped)
+
+
+# ---------------------------------------------------------------------------
+# Quiet a cappella passages: flux floor, zoom when the bass drops out, song bands
+# ---------------------------------------------------------------------------
+
+def _voices_song():
+    """5 s with a 60 Hz bass + mids, then 5 s of three voices (no bass) moving
+    note to note across 200-2000 Hz, then the band again."""
+    t = np.arange(int(SR * 15)) / SR
+    band = ((t < 5) | (t >= 10)).astype(float)
+    voices = np.zeros_like(t)
+    for k, f in enumerate([220, 247, 262, 294, 330, 349, 392, 440, 494, 523]):
+        m = (t >= 5 + k * 0.5) & (t < 5.5 + k * 0.5)
+        voices += m * (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * 3 * f * t)
+                       + 0.3 * np.sin(2 * np.pi * 7 * f * t))
+    audio = (band * (tone(60, 15) + tone(500, 15) + tone(2000, 15)) + 0.3 * voices
+             + 1e-4 * np.random.default_rng(4).standard_normal(t.size)).astype(np.float32)
+    return audio
+
+
+def test_a_silent_band_adds_no_flux_with_the_floor():
+    audio = _voices_song()
+    spec = spectrum.compute(audio, SR)
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    mid = (spec.times > 5.5) & (spec.times < 9.5)            # the bass band is silent here
+    plain = spec.bands_flux(bands)[0, mid].mean()
+    floored = spec.bands_flux(bands, floor_db=45.0)[0, mid].mean()
+    assert plain > 5 and floored < 0.05 * plain
+
+
+def test_zoom_follows_the_voices_when_the_bass_drops_out():
+    audio = _voices_song()
+    spec = spectrum.compute(audio, SR)
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    beats = np.arange(0, 15, 0.5)
+    plain = spectrum.find_zoom_spans(spec, bands, beats, spectrum.ZoomOptions(max_bands=1))
+    voices = spectrum.find_zoom_spans(spec, bands, beats,
+                                      spectrum.ZoomOptions(max_bands=1, bassless_db=30.0))
+    covers = lambda spans: any(s.start <= 6 and s.end >= 9 for s in spans)  # noqa: E731
+    assert not covers(plain) and covers(voices)
+    span = next(s for s in voices if s.start <= 6 and s.end >= 9)
+    assert 150 < span.lo_hz < 260 and span.hi_hz < 2500     # the voices' range, not the bands'
+    assert not any(s.start < 4 for s in voices)               # never while the bass plays
+
+
+def test_song_range_fits_the_notes_in_play():
+    t = np.arange(int(SR * 6)) / SR
+    audio = sum(np.sin(2 * np.pi * f * t) for f in (150, 300, 600, 1200, 2400)).astype(np.float32)
+    audio += 1e-4 * np.random.default_rng(2).standard_normal(t.size).astype(np.float32)
+    spec = spectrum.compute(audio, SR)
+    lo, hi = spectrum.song_range(spec)
+    assert 100 < lo < 170 and 2000 < hi < 3500
+    bands = spectrum.song_bands(spec, 5)
+    assert len(bands) == 5 and bands[0][0] == pytest.approx(lo) and bands[-1][1] == pytest.approx(hi)
+
+
+def test_song_bands_are_used_and_checked():
+    from lspcompose.variants import PatternError, pattern_variant
+    ctx = _ctx(song(descending_scale(4)))
+    pattern_variant("x", {"base": "bands", "band_range": "song"}).build(ctx)
+    edges = ctx.extra["x"]["band_edges_hz"]
+    assert len(edges) == len(ctx.pi_bands) + 1 and edges != [round(ctx.pi_bands[0][0])] + [
+        round(b[1]) for b in ctx.pi_bands]
+    for spec in ({"base": "bands"}, {"base": "onset_bands", "bands": "pi"}):
+        with pytest.raises(PatternError, match="band_range"):
+            pattern_variant("x", {**spec, "band_range": "mine"}).build(ctx)
+
+
+def test_voices_spans_light_one_light_at_a_time_and_hold_it():
+    audio = _voices_song()
+    spec = spectrum.compute(audio, SR)
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    spans = spectrum.find_zoom_spans(spec, bands, np.arange(0, 15, 0.5),
+                                     spectrum.ZoomOptions(max_bands=1, bassless_db=30.0))
+    _, _, _, voice_frames = spectrum.narrow_frames(
+        spec, bands, spectrum.ZoomOptions(max_bands=1, bassless_db=30.0))
+    assert voice_frames[(spec.times > 5.5) & (spec.times < 9.5)].any()
+    assert not voice_frames[spec.times < 4].any()            # never while the bass plays
+    span = dataclasses.replace(next(s for s in spans if s.start <= 6 and s.end >= 9), voices=True)
+    on = bandshow.follow_voice(spec, span, 6, 4.0, 1.0, 0.12)
+    assert (on.sum(axis=0) == 1).all()                      # one light, always
+    idx = on.argmax(axis=0)
+    changes = np.flatnonzero(np.diff(idx)) + 1
+    gaps = np.diff(np.concatenate([[0], changes])) * spec.hop
+    assert len(changes) >= 2 and (gaps >= 1.0 - spec.hop).all()   # moves, but holds a second
+    assert len(set(idx.tolist())) <= 4                       # an octave's tune: a few lights, not all
+
+
+def test_dwell_holds_before_moving():
+    assert bandshow.dwell(np.array([0, 1, 0, 2, 2, 2, 1, 1]), 3).tolist() == [0, 0, 0, 2, 2, 2, 1, 1]
+    wide = bandshow.widen(spectrum.ZoomSpan(0, 1, (1, 2), 400.0, 500.0), 24)
+    assert np.log2(wide.hi_hz / wide.lo_hz) == pytest.approx(2.0)
+
+
+def test_long_runs_are_paced_over_the_lights_left():
+    # 10 rising notes on 6 lights: the walk reaches the top on the last note, not the 6th
+    pos = bandshow.walk_positions(60.0 + np.arange(10), 6, 0).tolist()
+    assert pos[0] == 0 and pos[-1] == 5 and pos == sorted(pos)
+    assert max(pos[:-1]) < 5                                 # not parked at the end early
+    assert bandshow.walk_positions([60, 62, 64], 6, 0).tolist() == [0, 1, 2]   # short: per note
+
+
+def test_run_notes_snap_onto_the_audio_onsets():
+    snapped = bandshow.snap_notes([1.03, 2.5, 3.0], [1.0, 2.0, 3.02])
+    assert snapped.tolist() == [1.0, 2.5, 3.02]              # 2.5 has no onset within 60 ms

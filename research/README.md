@@ -100,26 +100,37 @@ ssh. That's useful for 30 s A/B clips back to back.
 | 4 | `onset_dynamic` | Hits per band, plus: how many channels may fire per beat follows loudness (sparse when quiet, full in big moments), and **everything cuts to dark the instant the music drops ≥ 10 dB and stays down**. |
 | 5 | `onset_smooth` | The dynamic version with each hit held a full beat: calmer. |
 | 6 | `onset_sensitive` | The dynamic version that catches softer hits and cuts on smaller (6 dB) drops, for gentle songs. |
-| 7 | `onset_runs` | **Hits + scale sweeps + starts.** `onset_pi` (hits on the FFT's bands) plus: fast rising or falling scale runs fill the display from one end to the other with the notes (`sweep_style = "fill"`: each light comes on once as the run passes it, so relays don't chatter), and when the music crashes back in after a stop, every light flashes on that hit (`flash_starts`). `--order 1,3,5,…` sets the display's physical end-to-end order. Before 2026-12-07 this used the even mel split, and the drop cut erased most sweeps. |
+| 7 | `onset_runs` | **Hits + scale sweeps + starts.** `onset_pi` (hits on the FFT's bands) plus: fast rising or falling scale runs fill the display as they climb or fall, a light per note change (`sweep_style = "fill"`: each light comes on once as the run passes it, so relays don't chatter), and when the music crashes back in after a stop, every light flashes on that hit (`flash_starts`). `--order 1,3,5,…` sets the display's physical end-to-end order. Before 2026-12-07 this used the even mel split, and the drop cut erased most sweeps. |
 | 8 | `stems` | **Instrument per light.** Demucs separates the song; each light follows one instrument: kick drum, snare/hats, bass, low voice, high voice, guitar, piano, other, whichever are present. Spare lights split the loudest instrument into low/high. Drums blink on hits; pitched parts light per note while they sound. The menu and preview label each light. |
 | 9 | `beat_chase` | A group of adjacent channels steps along on every beat and bounces at the ends. Louder means a bigger group; quiet passages go dark. |
 | 10 | `beat_chase_calm` | The chase on every other beat with at most 3 channels lit. |
 | 11 | `vu_meter` | A bar graph from channel 1 up, refreshed on each beat. |
 | 12 | `beat_ab` | Odd and even channels swap on every beat. |
 | 13 | `sections` | A different look per song section (sparse → A/B → chase → all-pulse, by loudness), and the same look when a section repeats. A short blackout and a flash lead into louder sections. |
-| 14 | `bands_calm` | **Today's show, calm.** The FFT show's own bands and channel mapping (`custom_channel_mapping`; production is 5 bands on 7 lights), so lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat. Wizards in Winter: 75 switches per light per minute against the FFT's 191. |
-| 15 | `bands_zoom` | `bands_calm` plus **runs that travel**. Zoom: when the notes sit in one or two of the Pi's bands (a piano solo) for 2 s or more, that range is spread over every band and the lights follow the loudest note (bass-only stretches don't zoom). Run sweeps: each fast scale run the note tracker finds, often in the short breaks between hits, lights one band per note from one end to the other. |
-| 16 | `onset_pi` | `onset_dynamic` on the **FFT's bands** (`bands = "pi"`) instead of an even mel split, which put kick, bass and melody on light 1 and four lights above 1.8 kHz. Gaps under a quarter beat are bridged (`bridge_beats`), so a busy band stays lit instead of blinking every hit. |
-| 17 | `onset_pi_zoom` | `onset_pi` plus the same zoom and run sweeps (one light per note). Both are exempt from the drop cut, which otherwise reads a quiet run after a loud hit as a "drop" and goes dark; one that starts in a drop waits half a beat (`zoom_dark_beats`) so the drop still reads. |
-| 18 | `test_alternate` | Odd/even swap every 0.5 s whatever the music does. It checks the CSV path and audio/light sync. |
+| 14 | `bands_calm` | **Today's show, calm.** The FFT show's own bands and channel mapping (`custom_channel_mapping`; production is 5 bands on 7 lights), so lights split the music exactly like today, but each light stays on at least half a beat and off at least a quarter beat. Quiet passages light fewer bands (`dynamic`, `quiet_damp`): the FFT judges each band against its own song average, so a faint band blips as much in a quiet passage as a loud one (Angels' quiet intro: 26 light-ons in 12 s down to 8). Steady pulsing chases (`repeats`, below). Wizards in Winter: 75 switches per light per minute against the FFT's 191. |
+| 15 | `bands_zoom` | `bands_calm` plus **runs that travel**. Zoom: when the notes sit in one or two of the Pi's bands (a piano solo) for 2 s or more, that range is spread over every band and the lights follow the loudest note (bass-only stretches don't zoom). Run sweeps: each fast scale run the note tracker finds, often in the short breaks between hits, walks across the lights, one light up when the note rises and one down when it falls. |
+| 16 | `onset_pi` | `onset_dynamic` on the **FFT's bands** (`bands = "pi"`) instead of an even mel split, which put kick, bass and melody on light 1 and four lights above 1.8 kHz. **Song hits** (`hits = "song"`): hits are found on the whole song, and on each the bands carrying at least `hit_share` of it fire together, instead of each band finding its own hits (which looked muddy: on Wizards half the bass band's hits matched no hit in the song). Gaps under a quarter beat are bridged (`bridge_beats`), so a busy band stays lit instead of blinking every hit. Quiet passages need bigger hits (`quiet_damp = 0.5`: Angels' quiet intro goes from 48 light-ons in 12 s to 22, loud passages unchanged), and steady pulsing chases (`repeats`, below). |
+| 17 | `onset_pi_zoom` | `onset_pi` plus the same zoom and run sweeps (a light up or down per note). Both are exempt from the drop cut, which otherwise reads a quiet run after a loud hit as a "drop" and goes dark; one that starts in a drop waits half a beat (`zoom_dark_beats`) so the drop still reads. |
+| 18 | `bands_voices` | `bands_zoom` for **a cappella and quiet solos**. Bands cover this song's own range (`band_range = "song"`), so the top and bottom lights carry music: on the Pi's fixed bands Rudolph's treble light is near the loudest band 4% of the time (song bands: 41%), and Christmas Canon's 1% (50%). When the bass and beatbox drop out (`zoom_bassless_db`: everything under 75 Hz 30 dB below the loudest band) the lights follow the voices: one light at a time (the loudest note), at least 4 semitones per light (`voice_semitones`, so a tune within an octave uses a few lights) and held at least a beat (`voice_hold_beats`). Angels' quiet intro: 38 light-ons in 16 s (the FFT: 87). That covers Angels' quiet intro and Dance's verses (22% and 43% of those songs), Wizards in Winter 5%, Rudolph none. |
+| 19 | `onset_pi_voices` | `onset_pi_zoom` with the same song bands and voices zoom, and silent bands no longer firing on their noise (`flux_floor_db`): flux sums dB rises, and a band 60 dB down wobbles as much as a loud one, so in Angels' quiet intro the silent bass band had the most "hits". |
+| 20 | `test_alternate` | Odd/even swap every 0.5 s whatever the music does. It checks the CSV path and audio/light sync. |
 
-**Band patterns and zoom** (14–17): `research/lspcompose/spectrum.py` computes a semitone
+**Band patterns and zoom** (14–19): `research/lspcompose/spectrum.py` computes a semitone
 spectrogram once per song (cached next to the features), and the patterns sum it into the
 Pi's bands, using fft.py's exact edges and your `--fft-mapping`. Lights that share a band
 (1 and 2, 4 and 6 in production) stay identical in the band look. Zoom (`zoom`) finds stretches where at most
 `zoom_bands` bands (judged below 4.2 kHz: above that it's overtones and cymbals) are within
 `zoom_margin` std of the loudest, for at least `zoom_seconds`. The zoomed range follows where
 the loudest note goes. Run sweeps (`sweep_runs`) use the same run detector as `onset_runs`.
+Sweeps walk (`sweep_style = "walk"`): a light up per rising note, down per falling one,
+stopping at the ends; a run within a beat of the last carries on from where it stopped,
+else it starts at the end it moves away from. A run with more moves than lights left is
+paced so it reaches the end on its last note, and it lets go when the next note sounds (or
+after `zoom_hold_beats`). Run notes are snapped onto the audio's onsets (the note tracker
+hears attacks ~35 ms late). A run that starts in a drop lights from its first note: the run
+is the music coming back (`sweep_dark_beats`, 0; zoom still waits `zoom_dark_beats`). `"pitch"` (each note's place in the run's range, which skips
+lights on short runs) and `"fill"` are the alternatives. Zoom still follows the loudest
+note's place in the zoomed range.
 Both give every light that is on in the show its own step, in `--order` if given (else
 channel order), and skip the Pi's `always_off_channels`: builds take them from the layout
 (`always_off` in `/api/layout`, so fetch the layout again after updating the Pi), and
@@ -127,6 +138,18 @@ channel order), and skip the Pi's `always_off_channels`: builds take them from t
 Each light holds at least `zoom_hold_beats`. On Wizards in Winter, zoom covers the 92-97 s piano passage and run sweeps
 cover the 33 short runs between hits. The detector also finds runs in most other songs
 (Undermistletoe 35, Deck the Halls 16), so set `sweep_runs = false` where they look random.
+
+**Steady repetition** (`repeats`, `research/lspcompose/repeats.py`): a light pulsing on
+every 8th note or every beat (a guitar chug, a hi-hat) is true to the music but tiring to
+watch. After `repeat_beats` (8, two bars) of it, `"chase"` moves each pulse to the next of
+the lights pulsing together, bouncing end to end (three cycle; a lone light alternates with
+a dark neighbour, else thins), so the rhythm stays but travels; `"thin"` drops every other pulse, and after as
+long again three in four. Pulses are matched to the beat grid, so snapping's uneven 8ths
+still count and a held note ends the stretch. Sweeps and zoom are left alone. Hit
+patterns vary the pulses before bridging, which would otherwise fill a chug in solid.
+`bands_calm`, `bands_zoom` and the three song-hit patterns chase; it changes 15% of Wizards
+in Winter and Christmas Canon in `onset_pi` and doesn't add switching (Canon 78 → 67 per
+light per minute).
 The manifest reports `zoom_spans`, `zoom_seconds` and `run_sweeps` per variant. Every option
 is in the `patterns.toml` header.
 
