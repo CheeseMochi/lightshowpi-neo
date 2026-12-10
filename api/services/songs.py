@@ -303,39 +303,17 @@ class SongLibrary:
         target = sequence_select.variant_path(self.sequences_dir, abs_path, name)
         if os.path.exists(target) and not replace:
             raise SongError("Variant '%s' already exists; replace it?" % name, 409)
-        try:
-            os.makedirs(folder, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=folder, prefix='.tmp-', suffix='.part')
-        except PermissionError as error:
-            raise SongError('No permission to write in %s (%s)' % (folder, error), 403)
-        try:
-            size = 0
-            with os.fdopen(fd, 'wb') as out:
-                while True:
-                    chunk = source.read(_COPY_CHUNK)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > MAX_VARIANT_BYTES:
-                        raise SongError('File is larger than %d MB'
-                                        % (MAX_VARIANT_BYTES // (1024 * 1024)), 422)
-                    out.write(chunk)
-                out.flush()
-                os.fsync(out.fileno())
+
+        def check(tmp):
             problem = sequence_select.check_csv(tmp, channels, full=True)
             if problem:
                 raise SongError('Not a usable sequence CSV: %s' % problem, 422)
-            os.chmod(tmp, 0o644)
-            with _write_lock:
-                replaced = os.path.exists(target)
-                if replaced and not replace:
-                    raise SongError("Variant '%s' already exists; replace it?" % name, 409)
-                os.replace(tmp, target)
-        except PermissionError as error:
-            raise SongError('No permission to write %s (%s)' % (target, error), 403)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+
+        def exists_error():
+            return SongError("Variant '%s' already exists; replace it?" % name, 409)
+
+        replaced = write_upload(folder, target, source, MAX_VARIANT_BYTES, check,
+                                replace, exists_error)
         return dict(self.variant_info(abs_path, name), replaced=replaced)
 
     def delete_variant(self, index: int, name: str) -> None:
@@ -378,6 +356,51 @@ class SongLibrary:
 # ----------------------------------------------------------------------
 # helpers
 # ----------------------------------------------------------------------
+
+
+def write_upload(folder: str, target: str, source, max_bytes: int, check, replace: bool,
+                 exists_error=None) -> bool:
+    """Copy an upload into ``target`` safely; return whether it replaced a file.
+
+    Copies at most ``max_bytes`` from the file object ``source`` into a temp
+    file in ``folder``, fsyncs it, calls ``check(tmp_path)`` (which raises
+    SongError when the file is unusable), then renames it into place, so the
+    show never reads a half-written file. With ``replace`` False an existing
+    target raises ``exists_error()``. The temp file is always removed.
+    """
+    try:
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix='.tmp-', suffix='.part')
+    except PermissionError as error:
+        raise SongError('No permission to write in %s (%s)' % (folder, error), 403)
+    try:
+        size = 0
+        with os.fdopen(fd, 'wb') as out:
+            while True:
+                chunk = source.read(_COPY_CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    raise SongError('File is larger than %d MB'
+                                    % (max_bytes // (1024 * 1024)), 422)
+                out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        check(tmp)
+        os.chmod(tmp, 0o644)
+        with _write_lock:
+            replaced = os.path.exists(target)
+            if replaced and not replace:
+                raise (exists_error() if exists_error else
+                       SongError('%s already exists' % os.path.basename(target), 409))
+            os.replace(tmp, target)
+    except PermissionError as error:
+        raise SongError('No permission to write %s (%s)' % (target, error), 403)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return replaced
 
 def _csv_shape(path: str):
     """(rows, columns of the first row) of a sequence CSV; (0, 0) if unreadable."""
