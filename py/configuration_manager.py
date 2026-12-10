@@ -615,6 +615,8 @@ class Configuration(object):
         # Cleaned strings with fallbacks, so older LED files still load;
         # led_matrix validates them when the LED starts.
         led.update(self._led_section_values('led', MATRIX_WIRING_KEYS))
+        # Play the song's matrix show file where it has one (matrix_show.py)
+        led.update(self._led_section_values('led', ('matrix_show',)))
 
         file_name = self.led_config.get('led', 'image_path').replace('$SYNCHRONIZED_LIGHTS_HOME',
                                                                  self.home_dir)

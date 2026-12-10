@@ -199,6 +199,10 @@ class Hardware(object):
         except Exception as e:
             logging.error("LED config %s disabled: %s", config_file, e)
             return
+        if multiprocess and str(getattr(self.cm.led, 'matrix_show', '')).strip().lower() \
+                in ('1', 'true', 'yes', 'on'):
+            logging.warning("LED config %s: matrix_show needs led_multiprocess = False; "
+                            "playing the normal patterns", config_file)
         self.led.append(led)
         self._add_led_output(led, config_file)
 
@@ -223,18 +227,30 @@ class Hardware(object):
                 self.__dict__.setdefault('_led_nanoleaf_hosts', set()).add(host)
         self.outputs.append(output)
 
-    def write_outputs(self, levels):
+    def write_outputs(self, levels, position=None):
         """Send one frame of channel levels to every output.
 
         :param levels: per-channel levels 0..1; lists are converted, since
             led_module scales with ``levels * 255``
+        :param position: optional ``matrix_show.SongPosition``, passed only to
+            outputs with ``wants_position`` (matrix shows); the rest get the
+            same one-argument call as before
         """
         outputs = getattr(self, 'outputs', ())
         if not outputs:
             return
         levels = np.asarray(levels, dtype='float32')
         for output in outputs:
-            output.write_frame(levels)
+            if position is not None and getattr(output, 'wants_position', False) is True:
+                output.write_frame(levels, position)
+            else:
+                output.write_frame(levels)
+
+    @property
+    def wants_position(self):
+        """True when an output plays matrix shows, so the show should load them."""
+        return any(getattr(o, 'wants_position', False) is True
+                   for o in getattr(self, 'outputs', ()))
 
     # Methods
     @staticmethod
@@ -521,7 +537,7 @@ class Hardware(object):
             frame[:] = fill
         return frame
 
-    def set_array(self, brightnesses, use_overrides=False):
+    def set_array(self, brightnesses, use_overrides=False, position=None):
         """Set the brightness of all lights based on an array
 
         Taking into account various overrides if specified.
@@ -535,6 +551,8 @@ class Hardware(object):
 
         :param brightness: float, a float representing the brightness of the lights
         :type brightness: float
+
+        :param position: optional ``matrix_show.SongPosition`` for matrix shows
         """
 
         #if not self.network.playing and self.server:
@@ -544,7 +562,10 @@ class Hardware(object):
 
         # LEDs and other outputs follow the same frame, so ambient mode and
         # scripts that use set_array light them too
-        self.write_outputs(brightnesses)
+        if position is None:
+            self.write_outputs(brightnesses)
+        else:
+            self.write_outputs(brightnesses, position)
 
         if len(brightnesses) not in (cm.hardware.physical_gpio_len, cm.hardware.gpio_len):
             logging.warning("brightnesses length %s not equal to physical_gpio_length %s", len(brightnesses), cm.hardware.physical_gpio_len)
