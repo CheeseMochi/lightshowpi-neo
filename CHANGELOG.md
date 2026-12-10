@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pattern lab: LED simulator (research).** The Compare tab draws what the show's LED
+  configs (STRIP, MATRIX, GROUP, Nanoleaf) do with the selected variant, in time with the
+  preview, using the show's own LED code. It reads `deploy/local/<pi>/config` without changing
+  it, lets you try other LED settings next to the show's own, and gives a snippet to copy.
 - **Any wiring for LED grids:** `matrix_start`, `matrix_direction`, `matrix_zigzag`,
   `matrix_skip_pixels` and `matrix_total_pixels` describe how the pixel string runs through
   the grid and keep left-over pixels dark. The defaults are the layout used so far.

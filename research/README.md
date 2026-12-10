@@ -34,6 +34,8 @@ Or activate the env and run the lab directly:
    clip, then **Build**.
 3. **Compare & rate:** play the 30 s clip or the full song in the preview, switch variants, and
    star them. Notes are kept with the stars (`research/ratings.jsonl`).
+   The **LEDs** panel under the preview shows what the show's LED strips, Nanoleaf and grid do
+   at the same moment. See [LEDs](#leds).
 4. **Audition on lights:** plays that song next on the Pi with that variant, once. Its saved
    setting doesn't change. The show must be running a playlist.
 5. **Push** the keepers (or **Push rated ★4+**), then **Set the song to rotate through ★4+**.
@@ -89,6 +91,21 @@ Over the Cloudflare tunnel, the login needs Turnstile, so use the LAN address.
 
 **Alternative without the API:** `research/testbed.py` on the Pi (below) plays bundles over
 ssh. That's useful for 30 s A/B clips back to back.
+
+### LEDs
+
+The LEDs panel on the Compare tab draws each LED config with the show's own LED code, in time
+with the preview.
+
+- **Config folder:** the lab reads `deploy/local/<pi>/config` (pick another folder if you
+  like) and draws the files in `led_config`. It never changes them. Tick a template such as
+  `matrix.led.cfg` to try lights you don't have yet.
+- **Try other settings:** open a file's form and change anything: strip or matrix, grid size,
+  pattern, colours, brightness. Tick **also show the show's own settings** to see both. Your
+  changes stay in this browser; copy the snippet into the LED config to use them in the show.
+- **Nanoleaf:** type the device's LED count in `leds` once. The show asks the device for it.
+- **What you see:** the frames the Pi would send, including `max_fps` and `update_throttle`,
+  brightened for a screen the way LEDs look to the eye. `light_delay` is not applied.
 
 ## Variants
 

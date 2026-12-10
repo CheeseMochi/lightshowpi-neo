@@ -9,15 +9,17 @@ thread; the page polls /api/jobs/<id>.
 
 import contextlib
 import io
+import json
 import os
+import struct
 import threading
 import time
 import traceback
 import uuid
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -56,6 +58,18 @@ class MixBody(BaseModel):
 
 class MusicDirBody(BaseModel):
     path: str
+
+
+class ConfigDirBody(BaseModel):
+    path: str
+
+
+class LedRenderBody(BaseModel):
+    song: str                              # bundle name
+    variant: str
+    part: Literal["clip", "full"] = "clip"
+    files: List[str]                       # LED configs, in led_config order
+    overrides: Dict[str, Dict[str, str]] = {}
 
 
 class RateBody(BaseModel):
@@ -137,17 +151,35 @@ def _bundle_main(argv):
     return bundle.main(argv)
 
 
+def pack_renders(renders, warnings: List[str]) -> bytes:
+    """
+    LED frames for the page: a uint32 length, that many bytes of JSON
+    ({warnings, leds: [{name, kind, frames, width, height}]}), then for each LED
+    its float32 frame times and its RGB bytes. Little endian.
+    """
+    leds = [{"name": r.name, "kind": r.kind, "frames": len(r.times),
+             "height": r.pixels.shape[1], "width": r.pixels.shape[2]} for r in renders]
+    header = json.dumps({"warnings": warnings, "leds": leds}).encode()
+    parts = [struct.pack("<I", len(header)), header]
+    for r in renders:
+        parts += [r.times.astype("<f4").tobytes(), r.pixels.tobytes()]
+    return b"".join(parts)
+
+
 def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
                local_patterns: Optional[str] = None, ratings_file: str = store.RATINGS_FILE,
                layout_file: str = store.LAYOUT_FILE, token_file: Optional[str] = None,
                build_runner=_bundle_main, pi_opener=None,
-               settings_file: str = store.SETTINGS_FILE) -> FastAPI:
-    from lspcompose import strategies, variants
+               settings_file: str = store.SETTINGS_FILE,
+               deploy_dir: str = store.DEPLOY_DIR) -> FastAPI:
+    from lspcompose import csvio, ledsim, strategies, variants
+    from lspcompose.timing import row_times
 
     local_patterns = local_patterns or variants.LOCAL_FILE
     app = FastAPI(title="Pattern lab", docs_url=None, redoc_url=None)
     jobs = Jobs()
-    state = {"pi_url": pi_url, "music_dir": os.path.abspath(music_dir)}
+    state = {"pi_url": pi_url, "music_dir": os.path.abspath(music_dir),
+             "config_dir": store.initial_config_dir(settings_file, deploy_dir)}
 
     def client() -> PiClient:
         kw = {"opener": pi_opener} if pi_opener else {}
@@ -164,7 +196,11 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
                 "application/json" not in request.headers.get("content-type", ""):
             if request.method != "DELETE":
                 return JSONResponse({"detail": "send JSON"}, 415)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            # Check for a newer page and scripts after a git pull
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     def pi_errors(fn):
         try:
@@ -318,6 +354,59 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
         _write(patterns, mixes)
         return {"deleted": name}
 
+    # -- LED simulator ------------------------------------------------------
+    def led_info():
+        try:
+            return {"config_dir": state["config_dir"],
+                    "config_dirs": store.config_dirs(deploy_dir),
+                    **ledsim.describe(state["config_dir"])}
+        except ledsim.LedSimError as e:
+            raise HTTPException(422, str(e))
+
+    @app.get("/api/led")
+    def get_led():
+        return led_info()
+
+    @app.post("/api/led/config-dir")
+    def post_config_dir(body: ConfigDirBody):
+        try:
+            path = store.resolve_config_dir(body.path)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        state["config_dir"] = path
+        store.remember_config_dir(path, settings_file)
+        return led_info()
+
+    @app.post("/api/led/render")
+    def post_led_render(body: LedRenderBody):
+        manifest = store.bundles(out_dir).get(body.song)
+        if manifest is None:
+            raise HTTPException(404, f"no bundle for {body.song!r}")
+        if body.variant not in [v["name"] for v in manifest["variants"]]:
+            raise HTTPException(404, f"{body.variant!r} isn't in this bundle")
+        if not body.files:
+            raise HTTPException(422, "pick at least one LED config")
+        window = None
+        if body.part == "clip":
+            start = manifest.get("clip_start_s", 0.0)
+            window = (start, start + manifest.get("clip_seconds", 30.0))
+        try:
+            levels = csvio.read_csv(os.path.join(out_dir, body.song, "full", body.variant, "full.csv"),
+                                    manifest.get("brightness_range", 255))
+            times = row_times(len(levels), manifest.get("sample_rate", 44100),
+                              manifest.get("timing_ms", 25))
+            renders, warnings = ledsim.render(state["config_dir"], body.files, levels, times,
+                                              body.overrides, window)
+        except OSError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:                 # LedSimError, or a CSV that doesn't parse
+            raise HTTPException(422, str(e))
+        if body.variant == "fft" and manifest.get("dead_1based"):
+            off = ", ".join(map(str, manifest["dead_1based"]))
+            warnings.append(f"the fft variant leaves always-off channels ({off}) dark; "
+                            "in an FFT show the LEDs still follow them")
+        return Response(pack_renders(renders, warnings), media_type="application/octet-stream")
+
     # -- ratings ----------------------------------------------------------
     @app.post("/api/rate")
     def post_rate(body: RateBody):
@@ -345,7 +434,6 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
 
     @app.post("/api/pi/layout")
     def pi_layout():
-        import json
         data = pi_errors(lambda: client().layout())
         with open(layout_file, "w") as f:
             json.dump(data, f, indent=2)
@@ -380,6 +468,8 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
     # -- files ------------------------------------------------------------
     os.makedirs(out_dir, exist_ok=True)
     app.mount("/bundles", StaticFiles(directory=out_dir, follow_symlink=True), name="bundles")
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")
     def index():

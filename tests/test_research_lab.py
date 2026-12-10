@@ -437,7 +437,8 @@ def lab(tmp_path):
                             layout_file=str(tmp_path / "layout.json"),
                             token_file=str(tmp_path / "tok.json"),
                             build_runner=runner, pi_opener=opener_for(app_pi),
-                            settings_file=str(tmp_path / "lab.local.json"))
+                            settings_file=str(tmp_path / "lab.local.json"),
+                            deploy_dir=str(tmp_path / "deploy"))
     return TestClient(app), app_pi, runs, tmp_path
 
 

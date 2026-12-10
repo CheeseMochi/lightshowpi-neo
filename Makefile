@@ -105,7 +105,8 @@ lab: ## Start the pattern lab GUI on http://127.0.0.1:8765 (MUSIC=~/Music/Christ
 
 lab-test: ## Run the composer and lab tests in the lab env
 	SYNCHRONIZED_LIGHTS_HOME=$(CURDIR) conda run -n $(CONDA_LAB_ENV) pytest -q -p no:cacheprovider \
-		tests/test_research_composer.py tests/test_research_bands.py tests/test_research_lab.py
+		tests/test_research_composer.py tests/test_research_bands.py tests/test_research_lab.py \
+		tests/test_research_ledsim.py
 
 test: ## Run the Python test suite locally (conda env lightshowpi-neo-dev; override CONDA_DEV_ENV=...)
 	SYNCHRONIZED_LIGHTS_HOME=$(CURDIR) conda run -n $(CONDA_DEV_ENV) pytest -q

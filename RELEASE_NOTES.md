@@ -9,6 +9,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 - **LED grids wired any way round**: set the first pixel's corner, the direction and the
   left-over pixels in the LED config, and check it with `tools/led_matrix_check.py`. See
   [Matrix displays](docs/howto/led-lights.md#matrix-grid-displays).
+- **See your LEDs before they're up**: the pattern lab's Compare tab draws strips, grids and
+  Nanoleaf in time with the song and lets you try settings without touching the show. See
+  [LEDs](research/README.md#leds).
 - **Buttons and the audio relay work however the show starts**: the button
   manager now runs as its own service (`bin/install_buttons_service.sh`), and
   the web UI's audio toggle switches the real relay. Before, a show started

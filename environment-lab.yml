@@ -26,6 +26,7 @@ dependencies:
   - audioread>=3.0.0        # the decoder the Pi uses, preferred when it works
   - standard-aifc           # aifc/sunau left the stdlib in 3.13 (audioread needs them)
   - standard-sunau
+  - pillow>=10.0            # the LED simulator's IMAGE pattern
 
   # Instrument separation for the 'stems' pattern (about 1 GB). Remove these
   # two lines (and demucs below) to skip it; bundles then leave 'stems' out.

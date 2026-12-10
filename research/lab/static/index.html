@@ -88,6 +88,28 @@
       <span class="muted" id="bundleinfo"></span></div>
   </div>
   <iframe id="preview" title="preview"></iframe>
+  <div class="panel" id="ledpanel">
+    <div class="row"><h2 style="margin:0">LEDs</h2>
+      <label class="chk"><input type="checkbox" id="ledon" checked> show</label>
+      <label class="chk"><input type="checkbox" id="ledboth"> also show the show's own settings</label>
+      <span class="muted" id="ledstate"></span></div>
+    <div id="ledbody">
+      <div class="row">Config folder
+        <input id="leddir" list="leddirs" size="60" spellcheck="false"><datalist id="leddirs"></datalist>
+        <button id="leddirload">Load</button>
+        <span class="muted">Only read, never changed.</span></div>
+      <div class="row" id="ledfiles"></div>
+      <div id="ledwarn" class="bad"></div>
+      <div id="ledviews"></div>
+      <h3>Try other settings (blank = what the file says; type <code>(blank)</code> to empty one)</h3>
+      <div id="ledforms"></div>
+      <div id="ledsnippetbox" style="display:none">
+        <h3>To use these in the show, put them in the LED config files</h3>
+        <pre id="ledsnippet"></pre>
+        <div class="row"><button id="ledcopy">Copy</button><button id="ledreset">Reset all</button></div>
+      </div>
+    </div>
+  </div>
   <div class="panel">
     <h2>Rate, push and audition</h2>
     <table id="ratetable"><thead><tr><th>Variant</th><th>Rating</th><th>Note</th><th>On the Pi</th></tr></thead><tbody></tbody></table>
@@ -450,4 +472,5 @@ $('pisongs').onclick = async () => {
 
 refresh().catch(e => toast(e.message, true));
 </script>
+<script src="/static/ledview.js"></script>
 </body></html>
