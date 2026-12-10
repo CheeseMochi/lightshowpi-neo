@@ -1,7 +1,8 @@
 """
 Songs API: the playlist (order, names, enable/disable), per-song settings,
-variant sequence CSVs (list, upload, delete) and "play now" (optionally
-auditioning one variant for that play).
+variant sequence CSVs (list, upload, delete), LED grid matrix shows (get,
+upload, delete) and "play now" (optionally auditioning one variant for that
+play).
 
 Every route needs a login; anything that changes files or the show needs an
 admin. See api/services/songs.py for the file formats and locking.
@@ -17,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 import event_log  # py/ is on sys.path (api/core/config.py, pytest pythonpath)
+import matrix_show
 import sequence_select
 from api.core.auth import get_current_user, require_admin
 from api.services.lightshow_manager import LightshowManager, get_lightshow_manager
@@ -225,6 +227,57 @@ def delete_song_variant(index: int, name: str, library: SongLibrary = Depends(ge
     log.info("%s deleted sequence variant %s of song %d (%s)",
              current_user.get("username"), name, index, song)
     return {"success": True, "index": index, "name": name}
+
+
+@router.get("/{index}/matrix-show")
+def get_matrix_show(index: int, library: SongLibrary = Depends(get_library),
+                    current_user: dict = Depends(require_admin)):
+    """The song's matrix show for LED grids: exists, size, grid, cues and problem."""
+    return _run(library.matrix_show_info, index)
+
+
+@router.put("/{index}/matrix-show", openapi_extra=_UPLOAD_BODY)
+async def upload_matrix_show(index: int, request: Request,
+                             library: SongLibrary = Depends(get_library),
+                             current_user: dict = Depends(require_admin)):
+    """Upload the song's matrix show (multipart field ``file``, JSON, at most 5 MB).
+
+    It is checked with the show's own parser and replaces any earlier one.
+    """
+    length = request.headers.get("content-length")
+    if length is None or not length.isdigit():
+        raise HTTPException(status_code=status.HTTP_411_LENGTH_REQUIRED,
+                            detail="Content-Length required")
+    if int(length) > matrix_show.MAX_BYTES + _MULTIPART_OVERHEAD:
+        raise HTTPException(status_code=422, detail="File is larger than %d MB"
+                            % (matrix_show.MAX_BYTES // (1024 * 1024)))
+    form = await request.form(max_files=1, max_fields=1)
+    try:
+        upload = form.get("file")
+        if not isinstance(upload, StarletteUploadFile):
+            raise HTTPException(status_code=422,
+                                detail="Send the matrix show as multipart form field 'file'")
+        info = await run_in_threadpool(_run, library.save_matrix_show, index, upload.file)
+    finally:
+        await form.close()
+    song = _run(library.row, index)[0]
+    _record("sequence_upload", current_user, song, matrix_show.FILE_NAME,
+            replaced=info["replaced"], size=info.get("size"))
+    log.info("%s uploaded the matrix show for song %d (%s)",
+             current_user.get("username"), index, song)
+    return info
+
+
+@router.delete("/{index}/matrix-show")
+def delete_matrix_show(index: int, library: SongLibrary = Depends(get_library),
+                       current_user: dict = Depends(require_admin)):
+    """Delete the song's matrix show; the grid plays its normal patterns again."""
+    song = _run(library.row, index)[0]
+    _run(library.delete_matrix_show, index)
+    _record("sequence_delete", current_user, song, matrix_show.FILE_NAME)
+    log.info("%s deleted the matrix show of song %d (%s)",
+             current_user.get("username"), index, song)
+    return {"success": True, "index": index}
 
 
 class PlayRequest(BaseModel):

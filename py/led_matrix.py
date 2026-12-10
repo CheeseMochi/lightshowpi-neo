@@ -327,6 +327,13 @@ class SacnMatrixLed(object):
         self.sender = sender if sender is not None else make_sender(self.led_config, fit=self.fit)
         self.led = PixelMatrix(self.w, self.h, self._send)
 
+        # Matrix show files (matrix_show.py): with matrix_show on, frames that
+        # carry a song position draw the song's animation where it has one.
+        self.wants_position = _BOOLEANS.get(
+            str(getattr(self.led_config, "matrix_show", "") or "").strip().lower(), False)
+        self._show = None       # the last MatrixShow checked
+        self._show_ok = False   # whether its grid size matches this one
+
         # pattern state (legacy matrix_setup)
         self.p_num = 0
         self.p_type = None
@@ -451,12 +458,39 @@ class SacnMatrixLed(object):
         else:
             self.led.set_rotation(ROTATION, True)
 
-    def write_matrix(self, pin_list):
-        """Draw one frame of channel levels (0-1) and send it."""
+    def _show_frame(self, position):
+        """The matrix show's picture for ``position``, or None for the pattern."""
+        if position is None or not self.wants_position:
+            return None
+        show = getattr(position, "show", None)
+        if show is None:
+            return None
+        if show is not self._show:
+            self._show = show
+            self._show_ok = (show.width, show.height) == (self.w, self.h)
+            if not self._show_ok:
+                log.warning(f"Matrix show is {show.width}x{show.height} but this grid is "
+                            f"{self.w}x{self.h}: playing the normal patterns instead")
+        if not self._show_ok:
+            return None
+        return show.frame_at(position.seconds)
+
+    def write_matrix(self, pin_list, position=None):
+        """Draw one frame of channel levels (0-1) and send it.
+
+        :param position: optional ``matrix_show.SongPosition``; while its show
+            has a cue, the show's picture is drawn instead of the pattern
+        """
         if self.update_skip != 0:
             self.update_skip -= 1
             if self.update_skip >= 0:
                 return
+
+        grid = self._show_frame(position)
+        if grid is not None:
+            self.draw_grid(grid)
+            self.update_skip = self.skip
+            return
 
         pin_list = numpy.clip(numpy.asarray(pin_list, dtype=float), 0.0, 1.0)
         self.p_type = self._select_pattern(pin_list)

@@ -43,6 +43,7 @@ class ThreadedOutput(Output):
         self.name = "threaded:%s" % getattr(inner, "name", "output")
         self.max_fps = max_fps if max_fps is not None else getattr(inner, "max_fps", None)
         self.latency_s = getattr(inner, "latency_s", 0.0)
+        self.wants_position = getattr(inner, "wants_position", False) is True
         self.initial_backoff_s = initial_backoff_s
         self.max_backoff_s = max_backoff_s
         self.log_interval_s = log_interval_s
@@ -74,10 +75,12 @@ class ThreadedOutput(Output):
         self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
         self._thread.start()
 
-    def write_frame(self, levels):
-        # Copy: the worker reads the frame later, after the caller may reuse it
+    def write_frame(self, levels, position=None):
+        # Copy: the worker reads the frame later, after the caller may reuse it.
+        # The position travels in the same command, so newest-wins can never
+        # pair one frame's levels with another frame's position.
         copy = getattr(levels, 'copy', None)
-        self._post((_FRAME, copy() if copy else list(levels)))
+        self._post((_FRAME, copy() if copy else list(levels), position))
 
     def write_frame_now(self, levels):
         copy = getattr(levels, 'copy', None)
@@ -193,10 +196,14 @@ class ThreadedOutput(Output):
             last_sent = self._clock()
 
     def _send(self, command):
-        kind, levels = command
+        kind, levels = command[0], command[1]
+        position = command[2] if len(command) > 2 else None
         try:
             if kind == _FRAME:
-                self.inner.write_frame(levels)
+                if position is not None and self.wants_position:
+                    self.inner.write_frame(levels, position)
+                else:
+                    self.inner.write_frame(levels)
             elif kind == _ON:
                 self.inner.all_on()
             elif kind == _FRAME_NOW:

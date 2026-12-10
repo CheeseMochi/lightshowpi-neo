@@ -31,6 +31,10 @@ class LedOutput(Output):
         # ThreadedOutput and Hardware.start_outputs call.
         self.channel_start = physical_gpio_len if start is None else start
         self.channel_end = end
+        # A matrix with matrix_show on draws the song's animation from the
+        # song position. "is True": a multiprocess proxy (or a mock) has no
+        # such attribute, and those must keep the one-argument calls.
+        self.wants_position = getattr(led, "wants_position", False) is True
 
     def select(self, levels):
         """Return the part of a show frame this LED config displays."""
@@ -40,8 +44,11 @@ class LedOutput(Output):
             return levels[self.channel_start:self.channel_end]
         return levels[:self.gpio_len]
 
-    def write_frame(self, levels):
-        self.led.write_all(self.select(levels))
+    def write_frame(self, levels, position=None):
+        if position is not None and self.wants_position:
+            self.led.write_all(self.select(levels), position)
+        else:
+            self.led.write_all(self.select(levels))
 
     def write_frame_now(self, levels):
         """Like write_frame, but past the LED config's ``update_throttle``."""

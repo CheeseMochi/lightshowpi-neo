@@ -72,6 +72,31 @@ class LedRenderBody(BaseModel):
     overrides: Dict[str, Dict[str, str]] = {}
 
 
+class MatrixDocBody(BaseModel):
+    doc: Dict[str, object]
+
+
+class MatrixEditBody(BaseModel):
+    op: Literal["split", "merge", "move", "rename", "reset"]
+    index: int = 0
+    time: float = 0.0
+    name: str = ""
+    every: bool = True                     # rename: every section with that name
+    snap: Literal["beat", "half", "off"] = "beat"
+
+
+class MatrixPreviewBody(BaseModel):
+    file: str                              # the grid's LED config
+    variant: str                           # what the normal pattern follows between cues
+    overrides: Dict[str, str] = {}         # the LED panel's tried settings for that file
+
+
+class MatrixPushBody(BaseModel):
+    song: str
+    file: str
+    as_song: Optional[str] = None
+
+
 class RateBody(BaseModel):
     song: str
     variant: str
@@ -151,6 +176,19 @@ def _bundle_main(argv):
     return bundle.main(argv)
 
 
+def _analyze_song(path: str, out_dir: str):
+    """Beats and sections for a song, with the bundle builder's cache."""
+    from lspcompose import audio as audio_mod
+    audio = audio_mod.load(path)
+    return audio_mod.analyze_cached(path, audio, os.path.join(out_dir, ".cache"))
+
+
+def _parse_show(data: dict):
+    """A compiled matrix show as the Pi's MatrixShow."""
+    from lspcompose.matrixshow import _show_module
+    return _show_module().parse(data)
+
+
 def pack_renders(renders, warnings: List[str]) -> bytes:
     """
     LED frames for the page: a uint32 length, that many bytes of JSON
@@ -171,9 +209,15 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
                layout_file: str = store.LAYOUT_FILE, token_file: Optional[str] = None,
                build_runner=_bundle_main, pi_opener=None,
                settings_file: str = store.SETTINGS_FILE,
-               deploy_dir: str = store.DEPLOY_DIR) -> FastAPI:
-    from lspcompose import csvio, ledsim, strategies, variants
+               deploy_dir: str = store.DEPLOY_DIR,
+               shows_dir: Optional[str] = None, animations_dir: Optional[str] = None,
+               analyzer=None) -> FastAPI:
+    from lspcompose import csvio, ledsim, matrixshow, strategies, variants
     from lspcompose.timing import row_times
+
+    shows_dir = shows_dir or matrixshow.SHOWS_DIR
+    animations_dir = animations_dir or matrixshow.ANIMATIONS_DIR
+    analyzer = analyzer or _analyze_song
 
     local_patterns = local_patterns or variants.LOCAL_FILE
     app = FastAPI(title="Pattern lab", docs_url=None, redoc_url=None)
@@ -377,6 +421,25 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
         store.remember_config_dir(path, settings_file)
         return led_info()
 
+    def compare_show(body: LedRenderBody):
+        """The song's matrix show for the first chosen grid with matrix_show on, if
+        the song has one saved in the Matrix tab (as the Pi would play it)."""
+        if not os.path.isfile(matrixshow.doc_path(body.song, shows_dir)):
+            return None, []
+        by_file = {g["file"]: g for g in grids()}
+        for name in body.files:
+            g = by_file.get(name)
+            tried = body.overrides.get(name, {})
+            if g is None or str(tried.get("matrix_show", g["matrix_show"])).strip().lower() != "true":
+                continue
+            try:
+                width = int(tried.get("matrix_width") or g["width"])
+                height = int(tried.get("matrix_height") or g["height"])
+                return _parse_show(compiled(body.song, width, height)), []
+            except (HTTPException, ValueError) as e:
+                return None, [f"matrix show not drawn: {getattr(e, 'detail', e)}"]
+        return None, []
+
     @app.post("/api/led/render")
     def post_led_render(body: LedRenderBody):
         manifest = store.bundles(out_dir).get(body.song)
@@ -395,8 +458,10 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
                                     manifest.get("brightness_range", 255))
             times = row_times(len(levels), manifest.get("sample_rate", 44100),
                               manifest.get("timing_ms", 25))
+            show, show_warnings = compare_show(body)
             renders, warnings = ledsim.render(state["config_dir"], body.files, levels, times,
-                                              body.overrides, window)
+                                              body.overrides, window, show)
+            warnings = show_warnings + warnings
         except OSError as e:
             raise HTTPException(404, str(e))
         except ValueError as e:                 # LedSimError, or a CSV that doesn't parse
@@ -406,6 +471,169 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             warnings.append(f"the fft variant leaves always-off channels ({off}) dark; "
                             "in an FFT show the LEDs still follow them")
         return Response(pack_renders(renders, warnings), media_type="application/octet-stream")
+
+    # -- matrix shows -----------------------------------------------------
+    analyses: Dict[str, dict] = {}
+
+    def bundle(song: str) -> dict:
+        manifest = store.bundles(out_dir).get(song)
+        if manifest is None:
+            raise HTTPException(404, f"no bundle for {song!r}")
+        return manifest
+
+    def song_analysis(song: str) -> dict:
+        """Beats, sections and a loudness curve for drawing (cached per song)."""
+        manifest = bundle(song)
+        if song not in analyses:
+            source = os.path.join(state["music_dir"], manifest.get("song", ""))
+            if not os.path.isfile(source):
+                source = os.path.join(out_dir, song, "audio", "full.wav")
+            try:
+                feats = analyzer(source, out_dir)
+            except Exception as e:
+                raise HTTPException(422, f"can't analyse {song}: {e}")
+            step = max(1, len(feats.energy_times) // 1500)
+            analyses[song] = {
+                "beats": [round(float(b), 3) for b in feats.beat_times],
+                "tempo": round(float(feats.tempo), 1),
+                "duration": float(manifest.get("duration_s") or feats.energy_times[-1]),
+                "seg_times": [float(t) for t in feats.seg_times],
+                "seg_labels": [int(x) for x in feats.seg_labels],
+                "energy": {"times": [round(float(t), 3) for t in feats.energy_times[::step]],
+                           "db": [round(float(d), 1) for d in feats.energy_db[::step]]}}
+        return analyses[song]
+
+    def fresh_doc(info: dict) -> dict:
+        return matrixshow.new_doc(info["seg_times"], info["seg_labels"], info["duration"])
+
+    def current_doc(song: str, info: dict) -> dict:
+        """The saved doc, else one from the analysis. A saved file that can't be
+        used is a 422 and stays as it is: git doesn't back research/shows up."""
+        path = matrixshow.doc_path(song, shows_dir)
+        try:
+            doc = matrixshow.load_doc(song, shows_dir)
+            if doc is None:
+                return fresh_doc(info)
+            return matrixshow.check_doc(doc, info["duration"])
+        except (ValueError, OSError) as e:      # MatrixShowError is a ValueError
+            raise HTTPException(422, f"{path} can't be used ({e}). Fix or move it, or "
+                                     "start over from the analysis.")
+
+    def grids() -> List[dict]:
+        try:
+            described = ledsim.describe(state["config_dir"])
+        except ledsim.LedSimError:
+            return []
+        out = []
+        for name, f in described["files"].items():
+            values = f["values"]
+            if values.get("led_configuration", "").upper() != "MATRIX":
+                continue
+            try:
+                width, height = int(values["matrix_width"]), int(values["matrix_height"])
+            except (KeyError, ValueError):
+                continue
+            out.append({"file": name, "width": width, "height": height,
+                        "active": name in described["active"], "template": f["template"],
+                        "matrix_show": values.get("matrix_show", "")})
+        out.sort(key=lambda g: (not g["active"], g["template"], g["file"]))
+        return out
+
+    def grid_size(file: str):
+        for g in grids():
+            if g["file"] == file:
+                return g["width"], g["height"]
+        raise HTTPException(404, f"{file!r} isn't a MATRIX LED config in {state['config_dir']}")
+
+    def compiled(song: str, width: int, height: int, doc: Optional[dict] = None) -> dict:
+        info = song_analysis(song)
+        doc = doc if doc is not None else current_doc(song, info)
+        try:
+            return matrixshow.compile_show(doc, info["beats"], info["duration"], width, height,
+                                           animations_dir)
+        except matrixshow.MatrixShowError as e:
+            raise HTTPException(422, str(e))
+
+    def matrix_state(song: str, doc: Optional[dict] = None) -> dict:
+        info = song_analysis(song)
+        saved = os.path.isfile(matrixshow.doc_path(song, shows_dir))
+        return {"song": song, "saved": saved, "doc": doc or current_doc(song, info),
+                "analysis": {k: info[k] for k in ("beats", "tempo", "duration", "energy")},
+                "animations": matrixshow.list_animations(animations_dir),
+                "grids": grids(), "audio": f"/bundles/{song}/audio/full.wav",
+                "variants": [v["name"] for v in bundle(song)["variants"]]}
+
+    @app.get("/api/matrix/{song}")
+    def get_matrix(song: str):
+        return matrix_state(song)
+
+    @app.put("/api/matrix/{song}")
+    def put_matrix(song: str, body: MatrixDocBody):
+        info = song_analysis(song)
+        try:
+            doc = matrixshow.check_doc(body.doc, info["duration"])
+            matrixshow.save_doc(song, doc, shows_dir)
+        except matrixshow.MatrixShowError as e:
+            raise HTTPException(422, str(e))
+        return matrix_state(song, doc)
+
+    @app.post("/api/matrix/{song}/edit")
+    def edit_matrix(song: str, body: MatrixEditBody):
+        info = song_analysis(song)
+        # "reset" is how to get past a saved file that can't be used
+        doc = fresh_doc(info) if body.op == "reset" else current_doc(song, info)
+        t = matrixshow.snap(body.time, info["beats"], body.snap)
+        try:
+            if body.op == "split":
+                matrixshow.split(doc, t, info["duration"])
+            elif body.op == "merge":
+                matrixshow.merge(doc, body.index)
+            elif body.op == "move":
+                matrixshow.move(doc, body.index, t, info["duration"])
+            elif body.op == "rename":
+                matrixshow.rename(doc, body.index, body.name, body.every)
+            matrixshow.save_doc(song, doc, shows_dir)
+        except matrixshow.MatrixShowError as e:
+            raise HTTPException(422, str(e))
+        return matrix_state(song, doc)
+
+    @app.post("/api/matrix/{song}/preview")
+    def preview_matrix(song: str, body: MatrixPreviewBody):
+        manifest = bundle(song)
+        if body.variant not in [v["name"] for v in manifest["variants"]]:
+            raise HTTPException(404, f"{body.variant!r} isn't in this bundle")
+        width, height = grid_size(body.file)
+        tried = dict(body.overrides)
+        for key in ("matrix_width", "matrix_height"):
+            tried.pop(key, None)        # the show is drawn at the file's size
+        tried["matrix_show"] = "True"
+        show = _parse_show(compiled(song, width, height))
+        try:
+            levels = csvio.read_csv(os.path.join(out_dir, song, "full", body.variant, "full.csv"),
+                                    manifest.get("brightness_range", 255))
+            times = row_times(len(levels), manifest.get("sample_rate", 44100),
+                              manifest.get("timing_ms", 25))
+            renders, warnings = ledsim.render(state["config_dir"], [body.file], levels, times,
+                                              {body.file: tried}, None, show)
+        except OSError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        if not show.cues:
+            warnings.append("no section has an animation yet: the grid plays its normal pattern")
+        return Response(pack_renders(renders, warnings), media_type="application/octet-stream")
+
+    @app.post("/api/pi/matrix-show")
+    def pi_matrix_show(body: MatrixPushBody):
+        width, height = grid_size(body.file)
+        data = matrixshow.to_bytes(compiled(body.song, width, height))
+
+        def go():
+            c = client()
+            target = store.resolve_pi_song(c, body.song, body.as_song)
+            info = c.upload_matrix_show(target["index"], data)
+            return {"song": target["name"], "size": len(data), "info": info}
+        return pi_errors(go)
 
     # -- ratings ----------------------------------------------------------
     @app.post("/api/rate")

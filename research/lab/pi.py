@@ -147,6 +147,15 @@ class PiClient:
                           content_type=f"multipart/form-data; boundary={boundary}",
                           query={"replace": "true"} if replace else None)
 
+    def upload_matrix_show(self, index: int, data: bytes) -> dict:
+        """Upload a song's matrix show (it replaces the old one)."""
+        boundary = uuid.uuid4().hex
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+                f"filename=\"matrix.json\"\r\nContent-Type: application/json\r\n\r\n").encode() \
+            + data + f"\r\n--{boundary}--\r\n".encode()
+        return self._call("PUT", f"/api/songs/{index}/matrix-show", raw=body,
+                          content_type=f"multipart/form-data; boundary={boundary}")
+
     def delete_variant(self, index: int, name: str) -> dict:
         return self._call("DELETE", f"/api/songs/{index}/variants/{parse.quote(name)}")
 

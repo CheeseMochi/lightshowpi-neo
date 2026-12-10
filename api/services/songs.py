@@ -20,6 +20,9 @@ Files:
   (see py/sequence_select.py). Uploads are checked with the show's own CSV
   check against the channel count the show will use, written to a temp file
   in the same folder and renamed into place.
+- ``<sequences_dir>/<song stem>/matrix.json``: the song's LED grid animations
+  (py/matrix_show.py), checked with the show's own parser and written the
+  same way.
 """
 
 import configparser
@@ -37,6 +40,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
+import matrix_show
 import sequence_select
 
 log = logging.getLogger(__name__)
@@ -303,39 +307,17 @@ class SongLibrary:
         target = sequence_select.variant_path(self.sequences_dir, abs_path, name)
         if os.path.exists(target) and not replace:
             raise SongError("Variant '%s' already exists; replace it?" % name, 409)
-        try:
-            os.makedirs(folder, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=folder, prefix='.tmp-', suffix='.part')
-        except PermissionError as error:
-            raise SongError('No permission to write in %s (%s)' % (folder, error), 403)
-        try:
-            size = 0
-            with os.fdopen(fd, 'wb') as out:
-                while True:
-                    chunk = source.read(_COPY_CHUNK)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > MAX_VARIANT_BYTES:
-                        raise SongError('File is larger than %d MB'
-                                        % (MAX_VARIANT_BYTES // (1024 * 1024)), 422)
-                    out.write(chunk)
-                out.flush()
-                os.fsync(out.fileno())
+
+        def check(tmp):
             problem = sequence_select.check_csv(tmp, channels, full=True)
             if problem:
                 raise SongError('Not a usable sequence CSV: %s' % problem, 422)
-            os.chmod(tmp, 0o644)
-            with _write_lock:
-                replaced = os.path.exists(target)
-                if replaced and not replace:
-                    raise SongError("Variant '%s' already exists; replace it?" % name, 409)
-                os.replace(tmp, target)
-        except PermissionError as error:
-            raise SongError('No permission to write %s (%s)' % (target, error), 403)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+
+        def exists_error():
+            return SongError("Variant '%s' already exists; replace it?" % name, 409)
+
+        replaced = write_upload(folder, target, source, MAX_VARIANT_BYTES, check,
+                                replace, exists_error)
         return dict(self.variant_info(abs_path, name), replaced=replaced)
 
     def delete_variant(self, index: int, name: str) -> None:
@@ -359,6 +341,56 @@ class SongLibrary:
         except PermissionError as error:
             raise SongError('No permission to delete %s (%s)' % (target, error), 403)
 
+    # -- matrix show files (py/matrix_show.py) -----------------------------
+
+    def matrix_show_path(self, index: int) -> str:
+        return matrix_show.path_for_song(self.sequences_dir, self.song_path(index))
+
+    def matrix_show_info(self, index: int) -> dict:
+        """The song's matrix show: whether it exists, its size, grid and cues."""
+        path = self.matrix_show_path(index)
+        info = {'index': index, 'exists': os.path.isfile(path),
+                'folder': self.display_path(os.path.dirname(path))}
+        if not info['exists']:
+            return info
+        st = os.stat(path)
+        info.update(size=st.st_size, mtime=st.st_mtime)
+        try:
+            show = matrix_show.load(path)
+        except (OSError, matrix_show.MatrixShowError) as error:
+            info['problem'] = str(error)
+            return info
+        info.update(problem=None, width=show.width, height=show.height,
+                    cues=len(show.cues), animations=sorted(show.animations),
+                    sections=sorted({c.section for c in show.cues if c.section}))
+        return info
+
+    def save_matrix_show(self, index: int, source) -> dict:
+        """Write an uploaded matrix show (replacing the song's old one) after
+        checking it like the show will. Returns the new info with ``replaced``."""
+        path = self.matrix_show_path(index)
+
+        def check(tmp):
+            try:
+                matrix_show.load(tmp)
+            except (OSError, matrix_show.MatrixShowError) as error:
+                raise SongError('Not a usable matrix show: %s' % error, 422)
+
+        replaced = write_upload(os.path.dirname(path), path, source, matrix_show.MAX_BYTES,
+                                check, replace=True)
+        return dict(self.matrix_show_info(index), replaced=replaced)
+
+    def delete_matrix_show(self, index: int) -> None:
+        """Delete the song's matrix show (404 when it has none)."""
+        path = self.matrix_show_path(index)
+        if not os.path.isfile(path):
+            raise SongError('This song has no matrix show', 404)
+        try:
+            with _write_lock:
+                os.unlink(path)
+        except PermissionError as error:
+            raise SongError('No permission to delete %s (%s)' % (path, error), 403)
+
     def audition_value(self, index: int, name: str) -> str:
         """Check a variant can be auditioned; return the ``sequence_once`` state value."""
         if not self.allow_audition:
@@ -378,6 +410,51 @@ class SongLibrary:
 # ----------------------------------------------------------------------
 # helpers
 # ----------------------------------------------------------------------
+
+
+def write_upload(folder: str, target: str, source, max_bytes: int, check, replace: bool,
+                 exists_error=None) -> bool:
+    """Copy an upload into ``target`` safely; return whether it replaced a file.
+
+    Copies at most ``max_bytes`` from the file object ``source`` into a temp
+    file in ``folder``, fsyncs it, calls ``check(tmp_path)`` (which raises
+    SongError when the file is unusable), then renames it into place, so the
+    show never reads a half-written file. With ``replace`` False an existing
+    target raises ``exists_error()``. The temp file is always removed.
+    """
+    try:
+        os.makedirs(folder, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix='.tmp-', suffix='.part')
+    except PermissionError as error:
+        raise SongError('No permission to write in %s (%s)' % (folder, error), 403)
+    try:
+        size = 0
+        with os.fdopen(fd, 'wb') as out:
+            while True:
+                chunk = source.read(_COPY_CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    raise SongError('File is larger than %d MB'
+                                    % (max_bytes // (1024 * 1024)), 422)
+                out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        check(tmp)
+        os.chmod(tmp, 0o644)
+        with _write_lock:
+            replaced = os.path.exists(target)
+            if replaced and not replace:
+                raise (exists_error() if exists_error else
+                       SongError('%s already exists' % os.path.basename(target), 409))
+            os.replace(tmp, target)
+    except PermissionError as error:
+        raise SongError('No permission to write %s (%s)' % (target, error), 403)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return replaced
 
 def _csv_shape(path: str):
     """(rows, columns of the first row) of a sequence CSV; (0, 0) if unreadable."""

@@ -9,11 +9,14 @@ class Output(object):
     :ivar name: short label for logs
     :ivar latency_s: how far behind the frame the output physically lags
     :ivar max_fps: highest useful frame rate, or None for unlimited
+    :ivar wants_position: whether :meth:`write_frame` takes ``position`` too
     """
 
     name = "output"
     latency_s = 0.0
     max_fps = None
+    #: True when write_frame also takes a song position (matrix_show.SongPosition)
+    wants_position = False
 
     def start(self):
         """Open connections or threads. Called once before the first frame."""

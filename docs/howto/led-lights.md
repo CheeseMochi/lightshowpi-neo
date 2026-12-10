@@ -112,6 +112,19 @@ It shows red top left, green top right, blue bottom left and white bottom right,
 
 To see patterns and settings without the lights, use the LED panel in the [pattern lab](../../research/README.md).
 
+### Animations per section (matrix shows)
+
+A matrix show plays your own animations on the grid: one GIF in the verses, another in the choruses, with the frames stepping on the beat. Make one in the pattern lab's Matrix tab, which saves it on the Pi as `<sequences_dir>/<song>/matrix.json`, next to the song's variant CSVs. Then turn it on in the grid's LED config:
+
+```ini
+matrix_show = True
+```
+
+- Sections without an animation, and songs without a matrix show, play `matrix_pattern_type` as before. So do the preshow and postshow.
+- The animation follows the song's time, not the frame count, so `update_throttle` and dropped frames can't make it drift.
+- The show's grid size must match `matrix_width` and `matrix_height`. If it doesn't, the log says so and the normal patterns play. Re-export it from the lab after changing the size.
+- It needs `led_multiprocess = False` (the default).
+
 ## Colours
 
 - `MONO` + `pattern_color = 255,0,0`: all red, brightness follows the music.

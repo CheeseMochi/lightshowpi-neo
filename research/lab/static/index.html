@@ -40,6 +40,7 @@
   <nav>
     <button data-tab="build" class="sel">1 · Build</button>
     <button data-tab="compare">2 · Compare &amp; rate</button>
+    <button data-tab="matrix">Matrix</button>
     <button data-tab="patterns">Patterns</button>
     <button data-tab="mixes">Mixes</button>
     <button data-tab="pi">Pi</button>
@@ -121,6 +122,48 @@
   </div>
 </section>
 
+<section id="tab-matrix">
+  <div class="panel">
+    <h2>Matrix show: animations per section</h2>
+    <p class="muted">Name the song's sections and give each name an animation for the LED grid. Sections
+      without one play the grid's normal pattern. Animations are GIF or PNG files in
+      <code>research/animations/</code>; a few starters are there. The grid's size comes from its LED config
+      (from the folder picked on the Compare tab). Your work is saved in <code>research/shows/</code>, which git
+      doesn't back up.</p>
+    <div class="row">Song <select id="mxsong"></select>
+      Grid <select id="mxgrid"></select>
+      Pattern between <select id="mxvariant" title="the variant the normal pattern follows outside the animations"></select>
+      <span class="muted" id="mxstate"></span></div>
+    <canvas id="mxtime" height="130" style="width:100%;border:1px solid var(--line);border-radius:6px"></canvas>
+    <div class="muted" style="font-size:12px">Click a section to select it, click below to move the playhead,
+      drag a boundary to move it. ★ = the section has its own animation.</div>
+    <div class="row"><audio id="mxaudio" controls preload="none"></audio>
+      <button id="mxsplit">Split at playhead</button><button id="mxmerge">Merge with next</button>
+      Snap <select id="mxsnap"><option>beat</option><option>half</option><option>off</option></select>
+      <button id="mxreset">Start over from the analysis</button></div>
+    <div class="row" id="mxsel"></div>
+  </div>
+  <div class="panel">
+    <h3>Animations by section name</h3>
+    <table id="mxassign"><thead><tr><th>Name</th><th>Animation</th><th>Step</th><th>Beats/frame</th>
+      <th>fps</th><th>Accent</th><th>Fit</th></tr></thead><tbody></tbody></table>
+    <p class="muted" style="font-size:12px">Step <b>beat</b> moves to the next frame every N beats (0.5 = twice a beat);
+      <b>fps</b> plays at a fixed speed. Accent (0–1) dims the picture between beats and flashes it on the beat.
+      Fit keeps the whole picture, crop fills the grid, stretch distorts.</p>
+  </div>
+  <div class="panel">
+    <h3>Preview</h3>
+    <div class="row"><button class="primary" id="mxpreview">Draw preview</button>
+      <span class="muted" id="mxstale" style="display:none">settings changed: draw again</span></div>
+    <div id="mxwarn" class="bad"></div>
+    <canvas id="mxgridview" width="0" height="0"></canvas>
+    <div class="row"><button id="mxpush">Send to the Pi</button>
+      <input id="mxassong" placeholder="Pi song name (if different)" size="28">
+      <span class="muted">Replaces the song's matrix show on the Pi. It plays where the grid's LED config has
+        <code>matrix_show = True</code>.</span></div>
+  </div>
+</section>
+
 <section id="tab-patterns">
   <div class="panel">
     <h2>Patterns</h2>
@@ -197,6 +240,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('sel', x === b));
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'compare') loadPreview();
+  if (b.dataset.tab === 'matrix') MatrixView.open();
 });
 
 // ---- build ----------------------------------------------------------------
@@ -473,4 +517,5 @@ $('pisongs').onclick = async () => {
 refresh().catch(e => toast(e.message, true));
 </script>
 <script src="/static/ledview.js"></script>
+<script src="/static/matrixview.js"></script>
 </body></html>

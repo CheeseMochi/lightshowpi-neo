@@ -76,6 +76,13 @@ The FastAPI backend is **completely optional**. LightShowPi Neo works perfectly 
   `sequence_upload` event.
 - `DELETE /api/songs/{index}/variants/{name}` - Delete a variant; 409 while the
   song's saved `sequence` setting uses it. Logged as `sequence_delete`.
+- `GET|PUT|DELETE /api/songs/{index}/matrix-show` (admin) - The song's LED grid
+  animations, `<sequences_dir>/<song>/matrix.json` (see `py/matrix_show.py`).
+  `GET` returns `{exists, size, mtime, width, height, cues, animations, sections,
+  problem}`; `PUT` takes multipart field `file` (max 5 MB), checks it with the
+  show's parser (422 if unusable) and replaces any earlier one; `DELETE` is 404
+  when there is none. Logged as `sequence_upload`/`sequence_delete` with variant
+  `matrix.json`.
 - `POST /api/songs/{index}/play` - Play now (state `play_now`). Optional body
   `{"variant": "<name>"}` plays that variant once (state
   `sequence_once = <song stem>|<variant>`, written before `play_now`) without

@@ -90,6 +90,7 @@ import Platform
 import audio_timing
 import client_status
 import fft
+import matrix_show
 import networking
 from prepostshow import PrePostShow
 import RunningStats
@@ -268,6 +269,7 @@ class Lightshow(object):
         self.terminal = None
         self.sequence_filename = None
         self.sequence_type = 'auto'
+        self.matrix_show = None  # the song's matrix_show.MatrixShow, if any
 
         self.output = lambda raw_data: None
 
@@ -354,7 +356,7 @@ class Lightshow(object):
         os.system("/bin/echo \"\" >" + cm.home_dir + "/logs/now_playing.txt")
 
 
-    def update_lights(self, matrix):
+    def update_lights(self, matrix, position=None):
         """Update the state of all the lights
 
         Update the state of all the lights based upon the current
@@ -362,6 +364,9 @@ class Lightshow(object):
 
         :param matrix: row of data from cache matrix
         :type matrix: list
+
+        :param position: optional ``matrix_show.SongPosition`` for LED grids
+            that play the song's matrix show
         """
         if self.sequence_type == 'auto':
             brightness = matrix - self.mean + (self.std * self.sd_low)
@@ -410,7 +415,32 @@ class Lightshow(object):
             brightness = virtual_channels.append_mirrored(brightness, self.virtual_sources)
 
         # GPIO channels, network clients and every output (LEDs, ...)
-        hc.set_array(brightness,True)
+        if position is None:
+            hc.set_array(brightness,True)
+        else:
+            hc.set_array(brightness, True, position=position)
+
+    def load_matrix_show(self):
+        """The current song's matrix show, or None (no LED grid wants one,
+        no file, or a bad file). Never stops the song."""
+        if getattr(hc, 'wants_position', False) is not True:
+            return None
+        try:
+            return matrix_show.load_for_song(cm.lightshow.sequences_dir, self.song_filename)
+        except Exception as err:
+            log.warning("Matrix show not loaded: %s", err)
+            return None
+
+    def song_position(self, row):
+        """The SongPosition for the lights shown at playback ``row``, or None.
+
+        The lights lag the audio by ``light_delay`` rows, so they show song
+        time ``(row - light_delay) * chunk_size / sample_rate``.
+        """
+        if self.matrix_show is None:
+            return None
+        seconds = (row - self.light_delay) * self.chunk_size / float(self.sample_rate)
+        return matrix_show.SongPosition(seconds, self.matrix_show)
 
     def set_audio_device(self):
 
@@ -1051,6 +1081,9 @@ class Lightshow(object):
 
         matrix_buffer = deque([], 1000)
 
+        # The song's LED grid animation, if any (matrix_show = True in an LED config)
+        self.matrix_show = self.load_matrix_show()
+
         # Process audio song_filename
         row = 0
         data = self.music_file.readframes(self.chunk_size)
@@ -1117,7 +1150,7 @@ class Lightshow(object):
 
                 if len(matrix_buffer) > self.light_delay:
                     matrix = matrix_buffer[self.light_delay]
-                    self.update_lights(matrix)
+                    self.update_lights(matrix, self.song_position(row))
             elif self.sequence_type == 'csv':
                 ssf_read = song_sequence_file.readline()
                 if ssf_read:
@@ -1128,7 +1161,7 @@ class Lightshow(object):
                 matrix_buffer.appendleft(matrix)
                 if len(matrix_buffer) > self.light_delay:
                     matrix = matrix_buffer[self.light_delay]
-                    self.update_lights(matrix)
+                    self.update_lights(matrix, self.song_position(row))
 
             # Read next chunk of data from music song_filename
             data = self.music_file.readframes(self.chunk_size)

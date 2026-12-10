@@ -329,6 +329,7 @@ One file per LED output, listed in `[configs] led_config`. Copy `config/led1.def
 | `matrix_zigzag` | `True` | Every second line runs back the other way (row 1 left→right, row 2 right→left, …). |
 | `matrix_skip_pixels` | `0` | Unused pixels on the string before the grid. |
 | `matrix_total_pixels` | blank | Pixels on the whole string; those outside the grid are kept dark. Blank = the string ends with the grid. |
+| `matrix_show` | `False` | Play the song's matrix show (`<sequences_dir>/<song>/matrix.json`, made in the pattern lab) where it has one; the patterns play elsewhere. See [Animations per section](howto/led-lights.md#animations-per-section-matrix-shows). |
 | `matrix_pattern_type` | `IMAGE` | One or more of `SBARS`, `MBARS`, `PINWHEEL`, `CBARS`, `CIRCLES`, `IMAGE`, `BANNER` (comma-separated rotates). |
 | `beats` | `10` | Switch to the next matrix pattern after this many bass hits. |
 | `image_path` | `config/resources/16x16star8chan.gif` | GIF for `IMAGE`, one frame per channel (needs Pillow). |
