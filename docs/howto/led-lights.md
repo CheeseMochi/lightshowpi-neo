@@ -22,11 +22,14 @@ Edit `config/led_roof.cfg`. The minimum for a 150-pixel strip split into 6 chann
 [led]
 led_connection = SACN
 led_configuration = STRIP
-led_channel_configuration = EXTEND   # its own 6 channels after the relays
+# its own 6 channels after the relays
+led_channel_configuration = EXTEND
 led_channel_count = 6
-per_channel = 25                     # 6 × 25 = 150 pixels
+# 6 × 25 = 150 pixels
+per_channel = 25
 max_brightness = 50
-pattern_color_map = FREQ1            # rainbow by channel
+# rainbow by channel
+pattern_color_map = FREQ1
 pattern_type = CBARS
 sacn_address = 192.168.1.60
 universe_start = 1
@@ -62,27 +65,52 @@ To see whether packets leave the Pi, run `python tools/sacn_monitor.py --univers
 
 ## Matrix (grid) displays
 
-A matrix is a strip folded zig-zag into rows:
+A matrix is a strip folded into rows or columns. Start from the grid template, which is set up for 27 × 18 pixels on a 500 pixel string:
+
+```bash
+cp config/contrib/matrix.led.cfg config/led_grid.cfg
+```
 
 ```ini
 [led]
 led_configuration = MATRIX
-matrix_width = 16
-matrix_height = 16
-led_channel_count = 16                 # SBARS/MBARS: one row per channel
-matrix_pattern_type = SBARS,PINWHEEL,CIRCLES
-beats = 10                             # switch pattern after 10 bass hits
+matrix_width = 27
+matrix_height = 18
+matrix_pattern_type = CBARS,PINWHEEL,CIRCLES
+# switch pattern after 10 bass hits
+beats = 10
 ```
+
+Keep comments on their own line: text after a value becomes part of the value.
+
+Tell the show how the string runs through the grid, seen from the front:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `matrix_start` | `top_left` | Corner of the first pixel: `top_left`, `top_right`, `bottom_left`, `bottom_right`. |
+| `matrix_direction` | `rows` | The string runs along `rows` or `columns`. |
+| `matrix_zigzag` | `True` | Every second line runs back the other way. |
+| `matrix_skip_pixels` | `0` | Unused pixels before the grid. |
+| `matrix_total_pixels` | blank | Pixels on the whole string. The ones left over after the grid are kept dark. |
 
 The patterns are:
 
-- `SBARS`: spectrum bars.
+- `SBARS`: spectrum bars, one row per channel from the top. With fewer channels than rows, the rows below stay dark.
 - `MBARS`: waterfall.
 - `PINWHEEL`, `CBARS`, `CIRCLES`.
-- `IMAGE`: an animated GIF (`image_path`, needs Pillow).
+- `IMAGE`: a GIF with one frame per channel (`image_path`, needs Pillow). A channel's frame shows while the channel is on; it doesn't play as an animation.
 - `BANNER`: scrolling `banner_text`.
 
-`tools/led_matrix_check.py` is a quick eye test that sends patterns straight to the controller. It is configured with the `LED_CONFIG=config/led_matrix.cfg` and `LED_IP=` environment variables.
+Check the wiring by eye before running a show:
+
+```bash
+export SYNCHRONIZED_LIGHTS_HOME=$(pwd)
+LED_CONFIG=config/led_grid.cfg LED_IP=192.168.1.60 python tools/led_matrix_check.py
+```
+
+It shows red top left, green top right, blue bottom left and white bottom right, then an upright letter F, each row from the top, and your pattern. If the F is turned or mirrored, change the keys above and run it again.
+
+To see patterns and settings without the lights, use the LED panel in the [pattern lab](../../research/README.md).
 
 ## Colours
 

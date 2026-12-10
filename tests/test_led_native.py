@@ -210,6 +210,9 @@ def parse_led(tmp_path, **overrides):
     import configuration_manager
     text = LED_CFG
     for key, value in overrides.items():
+        if f"\n{key} =" not in text:              # optional keys (e.g. matrix wiring)
+            text += f"{key} = {value}\n"
+            continue
         text = "\n".join(f"{key} = {value}" if line.startswith(f"{key} =") else line
                          for line in text.splitlines()) + "\n"
     cfg = tmp_path / "led.cfg"

@@ -125,6 +125,15 @@ Each has a hypothesis, how to measure it, and what decides it.
   the Pi for radio or stream modes.
 - **Decide:** after the season; these modes aren't in this year's show.
 
+## Lab tools (approved 2026-12-10)
+In build order, one branch each:
+1. **LED simulator** on Compare: strips, Nanoleaf and the grid from the show's config, with
+   settings to try. Built on `lab-led-simulator`.
+2. **Matrix show file:** GIF animations per named section on the LED grid, with beat accents.
+3. **CSV editor:** a timeline to change a sequence by hand.
+4. **Notebooks** over all the analysis data, for making new sequences in code.
+5. **Config page:** what the FFT and level settings do to a song.
+
 ## Rules that stay fixed
 - Composing stays on the Mac. The Pi only plays CSVs, and an unusable CSV falls back to the
   legacy CSV, then FFT.

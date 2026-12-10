@@ -38,6 +38,11 @@ log = logging.getLogger(__name__)
 GROUP_KEYS = ("group_size", "group_pixels", "group_mode", "group_colors",
               "group_min_step", "strip_pixels")
 
+# [led] keys describing how a MATRIX's pixel string is wired (see
+# led_matrix.Wiring). Blank keys keep the legacy layout.
+MATRIX_WIRING_KEYS = ("matrix_start", "matrix_direction", "matrix_zigzag",
+                      "matrix_skip_pixels", "matrix_total_pixels")
+
 # [lightshow] prepostshow_leds: what LED/Nanoleaf outputs do while the
 # preshow or postshow drives the relays.
 PREPOSTSHOW_LED_MODES = ("mirror", "restore", "off")
@@ -607,6 +612,9 @@ class Configuration(object):
         led["matrix_width"] = self.led_config.getint('led', 'matrix_width')
         led["matrix_height"] = self.led_config.getint('led', 'matrix_height')
         led["matrix_pattern_type"] = self.led_config.get('led', 'matrix_pattern_type').upper().split(",")
+        # Cleaned strings with fallbacks, so older LED files still load;
+        # led_matrix validates them when the LED starts.
+        led.update(self._led_section_values('led', MATRIX_WIRING_KEYS))
 
         file_name = self.led_config.get('led', 'image_path').replace('$SYNCHRONIZED_LIGHTS_HOME',
                                                                  self.home_dir)
@@ -951,7 +959,7 @@ def read_playlist(path, on_invalid=None):
     return songs
 
 
-def load_channel_config(config_dir, load_leds=True):
+def load_channel_config(config_dir, load_leds=True, home_dir=None):
     """Resolve show channels from a config dir the way Hardware does, read-only.
 
     Reads defaults.cfg + overrides.cfg, loads every ``[configs] led_config``
@@ -962,16 +970,19 @@ def load_channel_config(config_dir, load_leds=True):
 
     :param config_dir: directory holding defaults.cfg
     :param load_leds: whether the LED configs extend the channels
+    :param home_dir: what ``$SYNCHRONIZED_LIGHTS_HOME`` in LED configs means;
+        default the parent of ``config_dir``
     :return: (Configuration, LED entries, LED config error strings). Each LED
         entry is {name, channel_configuration, physical_gpio_len, gpio_len,
-        channel_start, channel_end}
-        as they stood right after that config loaded (what LedOutput gets).
+        channel_start, channel_end, settings}
+        as they stood right after that config loaded (what LedOutput gets);
+        ``settings`` is the parsed ``led`` section (what ``led_module.Led`` gets).
     """
     c = Configuration.__new__(Configuration)
     c.gpio_len = None
     c.param_config = None
     c.config_dir = os.path.join(config_dir, "")
-    c.home_dir = os.path.dirname(os.path.normpath(config_dir))
+    c.home_dir = home_dir or os.path.dirname(os.path.normpath(config_dir))
     c.config = configparser.RawConfigParser(allow_no_value=True)
     c.load_config()
     c.led = None
@@ -992,7 +1003,8 @@ def load_channel_config(config_dir, load_leds=True):
                          "physical_gpio_len": c.hardware.physical_gpio_len,
                          "gpio_len": c.hardware.gpio_len,
                          "channel_start": c.led.channel_start,
-                         "channel_end": c.led.channel_end})
+                         "channel_end": c.led.channel_end,
+                         "settings": c.led})
     c.add_virtual_channels()
     return c, leds, errors
 

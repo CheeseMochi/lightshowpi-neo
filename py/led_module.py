@@ -92,14 +92,19 @@ def describe_sender(led_config, sender):
             f"universe {led_config.universe_start}+")
 
 
-def Led(led_config):
-    """Create the LED driver for ``led_config`` (see the module docstring)."""
+def Led(led_config, sender=None):
+    """Create the LED driver for ``led_config`` (see the module docstring).
+
+    :param sender: where frames go (``send(rgb_bytes)``, ``close()``) instead
+        of the config's own device. The pattern lab records frames with it;
+        native connections only.
+    """
     native = led_config.led_connection in NATIVE_CONNECTIONS
     if native and led_config.led_configuration == "STRIP":
-        return SacnStripLed(led_config)
+        return SacnStripLed(led_config, sender=sender)
     if native and led_config.led_configuration == "MATRIX":
         import led_matrix
-        return led_matrix.SacnMatrixLed(led_config)
+        return led_matrix.SacnMatrixLed(led_config, sender=sender)
     if led_config.led_connection == "NANOLEAF":
         raise ValueError("led_connection = NANOLEAF needs led_configuration = STRIP or MATRIX")
     try:
@@ -160,7 +165,7 @@ class PixelStrip(object):
 class SacnStripLed(object):
     """A pixel strip on an sACN receiver, driven by show channel levels."""
 
-    def __init__(self, led_config):
+    def __init__(self, led_config, sender=None):
         self.led_config = led_config
         self.write_all = self.write_full
         self.all_set_on = False
@@ -200,7 +205,8 @@ class SacnStripLed(object):
                 self.led_count = _int_value(self.led_config, "strip_pixels", self.led_count,
                                             minimum=1)
 
-        self.sender = make_sender(self.led_config, fit=fit)
+        self.fit = fit
+        self.sender = sender if sender is not None else make_sender(self.led_config, fit=fit)
         self.led = PixelStrip(self.led_count, self.sender.send)
 
         if self.pattern_color_map == 'MAP1A':
