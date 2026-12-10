@@ -88,6 +88,8 @@ def settings_schema() -> List[dict]:
         _setting("matrix_zigzag", "choice", "matrix", choices=["True", "False"]),
         _setting("matrix_skip_pixels", "int", "matrix"),
         _setting("matrix_total_pixels", "int", "matrix"),
+        _setting("matrix_show", "choice", "matrix", choices=["True", "False"],
+                 hint="play the song's matrix show (Matrix tab)"),
         _setting("leds", "int", "nanoleaf", "nanoleaf", hint="LEDs on the device"),
         _setting("reverse", "choice", "nanoleaf", "nanoleaf", choices=["True", "False"]),
     ]
@@ -272,11 +274,14 @@ def _whole(value, what) -> int:
 
 
 def render_led(entry: dict, levels: np.ndarray, times: np.ndarray,
-               window: Tuple[float, float]) -> Render:
+               window: Tuple[float, float], show=None) -> Render:
     """
     Draw one LED config. Every frame from the start of the song is drawn, since
     patterns such as MBARS and PINWHEEL build on earlier frames; only those
     inside ``window`` (start, end seconds) are kept, plus the one showing as it opens.
+
+    ``show`` is a song's ``matrix_show.MatrixShow``: each row then carries its
+    song position, as on the Pi, and grids with ``matrix_show = True`` play it.
     """
     _, led_module, LedOutput = _show_modules()
     import driver_nanoleaf
@@ -310,6 +315,8 @@ def render_led(entry: dict, levels: np.ndarray, times: np.ndarray,
         led.group.beats.clock = lambda: now[0]
 
     matrix = settings.led_configuration == "MATRIX"
+    import matrix_show
+    position = matrix_show.SongPosition
 
     def seen(data):
         """The pixels as you would see them: grid upright, strip from its first LED."""
@@ -335,7 +342,10 @@ def render_led(entry: dict, levels: np.ndarray, times: np.ndarray,
             break
         now[0] = at
         try:
-            output.write_frame(levels[row])
+            if show is None:
+                output.write_frame(levels[row])
+            else:
+                output.write_frame(levels[row], position(float(times[row]), show))
         except Exception as e:      # the show logs it and the LEDs stay as they were
             raise LedSimError(f"{name}: drawing fails at {at:.1f} s "
                               f"({type(e).__name__}: {e})") from e
@@ -360,13 +370,14 @@ def render_led(entry: dict, levels: np.ndarray, times: np.ndarray,
 
 def render(config_dir: str, names: Sequence[str], levels: np.ndarray, times: np.ndarray,
            overrides: Optional[Dict[str, Dict[str, object]]] = None,
-           window: Optional[Tuple[float, float]] = None) -> Tuple[List[Render], List[str]]:
+           window: Optional[Tuple[float, float]] = None,
+           show=None) -> Tuple[List[Render], List[str]]:
     """
     Frames for each LED config in ``names`` (in led_config order), and warnings.
 
     ``levels`` is [rows, show channels] in 0..1 and ``times`` each row's start.
     A config that can't be drawn becomes a warning, as the show skips it and
-    carries on.
+    carries on. ``show`` is the song's matrix show, if any (see render_led).
     """
     levels = np.asarray(levels, dtype=np.float32)
     config, entries, problems = load_leds(config_dir, names, overrides or {})
@@ -384,7 +395,7 @@ def render(config_dir: str, names: Sequence[str], levels: np.ndarray, times: np.
     renders = []
     for entry in entries:
         try:
-            renders.append(render_led(entry, levels, times, window or (0.0, np.inf)))
+            renders.append(render_led(entry, levels, times, window or (0.0, np.inf), show))
         except LedSimError as e:
             warnings.append(str(e))
     return renders, warnings

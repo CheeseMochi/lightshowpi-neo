@@ -6,6 +6,10 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Your own animations on the LED grid**: in the pattern lab's Matrix tab, give each part of a
+  song (verse, chorus, …) a GIF that steps on the beat, preview it and send it to the Pi. Turn it
+  on with `matrix_show = True` in the grid's LED config. See
+  [Animations per section](docs/howto/led-lights.md#animations-per-section-matrix-shows).
 - **LED grids wired any way round**: set the first pixel's corner, the direction and the
   left-over pixels in the LED config, and check it with `tools/led_matrix_check.py`. See
   [Matrix displays](docs/howto/led-lights.md#matrix-grid-displays).

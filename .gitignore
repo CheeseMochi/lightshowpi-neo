@@ -154,6 +154,11 @@ research/patterns.local.toml
 research/ratings.jsonl
 research/layout.json
 research/lab.local.json
+# Matrix tab: your section names and choices, and your own animations
+# (the generated starters are kept)
+research/shows/
+research/animations/*
+!research/animations/starters/
 # the old pip venv, replaced by the lightshowpi-neo-lab conda env (environment-lab.yml)
 .venv-research/
 

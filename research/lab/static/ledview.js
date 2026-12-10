@@ -130,7 +130,11 @@ const LedView = (() => {
       const d = (await r.json().catch(() => ({}))).detail;
       throw new Error(typeof d === 'string' ? d : JSON.stringify(d || r.status));
     }
-    const buf = await r.arrayBuffer(), n = new DataView(buf).getUint32(0, true);
+    return decode(await r.arrayBuffer());
+  }
+  // A /api/led/render (or /api/matrix/<song>/preview) reply: see server.pack_renders
+  function decode(buf) {
+    const n = new DataView(buf).getUint32(0, true);
     const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
     let at = 4 + n;
     head.leds.forEach(led => {
@@ -182,7 +186,11 @@ const LedView = (() => {
     const i = frameAt(v.led.times, t + 1e-4);
     if (i === v.last) return;
     v.last = i;
-    const n = v.led.width * v.led.height, from = i * n * 3, { ctx, cell, cols } = v, rgb = v.led.rgb;
+    paint(v.ctx, v.led, i, v.cols, v.cell);
+  }
+  // Frame i of an LED (-1 = nothing sent yet) as round lights, cols across
+  function paint(ctx, led, i, cols, cell) {
+    const n = led.width * led.height, from = i * n * 3, rgb = led.rgb;
     ctx.fillStyle = '#05070d'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     for (let p = 0; p < n; p++) {
       const k = from + p * 3;
@@ -218,5 +226,7 @@ const LedView = (() => {
 
   api('GET', '/api/led').then(setInfo).catch(e => { $('ledwarn').textContent = e.message; });
   requestAnimationFrame(tick);
-  return { frameAt };
+  // The settings being tried for one LED file (Compare tab), for other tabs' previews
+  const tried = (file) => Object.assign({}, (mine && mine[file]) || {});
+  return { frameAt, decode, paint, tried };
 })();

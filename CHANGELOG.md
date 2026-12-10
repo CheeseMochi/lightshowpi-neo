@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Matrix shows: your own animations on an LED grid, per song section.** A song can have
+  `<sequences_dir>/<song>/matrix.json` (made in the pattern lab) with animations cued to its
+  sections, stepping on the beat with an optional beat accent. Turn it on with
+  `matrix_show = True` in the grid's LED config; elsewhere the matrix patterns play as before.
+  The picture follows song time, so throttled or dropped frames can't make it drift.
+  - Admin API: `GET`, `PUT` and `DELETE /api/songs/{index}/matrix-show`.
+  - **Pattern lab Matrix tab (research):** names the song's sections (repeats grouped), lets you
+    move, split and merge them, assigns GIF or PNG animations by section name, previews the grid
+    with the show's own LED code and sends the show to the Pi. Starter animations included.
 - **Pattern lab: LED simulator (research).** The Compare tab draws what the show's LED
   configs (STRIP, MATRIX, GROUP, Nanoleaf) do with the selected variant, in time with the
   preview, using the show's own LED code. It reads `deploy/local/<pi>/config` without changing

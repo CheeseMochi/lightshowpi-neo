@@ -106,6 +106,30 @@ with the preview.
 - **Nanoleaf:** type the device's LED count in `leds` once. The show asks the device for it.
 - **What you see:** the frames the Pi would send, including `max_fps` and `update_throttle`,
   brightened for a screen the way LEDs look to the eye. `light_delay` is not applied.
+- **Matrix shows:** a grid with `matrix_show = True` (in the file or tried here) plays the
+  song's matrix show from the Matrix tab, if it has one.
+
+### Matrix shows
+
+The **Matrix** tab puts your own animations on the LED grid, one per song section, stepping on
+the beat. Build the song first.
+
+1. **Sections:** the lab finds the song's sections and gives repeats the same name (A, B, …).
+   Click one to rename it (`verse`, `chorus`), drag a boundary to move it (it snaps to the beat),
+   or split and merge at the playhead.
+2. **Animations:** each section name gets an animation, a GIF or PNG from
+   `research/animations/`. A few starters are in `research/animations/starters/`
+   (`python -m lspcompose.starters` from `research/` redraws them); put your own next to them.
+   Pick how it steps (every N beats, or a fixed fps), a beat accent and how it fits the grid.
+   Tick **its own animation** to change one section only. Sections without an animation play
+   the grid's normal pattern.
+3. **Preview:** draws the whole song with the show's own LED code, for the grid's LED config
+   from the Compare tab's folder (with the settings you tried there).
+4. **Send to the Pi:** saves it as `<sequences_dir>/<song>/matrix.json` on the Pi. It plays where
+   the grid's LED config has `matrix_show = True`. Send again after changing the grid size.
+
+Your sections and choices are saved in `research/shows/<song>.json`. That folder and your own
+animations are gitignored, so **git doesn't back them up**.
 
 ## Variants
 
