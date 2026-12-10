@@ -6,6 +6,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **LED grids wired any way round**: set the first pixel's corner, the direction and the
+  left-over pixels in the LED config, and check it with `tools/led_matrix_check.py`. See
+  [Matrix displays](docs/howto/led-lights.md#matrix-grid-displays).
 - **Buttons and the audio relay work however the show starts**: the button
   manager now runs as its own service (`bin/install_buttons_service.sh`), and
   the web UI's audio toggle switches the real relay. Before, a show started

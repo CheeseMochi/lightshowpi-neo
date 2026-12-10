@@ -289,7 +289,7 @@ restore = false                  # restore the previous scene on exit
 
 ## LED config files
 
-One file per LED output, listed in `[configs] led_config`. Copy `config/led1.defaults.cfg` (sACN) or `config/contrib/nanoleaf.led.cfg` (Nanoleaf) to `config/<name>.cfg`.
+One file per LED output, listed in `[configs] led_config`. Copy `config/led1.defaults.cfg` (sACN strip), `config/contrib/matrix.led.cfg` (sACN grid) or `config/contrib/nanoleaf.led.cfg` (Nanoleaf) to `config/<name>.cfg`.
 
 ### [led]
 
@@ -323,10 +323,15 @@ One file per LED output, listed in `[configs] led_config`. Copy `config/led1.def
 | `universe_start` | `1` | Controller's first universe. More universes follow automatically. |
 | `universe_boundary` | `512` | Channels per universe. Use 510 so no RGB pixel straddles two universes, and set the controller to match. |
 | **MATRIX** | | |
-| `matrix_width`, `matrix_height` | `16`, `16` | Grid size. Row 1 runs left→right, row 2 right→left, … |
+| `matrix_width`, `matrix_height` | `16`, `16` | Grid size. |
+| `matrix_start` | `top_left` | Corner of the first pixel, seen from the front: `top_left`, `top_right`, `bottom_left`, `bottom_right`. |
+| `matrix_direction` | `rows` | The string runs along `rows` or `columns`. |
+| `matrix_zigzag` | `True` | Every second line runs back the other way (row 1 left→right, row 2 right→left, …). |
+| `matrix_skip_pixels` | `0` | Unused pixels on the string before the grid. |
+| `matrix_total_pixels` | blank | Pixels on the whole string; those outside the grid are kept dark. Blank = the string ends with the grid. |
 | `matrix_pattern_type` | `IMAGE` | One or more of `SBARS`, `MBARS`, `PINWHEEL`, `CBARS`, `CIRCLES`, `IMAGE`, `BANNER` (comma-separated rotates). |
 | `beats` | `10` | Switch to the next matrix pattern after this many bass hits. |
-| `image_path` | `config/resources/16x16star8chan.gif` | GIF for `IMAGE` (needs Pillow). |
+| `image_path` | `config/resources/16x16star8chan.gif` | GIF for `IMAGE`, one frame per channel (needs Pillow). |
 | `banner_text` | `"    Hello World !"` | Text for `BANNER`. |
 | **SERIAL** (not functional) | | `device_id`, `device_address`, `hardware_id`, `baud_rate`. |
 
