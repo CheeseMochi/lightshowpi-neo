@@ -131,6 +131,33 @@ the beat. Build the song first.
 Your sections and choices are saved in `research/shows/<song>.json`. That folder and your own
 animations are gitignored, so **git doesn't back them up**.
 
+### Editing a sequence by hand
+
+The **Edit** tab shows a song's sequence as a timeline: time left to right, one row per channel
+(named from the Pi's layout), with the song's sections, beats and loudness behind. Build the
+song first, pick what to **start from** (a built variant, one of your edits, or blank) and
+**Load**.
+
+- **Paint** (P) or **Erase** (E): click to fill one cell of the snap grid, or drag across time
+  and channels. **Snap** to the beat, 1/2 or 1/4 beat, or single rows (24.989 ms each).
+  Channels marked ◐ are dimmable (LEDs and other non-relay outputs) and take the **Level**;
+  relay channels (○) are always fully on or off.
+- **Select** (S): drag a box, then ⌘C, ⌘X, ⌘V (pastes at the playhead), Delete, the arrow keys
+  (one snap step, or one channel) or drag the box to move it. ⌘Z / ⇧⌘Z undo and redo.
+- **Play:** Space or the player; click the top band to move the playhead. **Loop the
+  selection** repeats it while you work. Scroll to move along the song, ⌘-scroll or −/+ to zoom.
+- **Relay limits:** short flashes and gaps the relay preset doesn't allow get red boxes as you
+  paint. **Fix relay limits** lengthens and joins them on the relay channels only, in one
+  step you can undo. Nothing is fixed unless you press it.
+- **Save as a new variant:** give it a name (not the name of a built pattern or `fft`, `csv`,
+  `rotate`, `random`). It is saved to `research/edits/<song>/<name>.csv` and added to the
+  bundle, so it shows up in Compare, can be rated and sent to the Pi. Saving under an existing
+  edit's name asks first. Built variants are never changed.
+
+Rebuilding a song adds its edits back (`bundle.py --edits-dir` picks another folder). An edit
+that no longer fits (the Pi's channel count changed, say) is skipped with a warning and its file
+kept. `research/edits/` is gitignored, so **git doesn't back it up**.
+
 ## Variants
 
 | # | Name | What you'll see |

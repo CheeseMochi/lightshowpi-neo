@@ -31,7 +31,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lspcompose import audio as audio_mod  # noqa: E402
-from lspcompose import baseline, bundlefiles, metrics, spectrum, stems, strategies  # noqa: E402
+from lspcompose import baseline, bundlefiles, edits, metrics, spectrum, stems, strategies  # noqa: E402
 from lspcompose.preview import spans_by_channel  # noqa: E402
 from lspcompose.timing import frames_per_row, row_count, row_period  # noqa: E402
 from lspcompose import layout as layout_mod  # noqa: E402
@@ -93,6 +93,8 @@ def build_parser():
                         "sweeps (default 1..N)")
     p.add_argument("--no-stems", action="store_true",
                    help="skip Demucs instrument separation (the 'stems' variant)")
+    p.add_argument("--edits-dir", default=edits.EDITS_DIR,
+                   help="hand edits (lab Edit tab) to add back to each rebuilt bundle")
     p.add_argument("--out-dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
     return p
 
@@ -238,6 +240,12 @@ def bundle_one(song, args):
         json.dump(manifest, f, indent=2, default=float)
 
     bundlefiles.write_preview_page(out, stem, manifest, summary, tempo=feats.tempo)
+
+    # Hand edits from the lab's Edit tab survive the rebuild
+    for warning in edits.readd(out, stem, args.edits_dir, feats):
+        print(f"  ! {warning}")
+    if edits.list_edits(stem, args.edits_dir):
+        manifest = bundlefiles.read_manifest(out)
     return out, manifest
 
 

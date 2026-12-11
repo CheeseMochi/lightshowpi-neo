@@ -132,7 +132,8 @@ In build order, one branch each:
 2. **Matrix show file:** GIF animations per named section on the LED grid, with beat accents.
    Built on `matrix-show`: `py/matrix_show.py`, `matrix_show = True` in the LED config, the
    `/api/songs/{index}/matrix-show` routes and the lab's Matrix tab.
-3. **CSV editor:** a timeline to change a sequence by hand.
+3. **CSV editor:** a timeline to change a sequence by hand. Built on `lab-csv-editor`: the
+   lab's Edit tab, saved to `research/edits/` and added to the song's bundle.
 4. **Notebooks** over all the analysis data, for making new sequences in code.
 5. **Config page:** what the FFT and level settings do to a song.
 
