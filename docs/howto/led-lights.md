@@ -120,7 +120,7 @@ A matrix show plays your own animations on the grid: one GIF in the verses, anot
 matrix_show = True
 ```
 
-- Sections without an animation, and songs without a matrix show, play `matrix_pattern_type` as before. So do the preshow and postshow.
+- Sections without an animation, and songs without a matrix show, play `matrix_pattern_type` as before. So do the preshow and postshow, unless the grid has [idle screens](#between-songs-idle-screens).
 - The animation follows the song's time, not the frame count, so `update_throttle` and dropped frames can't make it drift.
 - The show's grid size must match `matrix_width` and `matrix_height`. If it doesn't, the log says so and the normal patterns play. Re-export it from the lab after changing the size.
 - It needs `led_multiprocess = False` (the default).
@@ -136,7 +136,7 @@ idle_countdown_date = 12-25    # MM-DD, Pi local time
 idle_countdown_label = XMAS    # "TO XMAS"; 4 characters fit a 27-wide grid
 ```
 
-- `clock` shows the time, AM/PM and the date. `countdown` shows days and hours left. On the day it says MERRY XMAS, and after the day it leaves the rotation.
+- `clock` shows the time, AM/PM and the date. `countdown` shows days and hours left, from 99 days before. On the day it says MERRY XMAS, and after the day it leaves the rotation.
 - Only this grid changes. Other LED and Nanoleaf configs keep following `prepostshow_leds`.
 - The grid goes dark when the preshow or postshow ends. Nothing runs outside show hours.
 - Blank `idle_screens` (the default) turns it off. It needs `led_multiprocess = False`.

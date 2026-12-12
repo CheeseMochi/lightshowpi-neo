@@ -6,8 +6,8 @@ LED config rotates through these screens instead of following the relays
 
 * ``clock``: the time, AM/PM and the date
 * ``countdown``: days and hours to ``idle_countdown_date`` (MM-DD, local
-  time). On that day it says MERRY + the label; once the day has passed the
-  screen drops out of the rotation.
+  time), from ``COUNTDOWN_DAYS`` days before. On that day it says MERRY +
+  the label; once the day has passed the screen drops out of the rotation.
 
 Every frame is a pure function of the wall-clock time (:meth:`IdleShow.frame_at`),
 like matrix shows are of song time, so a late tick can't make it drift and
@@ -35,6 +35,9 @@ DEFAULT_DWELL = 10.0
 MIN_DWELL = 1.0
 DEFAULT_COUNTDOWN_DATE = "12-25"
 DEFAULT_COUNTDOWN_LABEL = "XMAS"
+#: The countdown joins the rotation this many days before its date ("99 DAYS"
+#: is the widest that fits 27 columns)
+COUNTDOWN_DAYS = 99
 
 #: Line tops for three lines of capitals on an 18-row grid (rows 1-5, 7-11, 13-17)
 LINE_STEP = 6
@@ -137,8 +140,11 @@ class CountdownScreen(object):
         return datetime.datetime(year, self.month, self.day)
 
     def active(self, now):
-        """False once the target day is over (the screen leaves the rotation)."""
-        return datetime.datetime.fromtimestamp(now) < self._target(now) + datetime.timedelta(days=1)
+        """True from COUNTDOWN_DAYS before the date until the day is over."""
+        here = datetime.datetime.fromtimestamp(now)
+        target = self._target(now)
+        return (target - datetime.timedelta(days=COUNTDOWN_DAYS) < here
+                < target + datetime.timedelta(days=1))
 
     def lines(self, now):
         here = datetime.datetime.fromtimestamp(now)
@@ -192,7 +198,7 @@ def _countdown_date(value):
     text = (value or "").strip() or DEFAULT_COUNTDOWN_DATE
     try:
         month, day = (int(part) for part in text.split("-"))
-        datetime.datetime(2000, month, day)     # a leap year, so 02-29 is allowed
+        datetime.datetime(2001, month, day)     # not a leap year: 02-29 isn't every year
         return month, day
     except (ValueError, TypeError):
         log.warning("idle_countdown_date = %r is not MM-DD; using %s",

@@ -124,9 +124,17 @@ class TestCountdown:
         assert screen.lines(at(2026, 12, 30, 20, 30)) == ["3H 30M", "TO", "NYE"]
 
     def test_every_line_fits(self):
-        for when in [(2026, 12, 1, 0, 0), (2026, 12, 24, 0, 1), (2026, 12, 25, 1, 0)]:
+        for when in [(2026, 9, 17, 0, 1), (2026, 12, 1, 0, 0), (2026, 12, 24, 0, 1),
+                     (2026, 12, 25, 1, 0)]:
             for line in CountdownScreen().lines(at(*when)):
                 assert matrix_idle.text_width(line) <= W, line
+
+    def test_joins_the_rotation_99_days_before(self):
+        screen = CountdownScreen()
+        assert screen.lines(at(2026, 9, 17, 0, 1))[0] == "98 DAYS"
+        assert screen.active(at(2026, 9, 17, 0, 1))
+        assert not screen.active(at(2026, 9, 16, 23, 59))
+        assert not screen.active(at(2026, 1, 5, 19, 0))     # January: next Christmas is far off
 
 
 class TestIdleShow:
@@ -196,6 +204,13 @@ class TestFromConfig:
             idle_screens="countdown", idle_countdown_date="25/12"), W, H)
         assert (show.screens[0].month, show.screens[0].day) == (12, 25)
         assert "25/12" in caplog.text
+
+    def test_feb_29_is_refused(self, caplog):
+        """It isn't a date every year, and the screen must not raise on every frame."""
+        show = matrix_idle.from_config(self.config(
+            idle_screens="countdown", idle_countdown_date="02-29"), W, H)
+        assert (show.screens[0].month, show.screens[0].day) == (12, 25)
+        assert "02-29" in caplog.text
 
     def test_only_unknown_names_is_off(self):
         assert matrix_idle.from_config(self.config(idle_screens="fireplace"), W, H) is None
@@ -299,6 +314,19 @@ def plain_output():
     return out
 
 
+def last_command(output):
+    """The last call an output got, not counting flush (which only waits)."""
+    return [c[0] for c in output.method_calls if c[0] != "flush"][-1]
+
+
+def test_stop_flushes_threaded_grids(monkeypatch):
+    grid = idle_output()
+    hc = make_hc(monkeypatch, [grid])
+    hc.start_idle(fps=200)
+    hc.stop_idle()
+    assert [c[0] for c in grid.method_calls[-2:]] == ["all_off", "flush"]
+
+
 def wait_for(condition, timeout=2.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -364,7 +392,7 @@ class TestHardwareIdle:
         hc.start_idle(fps=200)
         assert wait_for(lambda: grid.write_idle.called)
         hc.stop_idle()
-        assert grid.method_calls[-1][0] == "all_off"
+        assert last_command(grid) == "all_off"
         count = grid.write_idle.call_count
         time.sleep(0.05)
         assert grid.write_idle.call_count == count       # the ticker has stopped
@@ -412,7 +440,7 @@ class TestPrePostShow:
         assert started == [True]
         assert frames(leaf)[-1] == [0, 0, 1.0]           # the Nanoleaf still mirrors
         grid.write_frame_now.assert_not_called()
-        assert grid.method_calls[-1][0] == "all_off"     # dark once the postshow ends
+        assert last_command(grid) == "all_off"     # dark once the postshow ends
         assert hc.__dict__.get("_idle_thread") is None
 
     def test_play_now_interrupt_stops_idle(self, monkeypatch):
@@ -423,7 +451,7 @@ class TestPrePostShow:
         hc.cm.get_state = Mock(return_value="1")         # play now requested
         assert PrePostShow("postshow", hc).execute() == PrePostShow.play_now_interrupt
         assert hc.__dict__.get("_idle_thread") is None
-        assert grid.method_calls[-1][0] == "all_off"
+        assert last_command(grid) == "all_off"
 
     def test_no_show_configured_starts_no_idle(self, monkeypatch):
         grid = idle_output()
@@ -447,3 +475,25 @@ class TestConfigKeys:
     def test_older_led_file_without_keys_is_off(self, tmp_path):
         led, _ = make_led(tmp_path)
         assert led.led_config.idle_screens == ""
+
+
+# ---------------------------------------------------------------------------
+# The real chain: LED grid -> LedOutput -> ThreadedOutput -> Hardware ticker
+# ---------------------------------------------------------------------------
+
+class TestEndToEnd:
+    def test_clock_reaches_the_grid_and_it_ends_dark(self, monkeypatch, tmp_path):
+        led, sender = make_led(tmp_path, idle_screens="clock")
+        output = ThreadedOutput(LedOutput(led, "MIRROR", 0, 3))
+        hc = make_hc(monkeypatch, [output])
+        now = at(2026, 12, 12, 19, 42)
+        output.start()
+        try:
+            assert hc.start_idle(clock=lambda: now, fps=100) is True
+            assert wait_for(lambda: len(sender.frames) >= 2)
+            np.testing.assert_array_equal(led.wiring.to_grid(sender.frames[-1]),
+                                          led.idle_show.frame_at(now))
+            hc.stop_idle()
+            assert not any(sender.frames[-1])           # dark, and already sent
+        finally:
+            output.close()

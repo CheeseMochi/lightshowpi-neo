@@ -558,6 +558,11 @@ class Hardware(object):
         for output in self.__dict__.get('_idle_outputs') or ():
             try:
                 output.all_off()
+                # Threaded outputs only queue it: make sure it goes out, since
+                # prepostshow.py run on its own exits right after
+                flush = getattr(output, 'flush', None)
+                if callable(flush):
+                    flush(timeout)
             except Exception:
                 logging.exception("could not turn off idle output %s", output)
         self._idle_outputs = []
