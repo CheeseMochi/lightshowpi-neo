@@ -44,6 +44,9 @@ from outputs.led import LedOutput
 from outputs.threaded import ThreadedOutput
 from outputs.nanoleaf import NanoleafOutput
 
+#: Idle screen frames per second (re-sent even when unchanged: sACN keep-alive)
+IDLE_FPS = 10
+
 # LED module is optional (only needed for RGB LED strips/matrices)
 try:
     import led_module
@@ -203,6 +206,9 @@ class Hardware(object):
                 in ('1', 'true', 'yes', 'on'):
             logging.warning("LED config %s: matrix_show needs led_multiprocess = False; "
                             "playing the normal patterns", config_file)
+        if multiprocess and str(getattr(self.cm.led, 'idle_screens', '') or '').strip():
+            logging.warning("LED config %s: idle_screens needs led_multiprocess = False; "
+                            "using prepostshow_leds between songs", config_file)
         self.led.append(led)
         self._add_led_output(led, config_file)
 
@@ -240,7 +246,7 @@ class Hardware(object):
         if not outputs:
             return
         levels = np.asarray(levels, dtype='float32')
-        for output in outputs:
+        for output in self._shown_outputs(outputs):
             if position is not None and getattr(output, 'wants_position', False) is True:
                 output.write_frame(levels, position)
             else:
@@ -395,7 +401,7 @@ class Hardware(object):
         self._test_frame(fill=1.0)
         if self._outputs_held():
             return
-        for output in getattr(self, 'outputs', ()):
+        for output in self._shown_outputs():
             output.all_on()
 
     def turn_off_lights(self, use_always_onoff=False):
@@ -412,7 +418,7 @@ class Hardware(object):
         self._test_frame(fill=0.0)
         if self._outputs_held():
             return
-        for output in getattr(self, 'outputs', ()):
+        for output in self._shown_outputs():
             output.all_off()
 
     # turn_off_light and turn_on_light are left in for compatibility
@@ -484,7 +490,7 @@ class Hardware(object):
             frame[pin] = brightness
         # a copy: inline outputs may keep the frame; the buffer changes next call
         frame = frame.copy()
-        for output in self.outputs:
+        for output in self._shown_outputs():
             output.write_frame_now(frame)
 
     def set_prepostshow_leds(self, mode):
@@ -499,11 +505,89 @@ class Hardware(object):
         """
         self._prepostshow_leds = mode
         if mode == 'restore':
-            for output in getattr(self, 'outputs', ()):
+            for output in self._shown_outputs():
                 try:
                     output.release()
                 except Exception:
                     logging.exception("could not release output %s", output)
+
+    # --- idle screens (LED grids between songs, matrix_idle.py) -------------
+
+    def start_idle(self, clock=time.time, fps=IDLE_FPS):
+        """Start drawing idle screens on outputs with ``wants_idle``.
+
+        Called by the pre/postshow. Until :meth:`stop_idle`, those outputs
+        get only idle frames: the mirror, turn_on/off_lights and restore
+        leave them alone, so the relays' pattern can't fight the screens.
+        Frames are re-sent every tick, so sACN receivers never time out.
+
+        :returns: True when an idle ticker started
+        """
+        self.stop_idle()
+        outputs = [o for o in getattr(self, 'outputs', ())
+                   if getattr(o, 'wants_idle', False) is True]
+        if not outputs:
+            return False
+        stop = threading.Event()
+        thread = threading.Thread(target=self._idle_loop, args=(outputs, stop, clock, fps),
+                                  name="matrix-idle", daemon=True)
+        self._idle_outputs = outputs
+        self._idle_stop = stop
+        self._idle_thread = thread
+        thread.start()
+        logging.info("idle screens on %s", ", ".join(str(o) for o in outputs))
+        return True
+
+    def stop_idle(self, timeout=2.0):
+        """Stop the idle ticker, turn its outputs off and give them back.
+        Safe to repeat.
+
+        Waits for the ticker, so no idle frame can land after the lights-off
+        (clean_up must leave the grid dark).
+        """
+        stop = self.__dict__.get('_idle_stop')
+        thread = self.__dict__.get('_idle_thread')
+        if stop is not None:
+            stop.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+            if thread.is_alive():
+                logging.warning("idle screen ticker did not stop within %.1fs", timeout)
+        # Blank the grids: with restore, turn_off_lights leaves outputs alone,
+        # and the last clock frame would stay lit all night
+        for output in self.__dict__.get('_idle_outputs') or ():
+            try:
+                output.all_off()
+            except Exception:
+                logging.exception("could not turn off idle output %s", output)
+        self._idle_outputs = []
+        self._idle_stop = None
+        self._idle_thread = None
+
+    @staticmethod
+    def _idle_loop(outputs, stop, clock, fps):
+        interval = 1.0 / fps
+        failed = set()
+        while not stop.is_set():
+            now = clock()
+            for output in outputs:
+                try:
+                    output.write_idle(now)
+                except Exception:
+                    if output not in failed:        # log once per output
+                        failed.add(output)
+                        logging.exception("idle screen failed on %s", output)
+            stop.wait(interval)
+
+    def _shown_outputs(self, outputs=None):
+        """Outputs that take show, mirror and on/off frames: all but those
+        drawing idle screens."""
+        if outputs is None:
+            outputs = getattr(self, 'outputs', ())
+        idle = self.__dict__.get('_idle_outputs')
+        if not idle:
+            return outputs
+        return [o for o in outputs if not any(o is i for i in idle)]
 
     def _outputs_held(self):
         """True while outputs are handed back to their own scene (``restore``)."""
@@ -742,6 +826,7 @@ class Hardware(object):
         Turn off all lights and set the pins as inputs
         """
         self.network.unset_playing()
+        self.stop_idle()
         self.turn_off_lights()
         self.close_outputs()
         self.network.close_connection()

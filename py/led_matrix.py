@@ -37,6 +37,7 @@ import numpy
 
 import led_colors as colors
 import led_font
+import matrix_idle
 from led_module import (PixelStrip, color_map, describe_sender, make_sender,
                         release_sender, scale)
 
@@ -334,6 +335,12 @@ class SacnMatrixLed(object):
         self._show = None       # the last MatrixShow checked
         self._show_ok = False   # whether its grid size matches this one
 
+        # Screens between songs (matrix_idle.py): with idle_screens set, the
+        # pre/postshow draws them here (write_idle) instead of the relays.
+        # Its own flag: idle screens must not turn song matrix shows on.
+        self.idle_show = matrix_idle.from_config(self.led_config, self.w, self.h)
+        self.wants_idle = self.idle_show is not None
+
         # pattern state (legacy matrix_setup)
         self.p_num = 0
         self.p_type = None
@@ -358,7 +365,9 @@ class SacnMatrixLed(object):
         self.led.set_brightness(int(self.max_brightness * 255))
         log.info(f"LED matrix: {self.w}x{self.h} ({self.led_count} pixels) "
                  f"{describe_sender(self.led_config, self.sender)}, "
-                 f"patterns {','.join(self.patterns)}")
+                 f"patterns {','.join(self.patterns)}"
+                 + (f", idle screens {','.join(s.name for s in self.idle_show.screens)}"
+                    if self.idle_show else ""))
 
     def _send(self, frame):
         self.sender.send(self.wiring.to_string(frame))
@@ -435,6 +444,14 @@ class SacnMatrixLed(object):
         """Show a (matrix_height, matrix_width, 3) RGB picture, upright."""
         self.led.strip.colors[self.wiring.drawn] = grid
         self.led.push_to_driver()
+
+    def write_idle(self, now):
+        """Draw the idle screen for wall-clock time ``now`` (epoch seconds).
+
+        Ignores ``update_throttle``: the pre/postshow ticks at its own rate.
+        """
+        if self.idle_show is not None:
+            self.draw_grid(self.idle_show.frame_at(now))
 
     def _select_pattern(self, pin_list):
         """Pick this frame's pattern; several patterns rotate on bass "beats"."""

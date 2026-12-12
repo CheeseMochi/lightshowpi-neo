@@ -85,14 +85,24 @@ class PrePostShow(object):
         if self.config is None:
             return PrePostShow.done
 
-        # LED/Nanoleaf outputs: mirror the relays, hand back to their own
-        # scene, or (off) only follow turn_on/off_lights as before
+        # LED grids with idle_screens show those (matrix_idle.py). Started
+        # first, so restore's release and the mirror skip the grid.
+        start_idle = getattr(self.hc, 'start_idle', None)
+        stop_idle = getattr(self.hc, 'stop_idle', None)
+        if callable(start_idle):
+            start_idle()
+        # Other LED/Nanoleaf outputs: mirror the relays, hand back to their
+        # own scene, or (off) only follow turn_on/off_lights as before
         set_mode = getattr(self.hc, 'set_prepostshow_leds', None)
         if callable(set_mode):
             set_mode(getattr(self.hc.cm.lightshow, 'prepostshow_leds', 'mirror'))
         try:
             return self._run_show()
         finally:
+            # Stop the screens before anything else, so clean_up's lights-off
+            # reaches the grid and it stays dark after the last song.
+            if callable(stop_idle):
+                stop_idle()
             # A song follows the preshow: give the outputs back to it. After
             # the postshow the mode stays, so clean_up doesn't black out a
             # restored scene (mirror then follows the final lights-off).

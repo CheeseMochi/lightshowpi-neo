@@ -17,6 +17,8 @@ class Output(object):
     max_fps = None
     #: True when write_frame also takes a song position (matrix_show.SongPosition)
     wants_position = False
+    #: True when the output draws idle screens between songs (write_idle)
+    wants_idle = False
 
     def start(self):
         """Open connections or threads. Called once before the first frame."""
@@ -33,6 +35,10 @@ class Output(object):
         """Show one frame that must not be skipped (pre/postshow ``mirror``
         sends a frame only when a channel changes). Default: write_frame."""
         self.write_frame(levels)
+
+    def write_idle(self, now):
+        """Draw the idle screen for wall-clock time ``now`` (pre/postshow,
+        outputs with ``wants_idle`` only). Default: nothing."""
 
     def all_on(self):
         """Turn the whole output on (used by --state on and test patterns)."""

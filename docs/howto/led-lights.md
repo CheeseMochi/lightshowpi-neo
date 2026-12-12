@@ -125,6 +125,23 @@ matrix_show = True
 - The show's grid size must match `matrix_width` and `matrix_height`. If it doesn't, the log says so and the normal patterns play. Re-export it from the lab after changing the size.
 - It needs `led_multiprocess = False` (the default).
 
+### Between songs (idle screens)
+
+While a preshow or postshow runs, the grid can show a clock and a countdown instead of following the relays. Add to the grid's LED config:
+
+```ini
+idle_screens = clock,countdown
+idle_dwell = 10                # seconds per screen
+idle_countdown_date = 12-25    # MM-DD, Pi local time
+idle_countdown_label = XMAS    # "TO XMAS"; 4 characters fit a 27-wide grid
+```
+
+- `clock` shows the time, AM/PM and the date. `countdown` shows days and hours left. On the day it says MERRY XMAS, and after the day it leaves the rotation.
+- Only this grid changes. Other LED and Nanoleaf configs keep following `prepostshow_leds`.
+- The grid goes dark when the preshow or postshow ends. Nothing runs outside show hours.
+- Blank `idle_screens` (the default) turns it off. It needs `led_multiprocess = False`.
+- Try it without playing a song: `python py/prepostshow.py postshow`.
+
 ## Colours
 
 - `MONO` + `pattern_color = 255,0,0`: all red, brightness follows the music.

@@ -6,6 +6,10 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Clock and Christmas countdown on the LED grid between songs**: set
+  `idle_screens = clock,countdown` in the grid's LED config and, during the postshow, the
+  grid shows the time and the days left to Christmas, 10 seconds each, while the relays
+  twinkle as before.
 - **Your own animations on the LED grid**: in the pattern lab's Matrix tab, give each part of a
   song (verse, chorus, …) a GIF that steps on the beat, preview it and send it to the Pi. Turn it
   on with `matrix_show = True` in the grid's LED config. See
