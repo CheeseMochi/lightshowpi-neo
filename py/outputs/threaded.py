@@ -24,6 +24,7 @@ _ON = "on"
 _OFF = "off"
 _RELEASE = "release"
 _FRAME_NOW = "frame_now"
+_IDLE = "idle"
 
 
 class ThreadedOutput(Output):
@@ -44,6 +45,7 @@ class ThreadedOutput(Output):
         self.max_fps = max_fps if max_fps is not None else getattr(inner, "max_fps", None)
         self.latency_s = getattr(inner, "latency_s", 0.0)
         self.wants_position = getattr(inner, "wants_position", False) is True
+        self.wants_idle = getattr(inner, "wants_idle", False) is True
         self.initial_backoff_s = initial_backoff_s
         self.max_backoff_s = max_backoff_s
         self.log_interval_s = log_interval_s
@@ -85,6 +87,9 @@ class ThreadedOutput(Output):
     def write_frame_now(self, levels):
         copy = getattr(levels, 'copy', None)
         self._post((_FRAME_NOW, copy() if copy else list(levels)))
+
+    def write_idle(self, now):
+        self._post((_IDLE, now))
 
     def all_on(self):
         self._post((_ON, None))
@@ -208,6 +213,8 @@ class ThreadedOutput(Output):
                 self.inner.all_on()
             elif kind == _FRAME_NOW:
                 self.inner.write_frame_now(levels)
+            elif kind == _IDLE:
+                self.inner.write_idle(levels)       # levels holds the time here
             elif kind == _RELEASE:
                 self.inner.release()
             else:
