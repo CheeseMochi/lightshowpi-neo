@@ -1,0 +1,142 @@
+# Dominick the Donkey: matrix show storyboard (python -m lspcompose.storyboard build ...)
+#
+# Timing (from `timing Dominick` and the Demucs vocals): the song repeats a
+# 70-beat cycle. Chorus lines start 4 beats apart (each chorus has an "Ay!"
+# pickup the beat before), the la-la tag runs 16 beats from chorus + 16, and
+# verse lines start 8 beats apart. Choruses at beats 12, 82, 152, 222; verses
+# at beats 50, 120, 190. Beat numbers come from the lab's analysis of
+# Dominick.m4a, so rebuild the bundle and these move with it.
+
+song = "Dominick"
+
+# --- chorus -----------------------------------------------------------------
+
+[scenes.ay]                      # the "Ay!" pickup
+draw = "text"
+text = "AY!"
+colors = ["white", "red"]
+pulse = 1
+accent = 0.0
+
+[scenes.jing]                    # bells on "jing-a-di-jing", then HEE / HAW / HEE / HAW
+draw = "jing_hee_haw"
+
+[scenes.kick]                    # "It's Dominick the Donkey": he kicks on every other beat
+draw = "kick"
+
+[scenes.flag]                    # "The Italian Christmas Donkey"
+draw = "flag"
+
+[scenes.lala]                    # the la-la tag: his name scrolls by in flag colours
+draw = "scroll"
+text = "DOMINICK"
+
+# --- verses -------------------------------------------------------------------
+
+[scenes.trot]                    # walking over the hills (intro and between parts)
+draw = "trot"
+
+[scenes.hearts]                  # "the cutest little donkey"
+draw = "hearts"
+
+[scenes.sleigh]                  # pulling Santa's sleigh across, once per line
+draw = "sleigh"
+
+[scenes.italy]                   # "the hills of Italy"
+draw = "text"
+text = "ITALY"
+background = "hills"
+
+[scenes.derby]                   # "the mayor's derby on top of Dominick's head"
+draw = "derby"
+
+[scenes.gifts]                   # shoes for Louie, a dress for Josephine
+draw = "presents"
+beats_per_frame = 1.33           # six frames over the 8-beat line
+
+[scenes.brooklyn]                # "made in Brook-a-leen"
+draw = "scroll"
+text = "BROOKLYN"
+
+[scenes.dance]                   # "Dominick starts to dance"
+draw = "dance"
+
+[scenes.ciao]                    # "they talk Italian to him"
+draw = "text"
+text = "CIAO"
+pulse = 3
+
+[scenes.tarantella]              # "do the dance a tarantella"
+draw = "pinwheel"
+
+[scenes.natale]                  # the ending
+draw = "scroll"
+text = "BUON NATALE"
+flakes = true
+
+# --- blocks (beat offsets from the block's beat) --------------------------------
+
+[blocks.chorus]
+cues = [[-1, "ay"], [0, "jing"], [4, "kick"], [8, "jing"], [12, "flag"],
+        [16, "lala"], [32, "trot"]]
+
+[blocks.verse1]
+cues = [[0, "trot"], [8, "hearts"], [16, "sleigh"], [24, "italy"]]
+
+[blocks.verse2]
+cues = [[0, "sleigh"], [8, "derby"], [16, "gifts"], [24, "brooklyn"]]
+
+[blocks.verse3]
+cues = [[0, "dance"], [8, "ciao"], [16, "tarantella"], [24, "sleigh"]]
+
+# --- timeline -----------------------------------------------------------------
+
+[[cue]]
+at = 0
+scene = "trot"
+note = "intro"
+
+[[cue]]
+beat = 12
+block = "chorus"
+note = "chorus 1"
+
+[[cue]]
+beat = 50
+block = "verse1"
+note = "verse 1"
+
+[[cue]]
+beat = 82
+block = "chorus"
+note = "chorus 2"
+
+[[cue]]
+beat = 120
+block = "verse2"
+note = "verse 2"
+
+[[cue]]
+beat = 152
+block = "chorus"
+note = "chorus 3"
+
+[[cue]]
+beat = 190
+block = "verse3"
+note = "verse 3"
+
+[[cue]]
+beat = 222
+block = "chorus"
+note = "chorus 4"
+
+[[cue]]                          # replaces chorus 4's trot: the closing hee-haws
+beat = 254
+scene = "jing"
+note = "outro"
+
+[[cue]]
+beat = 270
+scene = "natale"
+note = "ending"

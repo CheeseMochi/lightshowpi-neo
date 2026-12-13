@@ -151,6 +151,29 @@ the beat. Build the song first.
 Your sections and choices are saved in `research/shows/<song>.json`. That folder and your own
 animations are gitignored, so **git doesn't back them up**.
 
+### Storyboards: a matrix show from a text file
+
+A storyboard writes a song's matrix show as a small TOML file instead of clicking it together:
+which scene plays at which beat, in blocks you can repeat (a chorus, a verse). The scenes are
+drawn by code (`lspcompose/scenes.py`: a donkey that trots, kicks and dances, Santa's sleigh,
+bells, a waving flag, a pinwheel, presents, notes, still or scrolling words in the bold grid
+font), so they're sharp at grid size. Building it writes the GIFs to
+`research/animations/<song>/` and the Matrix tab's file `research/shows/<song>.json`.
+
+```bash
+cd research
+python -m lspcompose.storyboard timing Dominick --plot /tmp/vocals.png    # beats, sections, sung phrases
+python -m lspcompose.storyboard build storyboards/Dominick.toml --sheet /tmp/dominick.png
+```
+
+Then open the song in the Matrix tab: preview it, drag any boundary or swap an animation, and
+**Send to Pi**. Rebuilding overwrites `research/shows/<song>.json`, so change timing in the
+storyboard rather than in the tab if you'll rebuild. `build` reads the grid size from the lab's
+LED config (or `--size 28x18`, `--config <file>`), and the beats the same way the lab does. See
+the docstring at the top of `lspcompose/storyboard.py` for the file format and
+`storyboards/Dominick.toml` for a whole song. Keep lyrics out of storyboards (the repo is
+public); `research/lyrics/` is gitignored for notes.
+
 ### Editing a sequence by hand
 
 The **Edit** tab shows a song's sequence as a timeline: time left to right, one row per channel
