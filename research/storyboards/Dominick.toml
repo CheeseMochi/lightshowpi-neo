@@ -11,20 +11,20 @@ song = "Dominick"
 
 # --- chorus -----------------------------------------------------------------
 
-[scenes.ay]                      # the "Ay!" pickup
+[scenes.ay]                      # the shouted pickup before each chorus
 draw = "text"
 text = "AY!"
 colors = ["white", "red"]
 pulse = 1
 accent = 0.0
 
-[scenes.jing]                    # bells on "jing-a-di-jing", then HEE / HAW / HEE / HAW
+[scenes.jing]                    # chorus lines 1 and 3: bells, then HEE / HAW / HEE / HAW
 draw = "jing_hee_haw"
 
-[scenes.kick]                    # "It's Dominick the Donkey": he kicks on every other beat
+[scenes.kick]                    # chorus line 2 (his name): he kicks on every other beat
 draw = "kick"
 
-[scenes.flag]                    # "The Italian Christmas Donkey"
+[scenes.flag]                    # chorus line 4 (Italy)
 draw = "flag"
 
 [scenes.lala]                    # the la-la tag: his name scrolls by in flag colours
@@ -36,40 +36,40 @@ text = "DOMINICK"
 [scenes.trot]                    # walking over the hills (intro and between parts)
 draw = "trot"
 
-[scenes.hearts]                  # "the cutest little donkey"
+[scenes.hearts]                  # verse 1 line 2 (how cute he is)
 draw = "hearts"
 
 [scenes.sleigh]                  # pulling Santa's sleigh across, once per line
 draw = "sleigh"
 
-[scenes.italy]                   # "the hills of Italy"
+[scenes.italy]                   # verse 1 line 4 (the hills)
 draw = "text"
 text = "ITALY"
 background = "hills"
 
-[scenes.derby]                   # "the mayor's derby on top of Dominick's head"
+[scenes.derby]                   # verse 2 line 2 (the hat on his head)
 draw = "derby"
 
-[scenes.gifts]                   # shoes for Louie, a dress for Josephine
+[scenes.gifts]                   # verse 2 line 3 (the presents)
 draw = "presents"
 beats_per_frame = 1.33           # six frames over the 8-beat line
 
-[scenes.brooklyn]                # "made in Brook-a-leen"
+[scenes.brooklyn]                # verse 2 line 4 (where the presents were made)
 draw = "scroll"
 text = "BROOKLYN"
 
-[scenes.dance]                   # "Dominick starts to dance"
+[scenes.dance]                   # verse 3 line 1 (he dances)
 draw = "dance"
 
-[scenes.ciao]                    # "they talk Italian to him"
+[scenes.ciao]                    # verse 3 line 2 (spoken to in Italian)
 draw = "text"
 text = "CIAO"
 pulse = 3
 
-[scenes.tarantella]              # "do the dance a tarantella"
+[scenes.tarantella]              # verse 3 line 3 (the folk dance)
 draw = "pinwheel"
 
-[scenes.natale]                  # the ending
+[scenes.natale]                  # the ending, while the music fades
 draw = "scroll"
 text = "BUON NATALE"
 flakes = true
@@ -132,11 +132,16 @@ block = "chorus"
 note = "chorus 4"
 
 [[cue]]                          # replaces chorus 4's trot: the closing hee-haws
-beat = 254
+beat = 254                       # (inferred from the vocals: not in the pasted lyrics)
 scene = "jing"
 note = "outro"
 
 [[cue]]
-beat = 270
+beat = 262
 scene = "natale"
 note = "ending"
+
+[[cue]]                          # the music has faded out by here: back to the normal pattern
+at = 147.8
+scene = "off"
+note = "silence"

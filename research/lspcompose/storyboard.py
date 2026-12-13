@@ -271,9 +271,12 @@ def build(board: dict, beats: Sequence[float], duration: float, width: int, heig
         save_gif(drawn, os.path.join(animations_dir, rel))
         cue["animation"] = rel
         assign[name] = cue
-        frames[name] = len(drawn)
+        # count what the GIF holds (what the lab compiles), not what was drawn
+        frames[name] = len(matrixshow.load_frames(os.path.join(animations_dir, rel)))
+        if frames[name] != len(drawn):
+            warnings.append(f"{name}: the GIF kept {frames[name]} of {len(drawn)} frames")
         if is_once:
-            once[name] = len(drawn)
+            once[name] = frames[name]
     ends = [s.start for s in sections[1:]] + [duration]
     doc_sections = []
     for s, end in zip(sections, ends):

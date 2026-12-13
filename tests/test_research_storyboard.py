@@ -203,7 +203,12 @@ def test_dominick_builds_within_the_pi_limits(tmp_path):
     data = matrixshow.compile_show(result.doc, beats, 153.46, 28, 18, str(tmp_path))
     assert len(matrixshow.to_bytes(data)) <= matrix_show.MAX_BYTES
     names = [s["name"] for s in result.doc["sections"]]
-    assert names.count("jing") == 9 and names[-1] == "natale"
+    assert names.count("jing") == 9 and names[-2:] == ["natale", OFF]
+    for name, count in result.frames.items():                 # GIFs keep every drawn frame
+        spec = storyboard.load(DOMINICK)["scenes"][name]
+        _, _, options = storyboard.scene_cue(spec)
+        drawn = scenes.SCENES[spec["draw"]][0](28, 18, **options)
+        assert count == len(drawn), name
 
 
 def test_contact_sheet(tmp_path):

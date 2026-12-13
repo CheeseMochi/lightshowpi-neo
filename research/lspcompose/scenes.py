@@ -356,7 +356,7 @@ def hearts(width, height):
 
 
 def derby(width, height):
-    """The donkey wearing the mayor's derby, which hops on every beat (2 frames)."""
+    """The donkey wearing a derby hat, which hops on every beat (2 frames)."""
     hat = sprite(DERBY, DERBY_PALETTE)
     x = (width - 16) // 2
     frames = []
@@ -411,8 +411,8 @@ def bells(width, height, n=4):
 
 
 def jing_hee_haw(width, height, words=("HEE", "HAW"), colors=("green", "red")):
-    """One bar on half beats: four frames of swinging bells (jing-a-di-jing), then the
-    words taking turns (hee haw hee haw). Use ``beats_per_frame = 0.5``."""
+    """One bar on half beats: four frames of swinging bells, then the two words taking
+    turns, twice. Use ``beats_per_frame = 0.5``."""
     frames = list(bells(width, height, 4))
     for i in range(4):
         word = words[i % len(words)]
