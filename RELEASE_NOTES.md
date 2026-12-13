@@ -8,7 +8,7 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 - **Clock and Christmas countdown on the LED grid between songs**: set
   `idle_screens = clock,countdown` in the grid's LED config and, during the postshow, the
-  grid shows the time and the days left to Christmas in big bold numbers, 10 seconds each,
+  grid shows the time and the days left to Christmas in big bold text, 10 seconds each,
   while the relays twinkle as before. Set `idle_brightness` (say 60) so the text stands out
   even when `max_brightness` is low.
 - **Fix a sequence by hand**: the pattern lab's Edit tab lets you paint lights on and off along
