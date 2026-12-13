@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
+  Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
+  (pause and scrub included, with the tried brightness and wiring), run the wiring check, or
+  show the idle screens. Only one sender should drive the grid: stop the Pi's show first if it
+  does too.
+- **`tools/led_matrix_check.py idle`** draws the idle screens (clock, countdown) on the real
+  grid without a show. The check's test pictures moved to `py/matrix_check.py`, shared with the lab.
 - **Idle screens on an LED grid between songs.** While a preshow or postshow runs, a grid with
   `idle_screens = clock,countdown` in its LED config rotates through a clock (time, AM/PM, date)
   in bold 5x7 digits and a countdown to `idle_countdown_date` (default Christmas, `12-25`),
@@ -15,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lets the text run brighter than `max_brightness`. Other LED/Nanoleaf outputs keep their
   `prepostshow_leds` behaviour, and the grid goes dark when the pre/postshow ends. Off by
   default (blank `idle_screens`).
+- **Pattern lab: edit a sequence by hand (research).** The new Edit tab shows a song's sequence
+  as a timeline (time across, channels down, with sections, beats and loudness) to paint, erase,
+  select, copy, paste and move, with undo, beat snapping, zoom, playback and looping. Dimmable
+  channels take a level. Relay-limit problems are marked as you go, and a Fix button repairs them
+  on request. Edits are saved as new variants in `research/edits/` and added to the song's bundle,
+  so Compare, ratings and push see them; rebuilds add them back.
 - **Matrix shows: your own animations on an LED grid, per song section.** A song can have
   `<sequences_dir>/<song>/matrix.json` (made in the pattern lab) with animations cued to its
   sections, stepping on the beat with an optional beat accent. Turn it on with

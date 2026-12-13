@@ -110,6 +110,10 @@ LED_CONFIG=config/led_grid.cfg LED_IP=192.168.1.60 python tools/led_matrix_check
 
 It shows red top left, green top right, blue bottom left and white bottom right, then an upright letter F, each row from the top, and your pattern. If the F is turned or mirrored, change the keys above and run it again.
 
+`python tools/led_matrix_check.py idle` draws the idle screens instead (the config's `idle_screens`, or clock and countdown when blank) until Ctrl-C, which turns the grid off.
+
+On the Mac, the pattern lab's **Real grid** panel does both and also mirrors its previews (patterns, matrix shows) onto the real grid as they play. See [the lab's README](../../research/README.md#the-real-grid). Only one sender should drive the grid, so stop the Pi's show first if it drives the grid too.
+
 To see patterns and settings without the lights, use the LED panel in the [pattern lab](../../research/README.md).
 
 ### Animations per section (matrix shows)

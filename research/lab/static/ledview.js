@@ -40,6 +40,7 @@ const LedView = (() => {
     $('leddir').value = info.config_dir;
     $('leddirs').innerHTML = info.config_dirs.map(d => `<option value="${esc(d)}">`).join('');
     restore(); renderFiles(); renderForms();
+    if (typeof GridLink !== 'undefined') GridLink.fill();   // loads after this file
   }
   function renderFiles() {
     const names = Object.keys(info.files).sort((a, b) =>
@@ -164,7 +165,7 @@ const LedView = (() => {
   // ---- drawing ------------------------------------------------------------------
   function showViews(sets) {
     $('ledviews').innerHTML = ''; views = [];
-    sets.forEach(([label, set]) => set.leds.forEach(led => {
+    sets.forEach(([label, set], si) => set.leds.forEach(led => {
       const title = document.createElement('h3');
       title.textContent = `${led.name} · ${led.kind === 'matrix' ? `${led.width} x ${led.height}` : `${led.width} LEDs`}${label}`;
       const canvas = document.createElement('canvas');
@@ -174,7 +175,8 @@ const LedView = (() => {
       canvas.width = cols * cell; canvas.height = rows * cell;
       canvas.style.maxWidth = '100%';
       $('ledviews').append(title, canvas);
-      views.push({ led, ctx: canvas.getContext('2d'), cols, cell, last: -2 });
+      // Only the first set (the settings being tried) goes to the real grid
+      views.push({ led, ctx: canvas.getContext('2d'), cols, cell, last: -2, mirror: si === 0 });
     }));
   }
   function frameAt(times, t) {                // last frame sent by time t, or -1
@@ -187,6 +189,7 @@ const LedView = (() => {
     if (i === v.last) return;
     v.last = i;
     paint(v.ctx, v.led, i, v.cols, v.cell);
+    if (v.mirror && v.led.kind === 'matrix') GridLink.offer(v.led.name, v.led, i);
   }
   // Frame i of an LED (-1 = nothing sent yet) as round lights, cols across
   function paint(ctx, led, i, cols, cell) {
@@ -228,5 +231,8 @@ const LedView = (() => {
   requestAnimationFrame(tick);
   // The settings being tried for one LED file (Compare tab), for other tabs' previews
   const tried = (file) => Object.assign({}, (mine && mine[file]) || {});
-  return { frameAt, decode, paint, tried };
+  // LED configs the real-grid panel can drive: MATRIX over sACN
+  const grids = () => !info ? [] : Object.keys(info.files).filter(f =>
+    info.files[f].connection === 'SACN' && value(f, 'led_configuration').toUpperCase() === 'MATRIX').sort();
+  return { frameAt, decode, paint, tried, grids };
 })();

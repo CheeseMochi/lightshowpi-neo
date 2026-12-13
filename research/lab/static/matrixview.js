@@ -238,6 +238,7 @@ const MatrixView = (() => {
     if (i === preview.last) return;
     preview.last = i;
     LedView.paint($('mxgridview').getContext('2d'), preview, i, preview.width, preview.cell);
+    GridLink.offer($('mxgrid').value, preview, i);
   }
 
   // ---- buttons --------------------------------------------------------------------

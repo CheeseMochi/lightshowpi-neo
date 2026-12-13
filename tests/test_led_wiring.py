@@ -2,6 +2,7 @@
 import importlib.util
 import itertools
 import os
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -179,3 +180,48 @@ def test_check_tool_steps(tool, tmp_path, capsys):
     assert [int(np.flatnonzero(g.any(axis=(1, 2)))[0]) for g in grids[2:20]] == list(range(18))
     assert not grids[-1].any()
     assert "18 rows" in capsys.readouterr().out
+
+
+# --- led_matrix_check idle mode ----------------------------------------------
+
+class FakeClock:
+    """A clock that only moves when the tool sleeps."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += max(seconds, 0.001)
+
+
+def test_check_tool_idle_defaults_to_clock_and_countdown(tool, tmp_path, capsys):
+    led, sender = make_led(tmp_path)
+    assert led.idle_show is None                    # idle_screens blank in the config
+    clock = FakeClock()
+    wall = 1765800000.0                             # 2025-12-15: the countdown is on
+    tool.run_idle(led, seconds=1.0, wall=lambda: wall + clock.now, clock=clock,
+                  sleep=clock.sleep, fps=4)
+    assert [s.name for s in led.idle_show.screens] == ["clock", "countdown"]
+    assert len(sender.frames) == 4
+    assert led.wiring.to_grid(sender.frames[-1]).any()
+    assert "clock,countdown" in capsys.readouterr().out
+
+
+def test_check_tool_idle_uses_the_configs_screens(tool, tmp_path):
+    led, sender = make_led(tmp_path, idle_screens="clock", idle_dwell=5)
+    clock = FakeClock()
+    tool.run_idle(led, seconds=0.5, clock=clock, sleep=clock.sleep, fps=4)
+    assert [s.name for s in led.idle_show.screens] == ["clock"]
+    assert len(sender.frames) == 2
+
+
+def test_check_tool_turns_the_grid_off_on_ctrl_c(tool, monkeypatch):
+    led = Mock()
+    monkeypatch.setattr(tool, "load_led", lambda *a: led)
+    monkeypatch.setattr(tool, "run_idle", Mock(side_effect=KeyboardInterrupt))
+    tool.main(["idle"])
+    led.all_leds_off.assert_called_once_with()
+    led.close.assert_called_once_with()
