@@ -109,6 +109,26 @@ with the preview.
 - **Matrix shows:** a grid with `matrix_show = True` (in the file or tried here) plays the
   song's matrix show from the Matrix tab, if it has one.
 
+### The real grid
+
+The **Real grid** panel (under the LED panel on the Compare tab, and under the preview on the
+Matrix tab) drives the actual LED grid over sACN from this Mac. Pick the grid's LED config (a
+MATRIX over SACN from the config folder) and, if its `sacn_address` isn't right for this
+network, type the controller's IP.
+
+- **Mirror the preview:** every frame the panel draws goes to the grid, so the lights follow
+  the player: play, pause and scrubbing. The frames are the show's own, with the settings you
+  tried (brightness included). Changing a tried setting, such as `matrix_start` or
+  `max_brightness`, rebuilds the grid's driver, so you can fix the wiring by eye.
+- **Wiring check:** a colour in each corner, an upright F, each row from the top, then the
+  pattern, then off (as `tools/led_matrix_check.py`).
+- **Idle screens:** the clock and countdown the pre/postshow shows between songs (the config's
+  `idle_screens`, or both when blank).
+- **Off** turns the grid off. Closing the lab does too.
+
+Only one sender should drive the grid: if the Pi's show also does, stop it first. The lab skips
+the show's own timing (`light_delay`, the pre/postshow), so check those with a show on the Pi.
+
 ### Matrix shows
 
 The **Matrix** tab puts your own animations on the LED grid, one per song section, stepping on

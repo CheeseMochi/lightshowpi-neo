@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import struct
 import threading
 import time
@@ -26,12 +27,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import store
+from .grid import GridError, GridLink
 from .pi import NeedLogin, PiClient, PiError, pi_variant_name
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 BUNDLE_KEYS = ("song", "channels", "variants", "built_at", "relays", "clip_start_s",
                "clip_seconds", "tempo_bpm")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "testserver"}
+#: An sACN receiver typed into the real-grid panel: IPv4 or a host name
+_HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 
 class BuildRequest(BaseModel):
@@ -110,6 +114,17 @@ class MatrixPushBody(BaseModel):
     song: str
     file: str
     as_song: Optional[str] = None
+
+
+class GridModeBody(BaseModel):
+    mode: Literal["off", "mirror", "check", "idle"]
+    file: Optional[str] = None             # the grid's LED config (else the connected one)
+    overrides: Dict[str, str] = {}         # the LED panel's tried settings for that file
+    ip: str = ""                           # blank = the config's sacn_address
+
+
+class GridFrameBody(BaseModel):
+    rgb: str                               # base64, height x width x 3, upright
 
 
 class RateBody(BaseModel):
@@ -653,6 +668,70 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             info = c.upload_matrix_show(target["index"], data)
             return {"song": target["name"], "size": len(data), "info": info}
         return pi_errors(go)
+
+    # -- the real grid (lab/grid.py) ---------------------------------------
+    grid = GridLink()
+    app.router.on_shutdown.append(grid.disconnect)
+
+    def build_grid(file: str, overrides: Dict[str, str], ip: str):
+        """The grid's driver with a real sACN sender, from the config folder and tried settings."""
+        import led_module
+        if ip and not _HOST.fullmatch(ip):
+            raise HTTPException(422, f"{ip!r} is not an IP address or host name")
+        try:
+            _, entries, problems = ledsim.load_leds(state["config_dir"], [file], {file: overrides})
+        except ledsim.LedSimError as e:
+            raise HTTPException(422, str(e))
+        if not entries:
+            raise HTTPException(422, "; ".join(problems) or f"{file} has no LEDs")
+        settings = entries[0]["settings"]
+        if settings.led_configuration != "MATRIX":
+            raise HTTPException(422, f"{file} is not led_configuration = MATRIX")
+        if settings.led_connection != "SACN":
+            raise HTTPException(422, f"{file}: the lab drives sACN grids only "
+                                     f"(led_connection = {settings.led_connection})")
+        if ip:
+            settings.sacn_address = ip
+        try:
+            led = led_module.Led(settings)
+        except (ValueError, OSError) as e:
+            raise HTTPException(422, f"{file}: {e}")
+        # The address stays out of the page unless it was typed there
+        return led, {"file": file, "address": ip or "sacn_address in the config",
+                     "width": led.w, "height": led.h}
+
+    @app.get("/api/grid")
+    def get_grid():
+        return grid.status()
+
+    @app.post("/api/grid/mode")
+    def post_grid_mode(body: GridModeBody):
+        if body.file and body.mode != "off":
+            path = ledsim.led_files(state["config_dir"]).get(body.file)
+            # The file's mtime: an edit (a fixed sacn_address) rebuilds the driver
+            target = (state["config_dir"], body.file, path and os.stat(path).st_mtime_ns,
+                      json.dumps(body.overrides, sort_keys=True), body.ip.strip())
+            if target != grid.target:
+                led, info = build_grid(body.file, body.overrides, body.ip.strip())
+                grid.connect(led, target, info)
+        try:
+            grid.set_mode(body.mode)
+        except GridError as e:
+            raise HTTPException(422, str(e))
+        return grid.status()
+
+    @app.post("/api/grid/frame")
+    def post_grid_frame(body: GridFrameBody):
+        import base64
+        try:
+            raw = base64.b64decode(body.rgb, validate=True)
+        except ValueError:
+            raise HTTPException(422, "rgb must be base64")
+        try:
+            sent = grid.frame(raw)
+        except GridError as e:
+            raise HTTPException(422, str(e))
+        return {"sent": sent, "mode": grid.mode}
 
     # -- CSV editor -------------------------------------------------------
     def edit_manifest(song: str) -> dict:
