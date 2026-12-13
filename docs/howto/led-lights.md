@@ -136,11 +136,14 @@ While a preshow or postshow runs, the grid can show a clock and a countdown inst
 ```ini
 idle_screens = clock,countdown
 idle_dwell = 10                # seconds per screen
+idle_brightness = 60           # 1-100; blank = max_brightness
 idle_countdown_date = 12-25    # MM-DD, Pi local time
-idle_countdown_label = XMAS    # "TO XMAS"; 4 characters fit a 27-wide grid
+idle_countdown_label = XMAS    # about 5 letters fit; a longer one slides across
 ```
 
-- `clock` shows the time, AM/PM and the date. `countdown` shows days and hours left, from 99 days before. On the day it says MERRY XMAS, and after the day it leaves the rotation.
+- All text uses a bold 7-row font with 2-pixel strokes, so each screen has two lines. A word wider than the grid (MERRY on 28 columns) holds for a second, then slides until its end shows.
+- `clock` shows the time over AM/PM. `countdown` shows "12 / DAYS" then "TO / XMAS", half the screen time each, from 99 days before; on the last day it counts hours, then minutes. On the day it says MERRY XMAS, and after the day it leaves the rotation.
+- Text lights only a few pixels, so `idle_brightness` can be higher than `max_brightness` on the same power supply. Only the idle screens use it; patterns and matrix shows keep `max_brightness`. At a low `max_brightness` (20 or so) the screens are hard to read without it.
 - Only this grid changes. Other LED and Nanoleaf configs keep following `prepostshow_leds`.
 - The grid goes dark when the preshow or postshow ends. Nothing runs outside show hours.
 - Blank `idle_screens` (the default) turns it off. It needs `led_multiprocess = False`.

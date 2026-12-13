@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   grid without a show. The check's test pictures moved to `py/matrix_check.py`, shared with the lab.
 - **Idle screens on an LED grid between songs.** While a preshow or postshow runs, a grid with
   `idle_screens = clock,countdown` in its LED config rotates through a clock (time, AM/PM, date)
-  and a countdown to `idle_countdown_date` (default Christmas, `12-25`), `idle_dwell` seconds
-  each (default 10), instead of following the relays. Other LED/Nanoleaf outputs keep their
+  in a bold 7-row font (2-pixel strokes) and a countdown to `idle_countdown_date` (default Christmas, `12-25`),
+  `idle_dwell` seconds each (default 10), instead of following the relays. `idle_brightness`
+  lets the text run brighter than `max_brightness`. Other LED/Nanoleaf outputs keep their
   `prepostshow_leds` behaviour, and the grid goes dark when the pre/postshow ends. Off by
   default (blank `idle_screens`).
 - **Pattern lab: edit a sequence by hand (research).** The new Edit tab shows a song's sequence

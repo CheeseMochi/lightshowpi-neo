@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+import led_bigfont
 import matrix_idle
 from matrix_idle import ClockScreen, CountdownScreen, IdleShow
 from matrix_show import SongPosition
@@ -41,8 +42,33 @@ def lit(frame):
 # Text
 # ---------------------------------------------------------------------------
 
+class TestBoldFont:
+    def test_every_glyph_is_7_rows_of_equal_width(self):
+        for char, rows in led_bigfont.GLYPHS.items():
+            assert len(rows) == led_bigfont.HEIGHT, char
+            assert len({len(r) for r in rows}) == 1, char
+            assert set("".join(rows)) <= {"#", "."}, char
+
+    def test_digits_and_capitals_are_covered(self):
+        assert led_bigfont.covers("0123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ !.-'")
+        assert not led_bigfont.covers("xmas")           # lowercase: small font
+        assert not led_bigfont.covers("")
+
+    def test_strokes_are_two_pixels_wide(self):
+        """Every lit run across a row of H, D, 0 and E is at least 2 pixels."""
+        for char in "HD0E":
+            for row in led_bigfont.GLYPHS[char]:
+                runs = [len(r) for r in row.split(".") if r]
+                assert min(runs) >= 2, (char, row)
+
+    def test_words_fit_a_28_wide_grid(self):
+        for word, width in [("DAYS", 23), ("XMAS", 25), ("HOURS", 28), ("MINS", 22),
+                            ("PM", 13), ("TO", 12), ("12:58", 26)]:
+            assert led_bigfont.width(word) == width, word
+
+
 class TestText:
-    def test_glyphs_are_upright(self):
+    def test_small_glyphs_are_upright(self):
         """'T' has its bar on the top row and its stem down the middle column."""
         grid = np.zeros((6, 3, 3), dtype=np.uint8)
         matrix_idle.draw_text(grid, "T", 0, 0, (1, 1, 1))
@@ -50,30 +76,64 @@ class TestText:
         assert lit(grid)[1:5, 1].all()
         assert not lit(grid)[1:5, 0].any() and not lit(grid)[1:5, 2].any()
 
-    def test_width(self):
+    def test_bold_glyphs_are_upright(self):
+        """Bold 'T': bar on the top row, 2-pixel stem down the middle."""
+        grid = np.zeros((7, 6, 3), dtype=np.uint8)
+        matrix_idle.draw_bold_text(grid, "T", 0, 0, (1, 1, 1))
+        assert lit(grid)[0].all()
+        assert lit(grid)[1:, 2:4].all()
+        assert not lit(grid)[1:, :2].any() and not lit(grid)[1:, 4:].any()
+
+    def test_small_width(self):
         assert matrix_idle.text_width("") == 0
         assert matrix_idle.text_width("A") == 3
-        assert matrix_idle.text_width("TO XMAS") == 27     # fits the grid exactly
+        assert matrix_idle.text_width("TO XMAS") == 27
 
     def test_off_grid_pixels_are_dropped(self):
         grid = np.zeros((4, 5, 3), dtype=np.uint8)
         matrix_idle.draw_text(grid, "WIDE TEXT", -2, -1, (9, 9, 9))   # no IndexError
+        matrix_idle.draw_bold_text(grid, "WIDE TEXT", -3, -2, (9, 9, 9))
         assert lit(grid).any()
 
     def test_unknown_characters_draw_a_block(self):
-        assert matrix_idle.glyph("é") == matrix_idle.led_font.UNDEF
+        assert matrix_idle.glyph("\u00e9") == matrix_idle.led_font.UNDEF
 
-    def test_lines_are_centred(self):
+    def test_lines_are_bold_and_centred(self):
         grid = matrix_idle.draw_lines(W, H, ["I"])
-        cols = np.where(lit(grid).any(axis=0))[0]
-        rows = np.where(lit(grid).any(axis=1))[0]
-        assert cols.min() + cols.max() == W - 1
-        assert 6 <= rows.min() and rows.max() <= 11
-
-    def test_three_lines_fill_the_grid(self):
-        grid = matrix_idle.draw_lines(W, H, ["MMM", "MMM", "MMM"])
+        cols = np.where(lit(grid).any(axis=0))[0].tolist()
         rows = np.where(lit(grid).any(axis=1))[0].tolist()
-        assert rows == [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]
+        assert cols == [12, 13]                         # 2-pixel stem, centred in 27
+        assert rows == list(range(6, 13))               # 7 rows, centred in 18
+
+    def test_two_bold_lines_with_a_gap(self):
+        grid = matrix_idle.draw_lines(W, H, ["12", "DAYS"])
+        rows = lit(grid).any(axis=1).tolist()
+        assert rows == [False] * 2 + [True] * 7 + [False] + [True] * 7 + [False]
+
+    def test_line_without_bold_glyphs_uses_the_small_font(self):
+        assert matrix_idle.line_height("abc") == matrix_idle.SMALL_HEIGHT
+        assert matrix_idle.line_height("ABC") == 7
+        grid = matrix_idle.draw_lines(W, H, ["x"])
+        assert lit(grid).any(axis=1).sum() <= 5
+
+    def test_short_of_rows_small_lines_keep_their_gap(self):
+        """Bold + two small lines need 19 rows; the spare row goes between the
+        small lines, so their letters don't run together."""
+        grid = matrix_idle.draw_lines(W, H, ["11", "DAYS?", "XMAS?"])   # '?': small font
+        rows = lit(grid).any(axis=1).tolist()
+        assert rows[12] is False                        # between the small lines
+        assert rows[7] is True                          # bold touches the first small line
+
+    def test_a_line_too_wide_holds_then_slides_to_its_end(self):
+        line = "MERRY"                                  # 31 pixels
+        assert matrix_idle.line_x(line, 28, t=0) == 0
+        assert matrix_idle.line_x(line, 28, t=matrix_idle.SCROLL_HOLD) == 0
+        assert matrix_idle.line_x(line, 28, t=matrix_idle.SCROLL_HOLD + 0.34) == -2
+        assert matrix_idle.line_x(line, 28, t=60) == -3     # stops with its end showing
+        assert matrix_idle.line_x("DAYS", 28, t=60) == 2    # fits: centred, never moves
+        start = matrix_idle.draw_lines(28, H, [line], t=0)
+        end = matrix_idle.draw_lines(28, H, [line], t=60)
+        assert lit(start)[:, 0].any() and lit(end)[:, -1].any()
 
 
 # ---------------------------------------------------------------------------
@@ -82,33 +142,36 @@ class TestText:
 
 class TestClock:
     @pytest.mark.parametrize("when,lines", [
-        ((2026, 12, 12, 19, 42), ["7:42", "PM", "DEC 12"]),
-        ((2026, 12, 1, 0, 5), ["12:05", "AM", "DEC 1"]),
-        ((2026, 11, 30, 12, 0), ["12:00", "PM", "NOV 30"]),
+        ((2026, 12, 12, 19, 42), ["7:42", "PM"]),
+        ((2026, 12, 1, 0, 5), ["12:05", "AM"]),
+        ((2026, 11, 30, 12, 0), ["12:00", "PM"]),
     ])
-    def test_lines(self, when, lines):
-        assert ClockScreen().lines(at(*when)) == lines
+    def test_one_page(self, when, lines):
+        assert ClockScreen().pages(at(*when)) == [lines]
 
-    def test_every_line_fits(self):
-        widest = max(matrix_idle.text_width(line)
-                     for line in ClockScreen().lines(at(2026, 12, 22, 22, 58)))
-        assert widest <= W
+    def test_fits_without_sliding(self):
+        for line in ClockScreen().pages(at(2026, 12, 22, 22, 58))[0]:
+            assert matrix_idle.is_bold(line) and matrix_idle.line_width(line) <= 27
 
 
 class TestCountdown:
-    def test_days_and_hours(self):
-        assert CountdownScreen().lines(at(2026, 12, 12, 19, 42)) == \
-            ["12 DAYS", "4H 18M", "TO XMAS"]
+    def test_days_then_label(self):
+        assert CountdownScreen().pages(at(2026, 12, 12, 19, 42)) == \
+            [["12", "DAYS"], ["TO", "XMAS"]]
 
     def test_one_day(self):
-        assert CountdownScreen().lines(at(2026, 12, 23, 23, 0))[0] == "1 DAY"
+        assert CountdownScreen().pages(at(2026, 12, 23, 23, 0))[0] == ["1", "DAY"]
 
-    def test_last_day_counts_hours(self):
-        assert CountdownScreen().lines(at(2026, 12, 24, 22, 5)) == ["1H 55M", "TO", "XMAS"]
+    def test_last_day_counts_hours_then_minutes(self):
+        screen = CountdownScreen()
+        assert screen.pages(at(2026, 12, 24, 22, 5))[0] == ["1", "HOUR"]
+        assert screen.pages(at(2026, 12, 24, 20, 5))[0] == ["3", "HOURS"]
+        assert screen.pages(at(2026, 12, 24, 23, 18))[0] == ["42", "MINS"]
+        assert screen.pages(at(2026, 12, 24, 23, 59, 30))[0] == ["1", "MIN"]
 
     def test_on_the_day(self):
         screen = CountdownScreen()
-        assert screen.lines(at(2026, 12, 25, 18, 0)) == ["MERRY", "XMAS"]
+        assert screen.pages(at(2026, 12, 25, 18, 0)) == [["MERRY", "XMAS"]]
         assert screen.active(at(2026, 12, 25, 23, 59))
 
     def test_leaves_the_rotation_after_the_day(self):
@@ -117,21 +180,23 @@ class TestCountdown:
     def test_other_date_and_label(self):
         screen = CountdownScreen(1, 1, "NEW")
         # this year's 01-01 has passed, so it is over and out of the rotation
-        assert screen.lines(at(2026, 12, 30, 20, 30)) == ["MERRY", "NEW"]
+        assert screen.pages(at(2026, 12, 30, 20, 30)) == [["MERRY", "NEW"]]
         assert not screen.active(at(2026, 12, 30, 20, 30))
         screen = CountdownScreen(12, 31, "NYE")
-        assert screen.lines(at(2026, 12, 29, 20, 30)) == ["1 DAY", "3H 30M", "TO NYE"]
-        assert screen.lines(at(2026, 12, 30, 20, 30)) == ["3H 30M", "TO", "NYE"]
+        assert screen.pages(at(2026, 12, 29, 20, 30)) == [["1", "DAY"], ["TO", "NYE"]]
+        assert screen.pages(at(2026, 12, 30, 20, 30))[0] == ["3", "HOURS"]
 
-    def test_every_line_fits(self):
+    def test_counting_pages_fit_28_columns_in_bold(self):
         for when in [(2026, 9, 17, 0, 1), (2026, 12, 1, 0, 0), (2026, 12, 24, 0, 1),
-                     (2026, 12, 25, 1, 0)]:
-            for line in CountdownScreen().lines(at(*when)):
-                assert matrix_idle.text_width(line) <= W, line
+                     (2026, 12, 24, 23, 30)]:
+            for page in CountdownScreen().pages(at(*when)):
+                for line in page:
+                    assert matrix_idle.is_bold(line), line
+                    assert matrix_idle.line_width(line) <= 28, line
 
     def test_joins_the_rotation_99_days_before(self):
         screen = CountdownScreen()
-        assert screen.lines(at(2026, 9, 17, 0, 1))[0] == "98 DAYS"
+        assert screen.pages(at(2026, 9, 17, 0, 1))[0] == ["98", "DAYS"]
         assert screen.active(at(2026, 9, 17, 0, 1))
         assert not screen.active(at(2026, 9, 16, 23, 59))
         assert not screen.active(at(2026, 1, 5, 19, 0))     # January: next Christmas is far off
@@ -147,11 +212,20 @@ class TestIdleShow:
         names = [show.screen_at(start + t).name for t in (0, 9.9, 10, 19.9, 20)]
         assert names == ["clock", "clock", "countdown", "countdown", "clock"]
 
-    def test_frame_is_the_screen_drawn(self):
+    def test_pages_share_the_screen_time(self):
+        show = self.show()
+        start = at(2026, 12, 12, 19, 0) + 10   # the countdown's turn
+        assert show.page_at(start + 1) == (["12", "DAYS"], 1)
+        assert show.page_at(start + 4.9)[0] == ["12", "DAYS"]
+        lines, t = show.page_at(start + 6)
+        assert lines == ["TO", "XMAS"] and t == pytest.approx(1)
+
+    def test_frame_is_the_page_drawn(self):
         show = self.show()
         now = at(2026, 12, 12, 19, 42)
-        expected = matrix_idle.draw_lines(W, H, show.screen_at(now).lines(now))
-        np.testing.assert_array_equal(show.frame_at(now), expected)
+        lines, t = show.page_at(now)
+        np.testing.assert_array_equal(show.frame_at(now),
+                                      matrix_idle.draw_lines(W, H, lines, t=t))
         assert show.frame_at(now).shape == (H, W, 3)
 
     def test_expired_countdown_leaves_clock_only(self):
@@ -212,6 +286,12 @@ class TestFromConfig:
         assert (show.screens[0].month, show.screens[0].day) == (12, 25)
         assert "02-29" in caplog.text
 
+    @pytest.mark.parametrize("value,level", [
+        ("", None), ("60", 153), ("100", 255), ("12.5", 31),
+        ("0", None), ("150", None), ("bright", None)])
+    def test_idle_brightness(self, value, level):
+        assert matrix_idle.brightness_from_config(self.config(idle_brightness=value)) == level
+
     def test_only_unknown_names_is_off(self):
         assert matrix_idle.from_config(self.config(idle_screens="fireplace"), W, H) is None
 
@@ -247,6 +327,25 @@ class TestMatrixLed:
         led.write_all(levels, SongPosition(2.0, make()))
         ref.write_all(levels)
         assert sender.frames[-1] == ref_sender.frames[-1]
+
+    def test_idle_brightness_for_idle_frames_only(self, tmp_path):
+        """Text runs at idle_brightness; patterns stay at max_brightness."""
+        led, sender = make_led(tmp_path, idle_screens="clock", max_brightness=20,
+                               idle_brightness=60)
+        now = at(2026, 12, 12, 19, 42)
+        led.write_idle(now)
+        frame = led.idle_show.frame_at(now).astype(int)
+        np.testing.assert_array_equal(led.wiring.to_grid(sender.frames[-1]),
+                                      (frame * (153 / 255.0)).astype(np.uint8))
+        assert led.led.strip.brightness == int(0.2 * 255)     # back for the patterns
+        led.write_all(np.ones(7))
+        assert max(sender.frames[-1]) <= 51
+
+    def test_blank_idle_brightness_uses_max_brightness(self, tmp_path):
+        led, sender = make_led(tmp_path, idle_screens="clock", max_brightness=20)
+        assert led.idle_level is None
+        led.write_idle(at(2026, 12, 12, 19, 42))
+        assert 0 < max(sender.frames[-1]) <= 51
 
     def test_throttle_does_not_delay_idle_frames(self, tmp_path):
         led, sender = make_led(tmp_path, idle_screens="clock", update_throttle=5)

@@ -43,8 +43,8 @@ GROUP_KEYS = ("group_size", "group_pixels", "group_mode", "group_colors",
 MATRIX_WIRING_KEYS = ("matrix_start", "matrix_direction", "matrix_zigzag",
                       "matrix_skip_pixels", "matrix_total_pixels")
 # LED grid screens between songs (matrix_idle.py)
-MATRIX_IDLE_KEYS = ("idle_screens", "idle_dwell", "idle_countdown_date",
-                    "idle_countdown_label")
+MATRIX_IDLE_KEYS = ("idle_screens", "idle_dwell", "idle_brightness",
+                    "idle_countdown_date", "idle_countdown_label")
 
 # [lightshow] prepostshow_leds: what LED/Nanoleaf outputs do while the
 # preshow or postshow drives the relays.

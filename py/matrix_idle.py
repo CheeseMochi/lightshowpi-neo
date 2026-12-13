@@ -4,19 +4,22 @@ While a preshow or postshow runs, an LED grid with ``idle_screens`` set in its
 LED config rotates through these screens instead of following the relays
 (``prepostshow_leds``). Each screen shows for ``idle_dwell`` seconds.
 
-* ``clock``: the time, AM/PM and the date
-* ``countdown``: days and hours to ``idle_countdown_date`` (MM-DD, local
-  time), from ``COUNTDOWN_DAYS`` days before. On that day it says MERRY +
-  the label; once the day has passed the screen drops out of the rotation.
+* ``clock``: the time over AM/PM
+* ``countdown``: days to ``idle_countdown_date`` (MM-DD, local time), then
+  hours and minutes on the last day, from ``COUNTDOWN_DAYS`` days before.
+  Two pages, "12 / DAYS" then "TO / XMAS". On the day it says MERRY + the
+  label; once the day has passed the screen drops out of the rotation.
 
 Every frame is a pure function of the wall-clock time (:meth:`IdleShow.frame_at`),
 like matrix shows are of song time, so a late tick can't make it drift and
 tests can pass any time they like.
 
-Text uses the 6-row TINYFONT (``led_font``): capitals and digits are 5 rows
-high and 3 columns wide plus a 1-column gap, so a 27x18 grid fits three lines
-of up to 7 characters. Frames are drawn upright, (height, width, 3) uint8,
-and sent through ``SacnMatrixLed.draw_grid`` (the wiring does the rest).
+Text uses the bold 7-row font (``led_bigfont``: 2-pixel strokes, readable on
+a grid of bulbs), so a screen holds two lines. A line with a character the
+bold font lacks uses the 3x5 TINYFONT (``led_font``) instead. A line wider
+than the grid holds at its start, then slides left until its end shows.
+Frames are drawn upright, (height, width, 3) uint8, and sent through
+``SacnMatrixLed.draw_grid`` (the wiring does the rest).
 
 Imports only the standard library and numpy.
 """
@@ -26,6 +29,7 @@ import time
 
 import numpy
 
+import led_bigfont
 import led_font
 
 log = logging.getLogger(__name__)
@@ -35,27 +39,28 @@ DEFAULT_DWELL = 10.0
 MIN_DWELL = 1.0
 DEFAULT_COUNTDOWN_DATE = "12-25"
 DEFAULT_COUNTDOWN_LABEL = "XMAS"
-#: The countdown joins the rotation this many days before its date ("99 DAYS"
-#: is the widest that fits 27 columns)
+#: The countdown joins the rotation this many days before its date (two digits)
 COUNTDOWN_DAYS = 99
 
-#: Line tops for three lines of capitals on an 18-row grid (rows 1-5, 7-11, 13-17)
-LINE_STEP = 6
 GLYPH_WIDTH = 3
+#: Rows a line of capitals takes in the small font (the 6th row is descenders)
+SMALL_HEIGHT = 5
+
+#: A line too wide for the grid: seconds it holds at its start, then pixels a
+#: second it slides left until its end shows
+SCROLL_HOLD = 1.0
+SCROLL_SPEED = 6.0
 
 WHITE = (255, 200, 120)     # warm white
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
 LINE_COLORS = (WHITE, RED, GREEN)
 
-MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-          "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
-
 
 # --- text --------------------------------------------------------------------
 
 def glyph(char):
-    """The font columns for ``char`` (bit 0 = top row)."""
+    """The small font's columns for ``char`` (bit 0 = top row)."""
     code = ord(char)
     if 0 <= code < len(led_font.GLYPHS):
         return led_font.GLYPHS[code]
@@ -63,14 +68,14 @@ def glyph(char):
 
 
 def text_width(text):
-    """Pixels ``text`` takes, without the gap after the last character."""
+    """Pixels ``text`` takes in the small font, without the trailing gap."""
     if not text:
         return 0
     return len(text) * (GLYPH_WIDTH + led_font.SEP) - led_font.SEP
 
 
 def draw_text(grid, text, x, y, color):
-    """Draw ``text`` upright on ``grid`` with its top-left corner at (x, y).
+    """Draw ``text`` in the small font with its top-left corner at (x, y).
 
     Pixels that fall off the grid are dropped, so long text is cut, not wrapped.
     """
@@ -85,46 +90,102 @@ def draw_text(grid, text, x, y, color):
         x += led_font.SEP
 
 
-def draw_lines(width, height, lines, colors=LINE_COLORS):
-    """A new grid with up to three lines of text, each centred across the grid.
+def draw_bold_text(grid, text, x, y, color):
+    """Draw ``text`` in the bold font with its top-left corner at (x, y)."""
+    height, width = grid.shape[:2]
+    for char in text:
+        rows = led_bigfont.GLYPHS[char]
+        for dy, row in enumerate(rows):
+            for dx, pixel in enumerate(row):
+                if pixel == "#" and 0 <= y + dy < height and 0 <= x + dx < width:
+                    grid[y + dy, x + dx] = color
+        x += len(rows[0]) + led_bigfont.SEP
 
-    The block of lines is centred down the grid too, so one or two lines
-    don't hug the top.
+
+def is_bold(line):
+    """True when ``line`` is drawn in the bold font (it has every character)."""
+    return led_bigfont.covers(line)
+
+
+def line_width(line):
+    return led_bigfont.width(line) if is_bold(line) else text_width(line)
+
+
+def line_height(line):
+    return led_bigfont.HEIGHT if is_bold(line) else SMALL_HEIGHT
+
+
+def line_x(line, width, t=0.0):
+    """Left edge of ``line``: centred when it fits, else sliding by ``t``.
+
+    :param t: seconds since the line came on screen
+    """
+    extra = line_width(line) - width
+    if extra <= 0:
+        return -extra // 2
+    moved = int(max(0.0, t - SCROLL_HOLD) * SCROLL_SPEED)
+    return -min(moved, extra)
+
+
+def draw_lines(width, height, lines, colors=LINE_COLORS, t=0.0):
+    """A new grid with lines of text, each centred across the grid.
+
+    Lines are 1 row apart where the grid has room. Short of rows, the gaps
+    between two lines of small text come first (small letters that touch
+    run together). The block is centred down the grid.
+
+    :param t: seconds the page has been showing (slides lines too wide to fit)
     """
     grid = numpy.zeros((height, width, 3), dtype=numpy.uint8)
-    lines = [line for line in lines if line is not None]
-    block = len(lines) * LINE_STEP - 1          # last line has no gap below
-    top = max(0, (height - block + 1) // 2)
+    lines = [line for line in lines if line]
+    if not lines:
+        return grid
+    heights = [line_height(line) for line in lines]
+    spare = max(0, height - sum(heights))
+    joins = range(len(lines) - 1)
+    order = sorted(joins, key=lambda i: is_bold(lines[i]) or is_bold(lines[i + 1]))
+    gaps = [0] * len(joins)
+    for i in order[:spare]:
+        gaps[i] = 1
+    y = max(0, (height - sum(heights) - sum(gaps) + 1) // 2)
     for n, line in enumerate(lines):
-        x = (width - text_width(line)) // 2
-        draw_text(grid, line, x, top + n * LINE_STEP, colors[n % len(colors)])
+        x = line_x(line, width, t)
+        color = colors[n % len(colors)]
+        if is_bold(line):
+            draw_bold_text(grid, line, x, y, color)
+        else:
+            draw_text(grid, line, x, y, color)
+        y += heights[n] + (gaps[n] if n < len(gaps) else 0)
     return grid
 
 
 # --- screens -----------------------------------------------------------------
+#
+# A screen has ``name``, ``active(now)`` and ``pages(now)``: a list of pages,
+# each a list of lines (two fit in bold). The screen's time is shared out
+# evenly between its pages.
 
 class ClockScreen(object):
-    """The time (12-hour), AM/PM and the date."""
+    """The time (12-hour) over AM/PM."""
 
     name = "clock"
 
     def active(self, now):
         return True
 
-    def lines(self, now):
+    def pages(self, now):
         t = time.localtime(now)
         hour = t.tm_hour % 12 or 12
-        return ["%d:%02d" % (hour, t.tm_min),
-                "AM" if t.tm_hour < 12 else "PM",
-                "%s %d" % (MONTHS[t.tm_mon - 1], t.tm_mday)]
+        return [["%d:%02d" % (hour, t.tm_min), "AM" if t.tm_hour < 12 else "PM"]]
 
 
 class CountdownScreen(object):
-    """Days and hours to a date (default Christmas), local time.
+    """Days (then hours, then minutes) to a date, default Christmas, local time.
 
     :param month: target month, 1-12
     :param day: target day of the month
-    :param label: short name for the day, e.g. XMAS (4 characters fit)
+    :param label: short name for the day, e.g. XMAS (up to about 5 letters
+        fit without sliding)
     """
 
     name = "countdown"
@@ -146,20 +207,22 @@ class CountdownScreen(object):
         return (target - datetime.timedelta(days=COUNTDOWN_DAYS) < here
                 < target + datetime.timedelta(days=1))
 
-    def lines(self, now):
+    def pages(self, now):
         here = datetime.datetime.fromtimestamp(now)
         target = self._target(now)
         if here >= target:
-            return ["MERRY", self.label]
+            return [["MERRY", self.label]]
         left = int((target - here).total_seconds())
         days, rest = divmod(left, 86400)
         hours, rest = divmod(rest, 3600)
         minutes = rest // 60
         if days:
-            return ["%d DAY%s" % (days, "" if days == 1 else "S"),
-                    "%dH %02dM" % (hours, minutes),
-                    "TO " + self.label]
-        return ["%dH %02dM" % (hours, minutes), "TO", self.label]
+            count, unit = days, "DAY"
+        elif hours:
+            count, unit = hours, "HOUR"
+        else:
+            count, unit = max(1, minutes), "MIN"
+        return [[str(count), unit + ("" if count == 1 else "S")], ["TO", self.label]]
 
 
 class IdleShow(object):
@@ -167,7 +230,8 @@ class IdleShow(object):
 
     :meth:`frame_at` takes epoch seconds (``time.time()``). Screens that are
     not active (a countdown whose day has passed) are left out; with none
-    active the grid is dark.
+    active the grid is dark. A screen with several pages shows each for an
+    equal share of its time.
     """
 
     def __init__(self, width, height, screens, dwell=DEFAULT_DWELL):
@@ -183,12 +247,24 @@ class IdleShow(object):
             return None
         return screens[int(now // self.dwell) % len(screens)]
 
-    def frame_at(self, now):
-        """The (height, width, 3) uint8 picture for ``now``."""
+    def page_at(self, now):
+        """(lines, seconds the page has been showing) at ``now``, or None."""
         screen = self.screen_at(now)
         if screen is None:
+            return None
+        pages = screen.pages(now)
+        into = now % self.dwell
+        share = self.dwell / len(pages)
+        index = min(int(into // share), len(pages) - 1)
+        return pages[index], into - index * share
+
+    def frame_at(self, now):
+        """The (height, width, 3) uint8 picture for ``now``."""
+        page = self.page_at(now)
+        if page is None:
             return numpy.zeros((self.height, self.width, 3), dtype=numpy.uint8)
-        return draw_lines(self.width, self.height, screen.lines(now))
+        lines, t = page
+        return draw_lines(self.width, self.height, lines, t=t)
 
 
 # --- config ------------------------------------------------------------------
@@ -220,6 +296,22 @@ def _dwell(value):
                     value, MIN_DWELL, DEFAULT_DWELL)
         return DEFAULT_DWELL
     return dwell
+
+
+def brightness_from_config(led_config):
+    """``idle_brightness`` (1-100 %) as a 0-255 level, or None for max_brightness."""
+    value = getattr(led_config, "idle_brightness", "")
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        percent = float(text)
+    except ValueError:
+        percent = -1.0
+    if not 0 < percent <= 100:
+        log.warning("idle_brightness = %r is not 1-100; using max_brightness", value)
+        return None
+    return int(percent / 100.0 * 255)
 
 
 def from_config(led_config, width, height):
