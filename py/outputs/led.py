@@ -35,6 +35,8 @@ class LedOutput(Output):
         # song position. "is True": a multiprocess proxy (or a mock) has no
         # such attribute, and those must keep the one-argument calls.
         self.wants_position = getattr(led, "wants_position", False) is True
+        # A matrix with idle_screens draws them between songs (same "is True")
+        self.wants_idle = getattr(led, "wants_idle", False) is True
 
     def select(self, levels):
         """Return the part of a show frame this LED config displays."""
@@ -57,6 +59,10 @@ class LedOutput(Output):
             write_now(self.select(levels))
         else:
             self.write_frame(levels)
+
+    def write_idle(self, now):
+        if self.wants_idle:
+            self.led.write_idle(now)
 
     def all_on(self):
         self.led.all_set_on = True

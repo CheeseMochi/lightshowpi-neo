@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Idle screens on an LED grid between songs.** While a preshow or postshow runs, a grid with
+  `idle_screens = clock,countdown` in its LED config rotates through a clock (time, AM/PM, date)
+  and a countdown to `idle_countdown_date` (default Christmas, `12-25`), `idle_dwell` seconds
+  each (default 10), instead of following the relays. Other LED/Nanoleaf outputs keep their
+  `prepostshow_leds` behaviour, and the grid goes dark when the pre/postshow ends. Off by
+  default (blank `idle_screens`).
 - **Matrix shows: your own animations on an LED grid, per song section.** A song can have
   `<sequences_dir>/<song>/matrix.json` (made in the pattern lab) with animations cued to its
   sections, stepping on the beat with an optional beat accent. Turn it on with
