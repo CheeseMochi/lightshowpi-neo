@@ -340,6 +340,9 @@ class SacnMatrixLed(object):
         # Its own flag: idle screens must not turn song matrix shows on.
         self.idle_show = matrix_idle.from_config(self.led_config, self.w, self.h)
         self.wants_idle = self.idle_show is not None
+        # Idle text lights few pixels, so it may run brighter than the
+        # patterns (idle_brightness); None = max_brightness
+        self.idle_level = matrix_idle.brightness_from_config(self.led_config)
 
         # pattern state (legacy matrix_setup)
         self.p_num = 0
@@ -449,9 +452,21 @@ class SacnMatrixLed(object):
         """Draw the idle screen for wall-clock time ``now`` (epoch seconds).
 
         Ignores ``update_throttle``: the pre/postshow ticks at its own rate.
+        Drawn at ``idle_brightness`` when set; the grid is back at
+        ``max_brightness`` as soon as the frame is sent.
         """
-        if self.idle_show is not None:
-            self.draw_grid(self.idle_show.frame_at(now))
+        if self.idle_show is None:
+            return
+        frame = self.idle_show.frame_at(now)
+        if self.idle_level is None:
+            self.draw_grid(frame)
+            return
+        normal = self.led.strip.brightness
+        self.led.set_brightness(self.idle_level)
+        try:
+            self.draw_grid(frame)
+        finally:
+            self.led.set_brightness(normal)
 
     def _select_pattern(self, pin_list):
         """Pick this frame's pattern; several patterns rotate on bass "beats"."""

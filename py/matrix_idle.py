@@ -13,10 +13,11 @@ Every frame is a pure function of the wall-clock time (:meth:`IdleShow.frame_at`
 like matrix shows are of song time, so a late tick can't make it drift and
 tests can pass any time they like.
 
-Text uses the 6-row TINYFONT (``led_font``): capitals and digits are 5 rows
-high and 3 columns wide plus a 1-column gap, so a 27x18 grid fits three lines
-of up to 7 characters. Frames are drawn upright, (height, width, 3) uint8,
-and sent through ``SacnMatrixLed.draw_grid`` (the wiring does the rest).
+Numbers use bold 5x7 digits with 2-pixel strokes (``led_bigfont``, a
+:class:`Big` line); words use the 6-row TINYFONT (``led_font``), whose capitals
+are 5 rows high and 3 columns wide plus a 1-column gap (7 characters fit 27
+columns). Frames are drawn upright, (height, width, 3) uint8, and sent
+through ``SacnMatrixLed.draw_grid`` (the wiring does the rest).
 
 Imports only the standard library and numpy.
 """
@@ -26,6 +27,7 @@ import time
 
 import numpy
 
+import led_bigfont
 import led_font
 
 log = logging.getLogger(__name__)
@@ -39,20 +41,24 @@ DEFAULT_COUNTDOWN_LABEL = "XMAS"
 #: is the widest that fits 27 columns)
 COUNTDOWN_DAYS = 99
 
-#: Line tops for three lines of capitals on an 18-row grid (rows 1-5, 7-11, 13-17)
-LINE_STEP = 6
 GLYPH_WIDTH = 3
+#: Rows a line of capitals takes in the small font (the 6th row is descenders)
+SMALL_HEIGHT = 5
 
 WHITE = (255, 200, 120)     # warm white
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
 LINE_COLORS = (WHITE, RED, GREEN)
 
-MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-          "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
-
 
 # --- text --------------------------------------------------------------------
+
+class Big(str):
+    """A line of text drawn in the bold digit font (digits, ':' and ' ').
+
+    A str, so screens' ``lines`` still compare equal to plain text.
+    """
+
 
 def glyph(char):
     """The font columns for ``char`` (bit 0 = top row)."""
@@ -85,26 +91,73 @@ def draw_text(grid, text, x, y, color):
         x += led_font.SEP
 
 
-def draw_lines(width, height, lines, colors=LINE_COLORS):
-    """A new grid with up to three lines of text, each centred across the grid.
+def big_text_width(text):
+    """Pixels ``text`` takes in the bold digit font."""
+    if not text:
+        return 0
+    return (sum(len(led_bigfont.GLYPHS[c][0]) for c in text)
+            + led_bigfont.SEP * (len(text) - 1))
 
-    The block of lines is centred down the grid too, so one or two lines
-    don't hug the top.
+
+def draw_big_text(grid, text, x, y, color):
+    """Draw ``text`` in the bold digit font with its top-left corner at (x, y)."""
+    height, width = grid.shape[:2]
+    for char in text:
+        rows = led_bigfont.GLYPHS[char]
+        for dy, row in enumerate(rows):
+            for dx, pixel in enumerate(row):
+                if pixel == "#" and 0 <= y + dy < height and 0 <= x + dx < width:
+                    grid[y + dy, x + dx] = color
+        x += len(rows[0]) + led_bigfont.SEP
+
+
+def _is_big(line):
+    return isinstance(line, Big) and led_bigfont.covers(line)
+
+
+def line_width(line):
+    return big_text_width(line) if _is_big(line) else text_width(line)
+
+
+def line_height(line):
+    return led_bigfont.HEIGHT if _is_big(line) else SMALL_HEIGHT
+
+
+def draw_lines(width, height, lines, colors=LINE_COLORS):
+    """A new grid with lines of text, each centred across the grid.
+
+    Lines are 1 row apart where the grid has room. Short of rows, the gaps
+    between two lines of small text come first (small letters that touch
+    run together; a bold number next to words still reads). The block is
+    centred down the grid. :class:`Big` lines use the bold digits.
     """
     grid = numpy.zeros((height, width, 3), dtype=numpy.uint8)
     lines = [line for line in lines if line is not None]
-    block = len(lines) * LINE_STEP - 1          # last line has no gap below
-    top = max(0, (height - block + 1) // 2)
+    if not lines:
+        return grid
+    heights = [line_height(line) for line in lines]
+    spare = max(0, height - sum(heights))
+    joins = range(len(lines) - 1)
+    order = sorted(joins, key=lambda i: _is_big(lines[i]) or _is_big(lines[i + 1]))
+    gaps = [0] * len(joins)
+    for i in order[:spare]:
+        gaps[i] = 1
+    y = max(0, (height - sum(heights) - sum(gaps) + 1) // 2)
     for n, line in enumerate(lines):
-        x = (width - text_width(line)) // 2
-        draw_text(grid, line, x, top + n * LINE_STEP, colors[n % len(colors)])
+        x = (width - line_width(line)) // 2
+        color = colors[n % len(colors)]
+        if _is_big(line):
+            draw_big_text(grid, line, x, y, color)
+        else:
+            draw_text(grid, line, x, y, color)
+        y += heights[n] + (gaps[n] if n < len(gaps) else 0)
     return grid
 
 
 # --- screens -----------------------------------------------------------------
 
 class ClockScreen(object):
-    """The time (12-hour), AM/PM and the date."""
+    """The time (12-hour, bold digits) and AM/PM."""
 
     name = "clock"
 
@@ -114,9 +167,7 @@ class ClockScreen(object):
     def lines(self, now):
         t = time.localtime(now)
         hour = t.tm_hour % 12 or 12
-        return ["%d:%02d" % (hour, t.tm_min),
-                "AM" if t.tm_hour < 12 else "PM",
-                "%s %d" % (MONTHS[t.tm_mon - 1], t.tm_mday)]
+        return [Big("%d:%02d" % (hour, t.tm_min)), "AM" if t.tm_hour < 12 else "PM"]
 
 
 class CountdownScreen(object):
@@ -156,10 +207,12 @@ class CountdownScreen(object):
         hours, rest = divmod(rest, 3600)
         minutes = rest // 60
         if days:
-            return ["%d DAY%s" % (days, "" if days == 1 else "S"),
-                    "%dH %02dM" % (hours, minutes),
-                    "TO " + self.label]
-        return ["%dH %02dM" % (hours, minutes), "TO", self.label]
+            count, unit = days, "DAY"
+        elif hours:
+            count, unit = hours, "HOUR"
+        else:
+            count, unit = max(1, minutes), "MIN"
+        return [Big(str(count)), unit + ("" if count == 1 else "S"), "TO " + self.label]
 
 
 class IdleShow(object):
@@ -220,6 +273,22 @@ def _dwell(value):
                     value, MIN_DWELL, DEFAULT_DWELL)
         return DEFAULT_DWELL
     return dwell
+
+
+def brightness_from_config(led_config):
+    """``idle_brightness`` (1-100 %) as a 0-255 level, or None for max_brightness."""
+    value = getattr(led_config, "idle_brightness", "")
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        percent = float(text)
+    except ValueError:
+        percent = -1.0
+    if not 0 < percent <= 100:
+        log.warning("idle_brightness = %r is not 1-100; using max_brightness", value)
+        return None
+    return int(percent / 100.0 * 255)
 
 
 def from_config(led_config, width, height):
