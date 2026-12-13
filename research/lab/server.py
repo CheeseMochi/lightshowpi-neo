@@ -17,7 +17,9 @@ import time
 import traceback
 import uuid
 from typing import Dict, List, Literal, Optional
+from urllib.parse import quote
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -70,6 +72,19 @@ class LedRenderBody(BaseModel):
     part: Literal["clip", "full"] = "clip"
     files: List[str]                       # LED configs, in led_config order
     overrides: Dict[str, Dict[str, str]] = {}
+
+
+class EditValuesBody(BaseModel):
+    values: str                            # base64 uint8, rows x channels, row by row
+
+
+class EditSaveBody(BaseModel):
+    name: str
+    title: str = ""
+    description: str = ""
+    source: str = ""                       # the variant or edit it started from
+    values: str
+    replace: bool = False
 
 
 class MatrixDocBody(BaseModel):
@@ -211,13 +226,14 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
                settings_file: str = store.SETTINGS_FILE,
                deploy_dir: str = store.DEPLOY_DIR,
                shows_dir: Optional[str] = None, animations_dir: Optional[str] = None,
-               analyzer=None) -> FastAPI:
-    from lspcompose import csvio, ledsim, matrixshow, strategies, variants
-    from lspcompose.timing import row_times
+               analyzer=None, edits_dir: Optional[str] = None) -> FastAPI:
+    from lspcompose import csvio, edits, ledsim, matrixshow, strategies, variants
+    from lspcompose.timing import frames_per_row, row_times
 
     shows_dir = shows_dir or matrixshow.SHOWS_DIR
     animations_dir = animations_dir or matrixshow.ANIMATIONS_DIR
     analyzer = analyzer or _analyze_song
+    edits_dir = edits_dir or edits.EDITS_DIR
 
     local_patterns = local_patterns or variants.LOCAL_FILE
     app = FastAPI(title="Pattern lab", docs_url=None, redoc_url=None)
@@ -241,7 +257,9 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             if request.method != "DELETE":
                 return JSONResponse({"detail": "send JSON"}, 415)
         response = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        path = request.url.path
+        if path == "/" or path.startswith("/static/") or \
+                (path.startswith("/bundles/") and path.endswith((".html", ".json"))):
             # Check for a newer page and scripts after a git pull
             response.headers["Cache-Control"] = "no-cache"
         return response
@@ -500,7 +518,8 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
                 "seg_times": [float(t) for t in feats.seg_times],
                 "seg_labels": [int(x) for x in feats.seg_labels],
                 "energy": {"times": [round(float(t), 3) for t in feats.energy_times[::step]],
-                           "db": [round(float(d), 1) for d in feats.energy_db[::step]]}}
+                           "db": [round(float(d), 1) for d in feats.energy_db[::step]]},
+                "features": feats}
         return analyses[song]
 
     def fresh_doc(info: dict) -> dict:
@@ -634,6 +653,135 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             info = c.upload_matrix_show(target["index"], data)
             return {"song": target["name"], "size": len(data), "info": info}
         return pi_errors(go)
+
+    # -- CSV editor -------------------------------------------------------
+    def edit_manifest(song: str) -> dict:
+        manifest = bundle(song)
+        if manifest.get("brightness_range", 255) > 255:
+            raise HTTPException(422, "the editor handles brightness_range up to 255")
+        return manifest
+
+    def decode_values(text: str, manifest: dict, rows: int):
+        import base64
+        try:
+            raw = base64.b64decode(text, validate=True)
+        except ValueError:
+            raise HTTPException(422, "values must be base64")
+        channels = manifest["channels"]
+        if len(raw) != rows * channels:
+            raise HTTPException(422, f"values must be {rows} rows x {channels} channels")
+        values = np.frombuffer(raw, dtype=np.uint8).reshape(rows, channels).astype(np.int32)
+        return np.minimum(values, manifest.get("brightness_range", 255))
+
+    def song_rows(song: str, manifest: dict) -> int:
+        path = os.path.join(out_dir, song, "full", manifest["variants"][0]["name"], "full.csv")
+        with open(path) as f:
+            return sum(1 for _ in f)
+
+    def taken_names(manifest: dict) -> List[str]:
+        names = [v.name for v in variants.library_variants(library())]
+        return names + [v["name"] for v in manifest["variants"]
+                        if (v.get("recipe") or {}).get("base") != "edit"]
+
+    def sections_for(song: str, info: dict) -> List[dict]:
+        """The Matrix tab's sections when saved and usable, else the analysed ones."""
+        try:
+            doc = matrixshow.load_doc(song, shows_dir)
+            if doc is not None:
+                doc = matrixshow.check_doc(doc, info["duration"])
+        except (ValueError, OSError):
+            doc = None
+        doc = doc or matrixshow.new_doc(info["seg_times"], info["seg_labels"], info["duration"])
+        return [{"start": s["start"], "name": s["name"]} for s in doc["sections"]]
+
+    @app.get("/api/edit/{song}")
+    def get_edit(song: str, source: str = "", blank: bool = False):
+        """A sequence to edit: a built variant, a saved edit, or blank; with its timing,
+        channels, relay limits and the song's beats and sections."""
+        import base64
+        manifest = edit_manifest(song)
+        rng = manifest.get("brightness_range", 255)
+        rows = song_rows(song, manifest)
+        mine = {e["name"] for e in edits.list_edits(song, edits_dir)}
+        built = [v["name"] for v in manifest["variants"]
+                 if (v.get("recipe") or {}).get("base") != "edit"]
+        if blank:
+            values, source = np.zeros((rows, manifest["channels"]), dtype=np.int32), ""
+        else:
+            source = source or built[0]
+            try:
+                if source in mine:
+                    values, _ = edits.load(song, source, rng, edits_dir)
+                elif source in built:
+                    values = edits.read_values(
+                        os.path.join(out_dir, song, "full", source, "full.csv"), rng)
+                else:
+                    raise HTTPException(404, f"no variant or edit called {source!r}")
+            except edits.EditError as e:
+                raise HTTPException(422, str(e))
+            if values.shape != (rows, manifest["channels"]):
+                raise HTTPException(422, f"{source} is {values.shape[0]} x {values.shape[1]}, "
+                                         f"the song needs {rows} x {manifest['channels']}")
+        info = song_analysis(song)
+        relays = edits.relay_channels(manifest)
+        dead = {d - 1 for d in manifest.get("dead_1based", [])}
+        group_of = {}
+        for g in (manifest.get("layout") or {}).get("groups") or []:
+            for c in g.get("channels", []):
+                group_of.setdefault(c, g)
+        channels = [{"index": c, "group": group_of.get(c, {}).get("label", ""),
+                     "kind": group_of.get(c, {}).get("kind", "relays"),
+                     "dimmable": c not in relays, "dead": c in dead}
+                    for c in range(manifest["channels"])]
+        min_on, min_off = edits.relay_limits(manifest)
+        sr, timing = manifest["sample_rate"], manifest.get("timing_ms", 25)
+        return {
+            "song": song, "source": source, "rows": rows, "channels": channels,
+            "row_s": frames_per_row(sr, timing) / sr, "brightness_range": rng,
+            "values": base64.b64encode(values.astype(np.uint8).tobytes()).decode(),
+            "min_on": min_on, "min_off": min_off, "relays": manifest.get("relays", ""),
+            "beats": info["beats"], "sections": sections_for(song, info),
+            "energy": info["energy"], "duration": info["duration"],
+            "audio": f"/bundles/{quote(song)}/audio/full.wav",
+            "built": built, "edits": edits.list_edits(song, edits_dir)}
+
+    @app.post("/api/edit/{song}/check")
+    def check_edit(song: str, body: EditValuesBody):
+        manifest = edit_manifest(song)
+        values = decode_values(body.values, manifest, song_rows(song, manifest))
+        min_on, min_off = edits.relay_limits(manifest)
+        return {"problems": edits.problems(values, edits.relay_channels(manifest), min_on,
+                                           min_off, manifest.get("brightness_range", 255))}
+
+    @app.post("/api/edit/{song}/fix")
+    def fix_edit(song: str, body: EditValuesBody):
+        import base64
+        manifest = edit_manifest(song)
+        values = decode_values(body.values, manifest, song_rows(song, manifest))
+        min_on, min_off = edits.relay_limits(manifest)
+        fixed, changed = edits.fix(values, edits.relay_channels(manifest), min_on, min_off,
+                                   manifest.get("brightness_range", 255))
+        return {"values": base64.b64encode(fixed.astype(np.uint8).tobytes()).decode(),
+                "changed": changed}
+
+    @app.post("/api/edit/{song}/save")
+    def save_edit(song: str, body: EditSaveBody):
+        manifest = edit_manifest(song)
+        values = decode_values(body.values, manifest, song_rows(song, manifest))
+        try:
+            name = edits.check_name(body.name.strip(), taken_names(manifest))
+            meta = {"title": body.title.strip() or name, "description": body.description.strip(),
+                    "source": body.source}
+            try:
+                edits.save(song, name, values, meta, body.replace, edits_dir)
+            except edits.EditError as e:
+                raise HTTPException(409, str(e))
+            feats = song_analysis(song).get("features")
+            edits.add_to_bundle(os.path.join(out_dir, song), song, name, values, meta, feats)
+        except (edits.EditError, ValueError) as e:
+            raise HTTPException(422, str(e))
+        return {"name": name, "saved": os.path.join(edits_dir, song, name + ".csv"),
+                "edits": edits.list_edits(song, edits_dir)}
 
     # -- ratings ----------------------------------------------------------
     @app.post("/api/rate")

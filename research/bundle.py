@@ -31,7 +31,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lspcompose import audio as audio_mod  # noqa: E402
-from lspcompose import baseline, csvio, metrics, preview, spectrum, stems, strategies  # noqa: E402
+from lspcompose import baseline, bundlefiles, edits, metrics, spectrum, stems, strategies  # noqa: E402
 from lspcompose.preview import spans_by_channel  # noqa: E402
 from lspcompose.timing import frames_per_row, row_count, row_period  # noqa: E402
 from lspcompose import layout as layout_mod  # noqa: E402
@@ -93,6 +93,8 @@ def build_parser():
                         "sweeps (default 1..N)")
     p.add_argument("--no-stems", action="store_true",
                    help="skip Demucs instrument separation (the 'stems' variant)")
+    p.add_argument("--edits-dir", default=edits.EDITS_DIR,
+                   help="hand edits (lab Edit tab) to add back to each rebuilt bundle")
     p.add_argument("--out-dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
     return p
 
@@ -132,12 +134,6 @@ def write_wav(path, pcm, sample_rate, fade_s=0.01):
         w.setsampwidth(2)
         w.setframerate(sample_rate)
         w.writeframes(pcm.astype("<i2").tobytes())
-
-
-def link(target_rel, link_path):
-    if os.path.lexists(link_path):
-        os.remove(link_path)
-    os.symlink(target_rel, link_path)
 
 
 def bundle_one(song, args):
@@ -221,11 +217,7 @@ def bundle_one(song, args):
             continue
         levels = v.build(ctx)
         parts = {"full": levels, "clip": levels[k:k + clip_rows]}
-        for part, lv in parts.items():
-            d = os.path.join(out, part, v.name)
-            os.makedirs(d)
-            link(os.path.join("..", "..", "audio", f"{part}.wav"), os.path.join(d, f"{part}.wav"))
-            csvio.write_csv(lv, os.path.join(d, f"{part}.csv"), args.brightness_range)
+        bundlefiles.write_variant_files(out, v.name, parts, args.brightness_range)
         m = metrics.summarize(levels, sr, feats.beat_times, feats.energy_times, feats.energy_db,
                               args.timing_ms, args.min_on, args.min_off)
         m.update(ctx.extra.get(v.name, {}))
@@ -247,13 +239,13 @@ def bundle_one(song, args):
     with open(os.path.join(out, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2, default=float)
 
-    preview.write_bundle_preview(
-        os.path.join(out, "preview.html"), stem,
-        f"{len(summary)} variants · {args.channels} channels · {feats.tempo:.0f} BPM · "
-        f"clip {manifest['clip_start_s']:.0f}-{manifest['clip_start_s'] + manifest['clip_seconds']:.0f} s"
-        " · light_delay not applied",
-        {"clip": "audio/clip.wav", "full": "audio/full.wav"},
-        [c in layout.dead for c in range(args.channels)], summary)
+    bundlefiles.write_preview_page(out, stem, manifest, summary, tempo=feats.tempo)
+
+    # Hand edits from the lab's Edit tab survive the rebuild
+    for warning in edits.readd(out, stem, args.edits_dir, feats):
+        print(f"  ! {warning}")
+    if edits.list_edits(stem, args.edits_dir):
+        manifest = bundlefiles.read_manifest(out)
     return out, manifest
 
 

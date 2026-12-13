@@ -33,6 +33,7 @@
   iframe { width:100%; height:640px; border:1px solid var(--line); border-radius:8px; background:#0b1020; }
   .tag { font-size:11px; border:1px solid var(--line); border-radius:10px; padding:0 6px; color:var(--muted); }
   #toast { position:fixed; bottom:16px; right:16px; max-width:480px; padding:10px 14px; border-radius:8px; background:#22304f; border:1px solid #3b4f8f; display:none; }
+  .lamp { display:inline-block; min-width:22px; text-align:center; border-radius:4px; font-size:11px; padding:1px 3px; }
   #toast.bad { background:#4a1f26; border-color:#8a3340; }
 </style></head><body>
 <header>
@@ -41,6 +42,7 @@
     <button data-tab="build" class="sel">1 · Build</button>
     <button data-tab="compare">2 · Compare &amp; rate</button>
     <button data-tab="matrix">Matrix</button>
+    <button data-tab="edit">Edit</button>
     <button data-tab="patterns">Patterns</button>
     <button data-tab="mixes">Mixes</button>
     <button data-tab="pi">Pi</button>
@@ -164,6 +166,45 @@
   </div>
 </section>
 
+<section id="tab-edit">
+  <div class="panel">
+    <h2>Edit a sequence by hand</h2>
+    <p class="muted">Start from a built variant, one of your edits or a blank sheet, paint it, and save it as a new
+      variant. It then shows up in Compare and can be sent to the Pi like any other. Edits are saved in
+      <code>research/edits/</code> (git doesn't back them up) and are added back when the song is rebuilt.</p>
+    <div class="row">Song <select id="edsong"></select> Start from <select id="edsource"></select>
+      <button class="primary" id="edload">Load</button> <span class="muted" id="edstate"></span></div>
+    <div class="row">
+      <button id="edtool-paint" class="sel" title="P">Paint</button><button id="edtool-erase" title="E">Erase</button>
+      <button id="edtool-select" title="S">Select</button>
+      Level <input id="edlevel" type="range" min="1" max="255" value="255" style="width:110px"
+        title="for dimmable channels (◐); relay channels (○) are always full on"> <span id="edlevelv">255</span>
+      Snap <select id="edsnap"><option value="beat">beat</option><option value="half">1/2 beat</option>
+        <option value="quarter" selected>1/4 beat</option><option value="row">row</option></select>
+      <button id="edundo" title="⌘Z">Undo</button><button id="edredo" title="⇧⌘Z">Redo</button>
+      <button id="edzoomout">−</button><button id="edzoomin">+</button>
+    </div>
+    <div id="edwrap" style="position:relative;width:100%;height:120px;border:1px solid var(--line);border-radius:6px;overflow:hidden">
+      <canvas id="edbase" style="position:absolute;left:0;top:0"></canvas>
+      <canvas id="edover" style="position:absolute;left:0;top:0;cursor:crosshair"></canvas>
+    </div>
+    <input id="edscroll" type="range" min="0" max="1000" value="0" style="width:100%">
+    <div class="row"><audio id="edaudio" controls preload="auto"></audio>
+      <label class="chk"><input type="checkbox" id="edloop"> Loop the selection</label>
+      <span id="edlamps" class="row" style="margin:0"></span></div>
+    <div class="muted" style="font-size:12px">Click or drag to paint a cell of the snap grid. Select, then ⌘C / ⌘X / ⌘V
+      (pastes at the playhead), Delete, arrow keys or drag to move. Space plays. Scroll to move along the song,
+      ⌘-scroll to zoom, click the top band to move the playhead.</div>
+  </div>
+  <div class="panel">
+    <div class="row"><span id="edproblems" class="muted"></span>
+      <button id="edfix" title="Lengthens short flashes and closes short gaps on the relay channels">Fix relay limits</button></div>
+    <div class="row">Save as <input id="edname" size="22" placeholder="name, e.g. my_chorus">
+      Title <input id="edtitle" size="30" placeholder="(optional)">
+      <button class="primary" id="edsave">Save as a new variant</button> <span class="bad" id="edsaved"></span></div>
+  </div>
+</section>
+
 <section id="tab-patterns">
   <div class="panel">
     <h2>Patterns</h2>
@@ -241,6 +282,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'compare') loadPreview();
   if (b.dataset.tab === 'matrix') MatrixView.open();
+  if (b.dataset.tab === 'edit') EditView.open();
 });
 
 // ---- build ----------------------------------------------------------------
@@ -518,4 +560,6 @@ refresh().catch(e => toast(e.message, true));
 </script>
 <script src="/static/ledview.js"></script>
 <script src="/static/matrixview.js"></script>
+<script src="/static/editcore.js"></script>
+<script src="/static/editview.js"></script>
 </body></html>

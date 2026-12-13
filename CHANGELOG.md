@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each (default 10), instead of following the relays. Other LED/Nanoleaf outputs keep their
   `prepostshow_leds` behaviour, and the grid goes dark when the pre/postshow ends. Off by
   default (blank `idle_screens`).
+- **Pattern lab: edit a sequence by hand (research).** The new Edit tab shows a song's sequence
+  as a timeline (time across, channels down, with sections, beats and loudness) to paint, erase,
+  select, copy, paste and move, with undo, beat snapping, zoom, playback and looping. Dimmable
+  channels take a level. Relay-limit problems are marked as you go, and a Fix button repairs them
+  on request. Edits are saved as new variants in `research/edits/` and added to the song's bundle,
+  so Compare, ratings and push see them; rebuilds add them back.
 - **Matrix shows: your own animations on an LED grid, per song section.** A song can have
   `<sequences_dir>/<song>/matrix.json` (made in the pattern lab) with animations cued to its
   sections, stepping on the beat with an optional beat accent. Turn it on with
