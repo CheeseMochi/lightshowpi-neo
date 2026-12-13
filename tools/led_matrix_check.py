@@ -6,7 +6,7 @@ config's own pattern, then off. Uses the native led_matrix code, so it runs on
 the Mac or a Pi without BiblioPixel.
 
     LED_CONFIG=config/led_grid.cfg LED_IP=<receiver ip> \\
-        SYNCHRONIZED_LIGHTS_HOME=$(pwd) python tools/led_matrix_check.py
+        SYNCHRONIZED_LIGHTS_HOME=$(pwd) python tools/led_matrix_check.py [idle]
 
 LED_CONFIG (default ~/raspberrypi/server/led2.cfg) picks the config,
 LED_IP overrides its sacn_address, HOLD sets seconds per step (default 3),
@@ -14,47 +14,25 @@ CHANNELS the show channels (default 7).
 
 If the F is wrong, change matrix_start, matrix_direction, matrix_zigzag or
 matrix_skip_pixels in the LED config and run it again.
+
+``idle [--seconds 60]`` draws the idle screens the pre/postshow shows between
+songs instead: the config's idle_screens, or clock,countdown when blank.
+Ctrl-C stops it and turns the grid off. The pattern lab's real-grid panel does
+both of these, and mirrors its previews onto the grid.
 """
+import argparse
 import logging
 import os
 import sys
 import time
 from unittest.mock import Mock
 
-import numpy as np
-
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'py')]
 
-F = ("#####",
-     "#....",
-     "####.",
-     "#....",
-     "#....",
-     "#....")
+from matrix_check import corners, idle_show, letter_f, one_row, run_check  # noqa: E402,F401
 
-
-def corners(height, width):
-    """Red top left, green top right, blue bottom left, white bottom right."""
-    grid = np.zeros((height, width, 3), dtype=int)
-    grid[0, 0], grid[0, -1] = (255, 0, 0), (0, 255, 0)
-    grid[-1, 0], grid[-1, -1] = (0, 0, 255), (255, 255, 255)
-    return grid
-
-
-def letter_f(height, width):
-    """A white F in the top left, as big as fits (cut off on tiny grids)."""
-    grid = np.zeros((height, width, 3), dtype=int)
-    shape = np.array([[c == "#" for c in row] for row in F])
-    size = max(1, min(height // shape.shape[0], width // shape.shape[1]))
-    shape = shape.repeat(size, axis=0).repeat(size, axis=1)[:height, :width]
-    grid[:shape.shape[0], :shape.shape[1]][shape] = 255
-    return grid
-
-
-def one_row(height, width, row):
-    grid = np.zeros((height, width, 3), dtype=int)
-    grid[row] = 255
-    return grid
+#: Idle screen frames a second (the Pi's pre/postshow ticker runs at 10)
+IDLE_FPS = 10
 
 
 def load_led(path, channels, address=None):
@@ -78,32 +56,54 @@ def load_led(path, channels, address=None):
 
 
 def run(led, channels, hold, sleep=time.sleep):
-    size = (led.h, led.w)
-    led.skip = 0                                # every step must show
-    print('1) corners: red top left, green top right, blue bottom left, white bottom right')
-    led.draw_grid(corners(*size))
-    sleep(hold)
-    print('2) a white F, upright and not mirrored')
-    led.draw_grid(letter_f(*size))
-    sleep(hold)
-    print(f'3) each of the {led.h} rows on its own, from the top')
-    for row in range(led.h):
-        led.draw_grid(one_row(*size, row))
-        sleep(hold / 6)
-    print(f"4) {','.join(led.patterns)}: all {channels} channels growing")
-    for step in range(1, 21):
-        led.write_now(np.full(channels, step / 20))
-        sleep(hold / 6)
-    print('5) off')
-    led.all_leds_off()
+    """The wiring check (see matrix_check.run_check)."""
+    run_check(led, channels, hold, sleep=sleep)
 
 
-def main():
+def run_idle(led, seconds=None, wall=time.time, fps=IDLE_FPS, clock=time.monotonic,
+             sleep=time.sleep):
+    """Draw the idle screens through ``write_idle``, as the pre/postshow does.
+
+    ``seconds`` None runs until Ctrl-C. Frames follow the clock, not a count.
+    """
+    show = idle_show(led)
+    print(f"idle screens {','.join(s.name for s in show.screens)}, "
+          f"{show.dwell:g} s each{'' if seconds else ' (Ctrl-C to stop)'}")
+    start = clock()
+    period = 1.0 / fps
+    while True:
+        t = clock() - start
+        if seconds is not None and t >= seconds:
+            return
+        led.write_idle(wall())
+        sleep(max(0.0, period - (clock() - start - t)))
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest='mode')
+    sub.add_parser('check', help='corners, F, rows and the pattern (the default)')
+    idle = sub.add_parser('idle', help='the idle screens between songs')
+    idle.add_argument('--seconds', type=float, default=None, help='stop after this long')
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     channels = int(os.environ.get('CHANNELS', 7))
     led = load_led(os.environ.get('LED_CONFIG', '~/raspberrypi/server/led2.cfg'), channels,
                    os.environ.get('LED_IP'))
-    run(led, channels, float(os.environ.get('HOLD', 3)))
+    try:
+        if args.mode == 'idle':
+            run_idle(led, args.seconds)
+        else:
+            run(led, channels, float(os.environ.get('HOLD', 3)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        led.all_leds_off()
+        led.close()
 
 
 if __name__ == '__main__':
