@@ -104,6 +104,22 @@
       <div class="row" id="ledfiles"></div>
       <div id="ledwarn" class="bad"></div>
       <div id="ledviews"></div>
+      <div id="gridslot-compare">
+        <div class="panel" id="gridpanel" style="margin:8px 0">
+          <div class="row"><h2 style="margin:0">Real grid</h2>
+            <select id="gridfile" title="the grid's LED config (MATRIX, sACN)"></select>
+            <input id="gridip" size="18" placeholder="IP (blank = the config's)" spellcheck="false">
+            <span class="muted" id="gridstate"></span></div>
+          <div class="row"><button data-grid="off">Off</button>
+            <button data-grid="mirror">Mirror the preview</button>
+            <button data-grid="check">Wiring check</button>
+            <button data-grid="idle">Idle screens</button></div>
+          <div class="muted" style="font-size:12px">Drives the real lights over sACN from this Mac, with the
+            settings tried below (brightness, wiring). Mirror follows the player: play, pause and scrub. It sends
+            the grid's preview, so tick its config above (or pick it as the Matrix tab's Grid). Wiring
+            check: corners, an upright F, each row, the pattern. If the Pi's show also drives this grid, stop it first.</div>
+        </div>
+      </div>
       <h3>Try other settings (blank = what the file says; type <code>(blank)</code> to empty one)</h3>
       <div id="ledforms"></div>
       <div id="ledsnippetbox" style="display:none">
@@ -159,6 +175,7 @@
       <span class="muted" id="mxstale" style="display:none">settings changed: draw again</span></div>
     <div id="mxwarn" class="bad"></div>
     <canvas id="mxgridview" width="0" height="0"></canvas>
+    <div id="gridslot-matrix"></div>
     <div class="row"><button id="mxpush">Send to the Pi</button>
       <input id="mxassong" placeholder="Pi song name (if different)" size="28">
       <span class="muted">Replaces the song's matrix show on the Pi. It plays where the grid's LED config has
@@ -280,8 +297,8 @@ async function refresh() {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('sel', x === b));
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
-  if (b.dataset.tab === 'compare') loadPreview();
-  if (b.dataset.tab === 'matrix') MatrixView.open();
+  if (b.dataset.tab === 'compare') { loadPreview(); GridLink.place('compare'); }
+  if (b.dataset.tab === 'matrix') { MatrixView.open(); GridLink.place('matrix'); }
   if (b.dataset.tab === 'edit') EditView.open();
 });
 
@@ -560,6 +577,7 @@ refresh().catch(e => toast(e.message, true));
 </script>
 <script src="/static/ledview.js"></script>
 <script src="/static/matrixview.js"></script>
+<script src="/static/gridlink.js"></script>
 <script src="/static/editcore.js"></script>
 <script src="/static/editview.js"></script>
 </body></html>

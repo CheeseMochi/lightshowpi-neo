@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
+  Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
+  (pause and scrub included, with the tried brightness and wiring), run the wiring check, or
+  show the idle screens. Only one sender should drive the grid: stop the Pi's show first if it
+  does too.
+- **`tools/led_matrix_check.py idle`** draws the idle screens (clock, countdown) on the real
+  grid without a show. The check's test pictures moved to `py/matrix_check.py`, shared with the lab.
 - **Idle screens on an LED grid between songs.** While a preshow or postshow runs, a grid with
   `idle_screens = clock,countdown` in its LED config rotates through a clock (time, AM/PM, date)
   and a countdown to `idle_countdown_date` (default Christmas, `12-25`), `idle_dwell` seconds

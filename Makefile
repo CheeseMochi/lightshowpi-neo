@@ -107,7 +107,7 @@ lab-test: ## Run the composer and lab tests in the lab env
 	SYNCHRONIZED_LIGHTS_HOME=$(CURDIR) conda run -n $(CONDA_LAB_ENV) pytest -q -p no:cacheprovider \
 		tests/test_research_composer.py tests/test_research_bands.py tests/test_research_lab.py \
 		tests/test_research_ledsim.py tests/test_research_matrixshow.py \
-		tests/test_research_edits.py tests/test_research_editcore.py
+		tests/test_research_edits.py tests/test_research_editcore.py tests/test_research_grid.py
 
 test: ## Run the Python test suite locally (conda env lightshowpi-neo-dev; override CONDA_DEV_ENV=...)
 	SYNCHRONIZED_LIGHTS_HOME=$(CURDIR) conda run -n $(CONDA_DEV_ENV) pytest -q
