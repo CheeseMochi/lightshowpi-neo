@@ -11,19 +11,20 @@ drag a boundary or swap an animation, and Send to Pi as usual.
 
 ``research/storyboards/<song>.toml``::
 
-    song = "Dominick"              # the lab's song name (its bundle in research/out)
+    song = "MySong"                # the lab's song name (its bundle in research/out)
+    style = "day"                  # night (bright donkey on black) or day (dark on snow)
 
-    [scenes.jing]                  # a scene: one drawing from scenes.SCENES ...
-    draw = "jing_hee_haw"
+    [scenes.hoho]                  # a scene: one drawing from scenes.SCENES ...
+    draw = "bells_words"
     beats_per_frame = 0.5          # ... cue settings (step, beats_per_frame, fps,
-    words = ["HEE", "HAW"]         #     accent, fit, once) and the drawing's options
+    words = ["HO", "HO"]           #     accent, fit, once) and the drawing's options
 
     [blocks.chorus]                # scenes at beat offsets from where the block starts
-    cues = [[0, "jing"], [4, "kick"], [8, "jing"], [12, "flag"]]
+    cues = [[0, "hoho"], [4, "sleigh"], [8, "hoho"], [12, "joy"]]
 
     [[cue]]                        # the timeline
     beat = 12                      # a beat number from the song's analysis (0 = first beat)
-    block = "chorus"               # or: scene = "jing"; or: at = 6.85 (seconds)
+    block = "chorus"               # or: scene = "hoho"; or: at = 6.85 (seconds)
     note = "chorus 1"
 
 A cue starts a section that runs until the next cue. ``scene = "off"`` leaves
@@ -33,11 +34,12 @@ scenes. A scene with ``once = true`` plays its frames exactly once over each
 section it's in (its fps is worked out per section): use it for scrolling
 text and for things that cross the grid.
 
-    python -m lspcompose.storyboard build storyboards/Dominick.toml --sheet /tmp/d.png
-    python -m lspcompose.storyboard timing Dominick --plot /tmp/vocals.png
+    python -m lspcompose.storyboard timing MySong --plot /tmp/vocals.png
+    python -m lspcompose.storyboard build storyboards/MySong.toml --sheet /tmp/s.png
 
-Keep lyrics out of storyboards: the repo is public. ``research/lyrics/`` is
-gitignored for that.
+``research/storyboards/example.toml`` is a whole worked example. Your own
+storyboards in ``research/storyboards/`` are gitignored (they belong to your
+show, and git doesn't back them up), and so is ``research/lyrics/``.
 """
 
 import argparse
@@ -109,6 +111,8 @@ def check(board: dict) -> None:
     """Raise StoryboardError for anything that can't be built."""
     if not isinstance(board.get("song"), str) or not board["song"]:
         raise StoryboardError("the storyboard needs song = \"<the lab's song name>\"")
+    if "style" in board and board["style"] not in scenes.STYLES:
+        raise StoryboardError(f"style must be one of {', '.join(scenes.STYLES)}")
     scene_defs = board.get("scenes") or {}
     if not scene_defs:
         raise StoryboardError("the storyboard has no [scenes.<name>]")
@@ -264,7 +268,10 @@ def build(board: dict, beats: Sequence[float], duration: float, width: int, heig
     for name in used:
         spec = board["scenes"][name]
         cue, is_once, options = scene_cue(spec)
-        drawn = scenes.SCENES[spec["draw"]][0](width, height, **options)
+        fn = scenes.SCENES[spec["draw"]][0]
+        if board.get("style") and "style" in inspect.signature(fn).parameters:
+            options.setdefault("style", board["style"])
+        drawn = fn(width, height, **options)
         if not drawn:
             raise StoryboardError(f"scene {name!r} drew no frames")
         rel = f"{song}/{name}.gif"
@@ -514,6 +521,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     b.add_argument("--animations", default=ANIMATIONS_DIR)
     b.add_argument("--shows", default=SHOWS_DIR)
     b.add_argument("--sheet", help="also write a PNG contact sheet of the show here")
+    b.add_argument("--style", choices=sorted(scenes.STYLES),
+                   help="override the storyboard's style for this build")
     t = sub.add_parser("timing", parents=[common], help="beats, sections and sung phrases")
     t.add_argument("song")
     t.add_argument("--plot", help="write a PNG of the vocals with beat numbers here")
@@ -523,6 +532,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(timing_report(args.song, args.out_dir, args.music, args.plot))
             return 0
         board = load(args.storyboard)
+        if args.style:
+            board["style"] = args.style
         width, height = grid_size(args.size, args.config)
         beats, duration, _, _ = song_analysis(board["song"], args.out_dir, args.music)
         result = build(board, beats, duration, width, height, args.animations, args.shows)

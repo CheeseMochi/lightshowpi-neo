@@ -1,0 +1,128 @@
+# Example storyboard: a matrix show for a made-up song, to copy for your own.
+#
+#   cd research
+#   cp storyboards/example.toml storyboards/MySong.toml      # your copy is gitignored
+#   python -m lspcompose.storyboard timing MySong --plot /tmp/vocals.png
+#   python -m lspcompose.storyboard build storyboards/MySong.toml --sheet /tmp/mysong.png
+#
+# Set `song` to the song's name in the lab (its bundle in research/out), then
+# replace the beat numbers below with the ones `timing` shows for your song:
+# where each verse and chorus starts. Beat numbers follow the music even when
+# the tempo drifts, so prefer them to seconds. Everything else (which scene
+# plays, what it says, its colours) is yours to change. The drawings and
+# their options are listed in lspcompose/scenes.py.
+#
+# This made-up song: an 8-beat intro, then verse (32 beats: four lines of 8)
+# and chorus (16 beats: four lines of 4) twice, a 16-beat tag, and an ending.
+
+song = "MySong"
+style = "day"                    # day: dark donkey on white snow; night: bright donkey on black
+
+# --- scenes: one drawing each, with its options ----------------------------
+
+[scenes.walk]                    # the donkey trotting over the hills
+draw = "trot"
+
+[scenes.sleigh]                  # the donkey pulling Santa's sleigh across, once per section
+draw = "sleigh"
+
+[scenes.gifts]                   # presents dropping in, one a beat
+draw = "presents"
+beats_per_frame = 1.33           # its six frames spread over an 8-beat line
+
+[scenes.music]                   # notes bobbing along
+draw = "notes"
+colors = ["red", "white", "green"]
+
+[scenes.hoho]                    # bells swinging, then the words on the off-beats
+draw = "bells_words"
+words = ["HO", "HO"]
+colors = ["red", "green"]
+
+[scenes.joy]                     # a still word, pulsing on the beat
+draw = "text"
+text = "JOY"
+colors = ["gold", "red", "green"]
+pulse = 3
+
+[scenes.kick]                    # the donkey kicking on the beat
+draw = "kick"
+
+[scenes.stripes]                 # a waving flag of three bands
+draw = "flag"
+colors = ["red", "white", "green"]
+
+[scenes.spin]                    # a turning pinwheel
+draw = "pinwheel"
+colors = ["red", "white", "green"]
+
+[scenes.merry]                   # scrolls across once, as long as its section lasts
+draw = "scroll"
+text = "MERRY CHRISTMAS"
+colors = ["red", "green"]
+
+[scenes.ending]
+draw = "scroll"
+text = "HAPPY HOLIDAYS"
+colors = ["gold", "white"]
+flakes = true
+
+# --- blocks: scenes at beat offsets from where the block starts ------------
+
+[blocks.verse]
+cues = [[0, "walk"], [8, "gifts"], [16, "sleigh"], [24, "music"]]
+
+[blocks.chorus]
+cues = [[0, "hoho"], [4, "kick"], [8, "hoho"], [12, "joy"]]
+
+# --- the timeline: beat numbers from `timing` --------------------------------
+
+[[cue]]
+at = 0
+scene = "walk"
+note = "intro"
+
+[[cue]]
+beat = 8
+block = "verse"
+note = "verse 1"
+
+[[cue]]
+beat = 40
+block = "chorus"
+note = "chorus 1"
+
+[[cue]]
+beat = 56
+block = "verse"
+note = "verse 2"
+
+[[cue]]
+beat = 88
+block = "chorus"
+note = "chorus 2"
+
+[[cue]]                          # a tag after the last chorus
+beat = 104
+scene = "spin"
+note = "tag"
+
+[[cue]]
+beat = 112
+scene = "stripes"
+note = "tag"
+
+[[cue]]
+beat = 120
+scene = "merry"
+note = "outro"
+
+[[cue]]
+beat = 136
+scene = "ending"
+note = "ending"
+
+[[cue]]                          # hand the grid back to its normal pattern as the music ends
+beat = 152
+scene = "off"
+note = "after the song"

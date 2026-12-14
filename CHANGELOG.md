@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   <storyboard>` turns a TOML storyboard (scenes cued at beat numbers, with repeatable blocks
   for choruses and verses) into drawn GIFs and the Matrix tab's show file, ready to preview and
   send to the Pi. `timing <song>` lists the beats, sections and sung phrases (from the Demucs
-  vocals) to write one against. First show: `research/storyboards/Dominick.toml`.
+  vocals) to write one against. Night and day looks (`style`). A worked example is in
+  `research/storyboards/example.toml`; your own storyboards there are gitignored.
 - **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
   Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
   (pause and scrub included, with the tried brightness and wiring), run the wiring check, or

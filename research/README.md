@@ -162,8 +162,9 @@ font), so they're sharp at grid size. Building it writes the GIFs to
 
 ```bash
 cd research
-python -m lspcompose.storyboard timing Dominick --plot /tmp/vocals.png    # beats, sections, sung phrases
-python -m lspcompose.storyboard build storyboards/Dominick.toml --sheet /tmp/dominick.png
+cp storyboards/example.toml storyboards/MySong.toml                    # then set song = "MySong"
+python -m lspcompose.storyboard timing MySong --plot /tmp/vocals.png    # beats, sections, sung phrases
+python -m lspcompose.storyboard build storyboards/MySong.toml --sheet /tmp/mysong.png
 ```
 
 Then open the song in the Matrix tab: preview it, drag any boundary or swap an animation, and
@@ -171,8 +172,10 @@ Then open the song in the Matrix tab: preview it, drag any boundary or swap an a
 storyboard rather than in the tab if you'll rebuild. `build` reads the grid size from the lab's
 LED config (or `--size 28x18`, `--config <file>`), and the beats the same way the lab does. See
 the docstring at the top of `lspcompose/storyboard.py` for the file format and
-`storyboards/Dominick.toml` for a whole song. Keep lyrics out of storyboards (the repo is
-public); `research/lyrics/` is gitignored for notes.
+`storyboards/example.toml` for a whole song. `style = "day"` (dark donkey on white snow) or
+`"night"` (bright donkey on black) sets the look; `build --style` overrides it. Your own
+storyboards in `research/storyboards/` are gitignored like your shows, so **git doesn't back
+them up**; so is `research/lyrics/` for notes. Keep lyrics out of anything you commit.
 
 ### Editing a sequence by hand
 

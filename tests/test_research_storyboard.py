@@ -1,4 +1,5 @@
 """Storyboarded matrix shows: research/lspcompose/storyboard.py and scenes.py."""
+import inspect
 import os
 import sys
 
@@ -18,7 +19,7 @@ pytestmark = pytest.mark.unit
 
 BEATS = [round(0.5 + 0.5 * i, 3) for i in range(40)]     # 0.5 .. 20.0
 DURATION = 21.0
-DOMINICK = os.path.join(REPO, "research", "storyboards", "Dominick.toml")
+EXAMPLE = os.path.join(REPO, "research", "storyboards", "example.toml")
 
 
 def board(**extra):
@@ -100,9 +101,9 @@ def test_check_explains_mistakes(change, message):
         storyboard.check(board(**change))
 
 
-def test_dominick_storyboard_is_valid():
-    b = storyboard.load(DOMINICK)
-    assert b["song"] == "Dominick"
+def test_example_storyboard_is_valid():
+    b = storyboard.load(EXAMPLE)
+    assert b["song"] == "MySong" and b["style"] in scenes.STYLES
 
 
 # ---------------------------------------------------------------------------
@@ -194,20 +195,23 @@ def test_build_marks_off_sections_as_no_animation(tmp_path):
     assert cues[0]["start"] == 3.0
 
 
-def test_dominick_builds_within_the_pi_limits(tmp_path):
-    beats = [round(0.49 + 0.528 * i, 3) for i in range(275)]
-    result = storyboard.build(storyboard.load(DOMINICK), beats, 153.46, 28, 18,
-                              str(tmp_path), str(tmp_path / "shows"))
+def test_example_builds_within_the_pi_limits(tmp_path):
+    beats = [round(0.5 + 0.5 * i, 3) for i in range(330)]     # 120 BPM, about 2:45
+    board = storyboard.load(EXAMPLE)
+    result = storyboard.build(board, beats, 166.0, 28, 18, str(tmp_path), str(tmp_path / "shows"))
     assert result.warnings == []
     assert result.total_frames <= matrix_show.MAX_FRAMES
-    data = matrixshow.compile_show(result.doc, beats, 153.46, 28, 18, str(tmp_path))
+    data = matrixshow.compile_show(result.doc, beats, 166.0, 28, 18, str(tmp_path))
     assert len(matrixshow.to_bytes(data)) <= matrix_show.MAX_BYTES
     names = [s["name"] for s in result.doc["sections"]]
-    assert names.count("jing") == 9 and names[-2:] == ["natale", OFF]
+    assert names.count("hoho") == 4 and names[-2:] == ["ending", OFF]
     for name, count in result.frames.items():                 # GIFs keep every drawn frame
-        spec = storyboard.load(DOMINICK)["scenes"][name]
+        spec = board["scenes"][name]
         _, _, options = storyboard.scene_cue(spec)
-        drawn = scenes.SCENES[spec["draw"]][0](28, 18, **options)
+        draw = scenes.SCENES[spec["draw"]][0]
+        if "style" in inspect.signature(draw).parameters:       # as build does
+            options.setdefault("style", board["style"])
+        drawn = draw(28, 18, **options)
         assert count == len(drawn), name
 
 
@@ -254,3 +258,55 @@ def test_song_source_needs_a_bundle(tmp_path):
     (tmp_path / "Song" / "manifest.json").write_text('{"song": "Song.m4a"}')
     path, manifest = storyboard.song_source("Song", str(tmp_path), str(tmp_path / "music"))
     assert path.endswith(os.path.join("Song", "audio", "full.wav"))
+
+
+# ---------------------------------------------------------------------------
+# Styles and the donkey's place on the grid
+# ---------------------------------------------------------------------------
+
+def test_styles_set_the_background():
+    night = scenes.trot(28, 18, style="night")[0]
+    day = scenes.trot(28, 18, style="day")[0]
+    assert tuple(night[0, 0]) == (0, 0, 0)
+    assert tuple(day[0, 0]) == scenes.STYLES["day"]["sky"]
+    with pytest.raises(ValueError, match="unknown style"):
+        scenes.trot(28, 18, style="dusk")
+
+
+def test_road_is_one_row_of_snow_and_one_of_grass():
+    for style, st in scenes.STYLES.items():
+        f = scenes.hills(28, 18, style=style)
+        assert all(tuple(p) == st["road"] for p in f[16])
+        assert all(tuple(p) == st["grass"] for p in f[17])
+
+
+def test_donkey_stands_on_the_road_with_one_row_free_for_the_bob():
+    frames = scenes.trot(28, 18, flakes=False)
+    donkey_rgb = {tuple(v) for v in scenes.STYLES["night"]["donkey"].values()} - {(0, 0, 0)}
+
+    def rows_with_donkey(f):
+        return [y for y in range(18) if any(tuple(p) in donkey_rgb for p in f[y])]
+
+    still, bobbed = rows_with_donkey(frames[0]), rows_with_donkey(frames[1])
+    assert still[0] == 1 and still[-1] == 15          # row 0 free, hooves on the road
+    assert bobbed[0] == 0                             # the bob uses the free row
+
+
+def test_storyboard_style_reaches_the_drawings(tmp_path):
+    b = board(style="day")
+    result = storyboard.build(b, BEATS, DURATION, 28, 18, str(tmp_path), None)
+    walk = matrixshow.load_frames(os.path.join(str(tmp_path), "Test", "walk.gif"))[0]
+    assert walk.getpixel((0, 0)) == scenes.STYLES["day"]["sky"]
+    assert result.warnings == []
+    with pytest.raises(StoryboardError, match="style"):
+        storyboard.check(board(style="dusk"))
+
+
+def test_words_over_the_day_sky_get_a_dark_edge():
+    f = scenes.text(28, 18, text="ITALY", background="hills", style="day", pulse=1)[0]
+    sky = scenes.STYLES["day"]["sky"]
+    spr = scenes.text_sprite("ITALY")
+    x0, y0 = (28 - spr.shape[1]) // 2, (18 - spr.shape[0]) // 2 - 3
+    # every lit letter pixel next to the sky would vanish: the row above the letters is off
+    assert all(tuple(f[y0 - 1, x]) != sky for x in range(x0, x0 + spr.shape[1])
+               if spr[0, x - x0, 3])
