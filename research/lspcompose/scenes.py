@@ -46,42 +46,51 @@ def color(c) -> Tuple[int, int, int]:
 # Sprites: pixel art as strings, one character per pixel, '.' transparent
 # ---------------------------------------------------------------------------
 
-DONKEY_PALETTE = {"B": (125, 105, 90), "D": (55, 40, 30), "W": (215, 215, 215),
-                  "P": (230, 110, 140), "e": (0, 0, 0), "M": (55, 40, 30)}
+DONKEY_PALETTE = {"B": (150, 112, 80), "D": (70, 45, 25), "W": (225, 225, 225),
+                  "P": (240, 110, 150), "e": (0, 0, 0), "M": (70, 45, 25)}
 
-# Facing right. Legs are added per frame (see _donkey).
+# 20x15, facing right: long ears, white muzzle, dark mane, 2-pixel legs.
+# Legs are added per frame (see _donkey).
+DONKEY_W, DONKEY_H = 20, 15
 DONKEY_TOP = (
-    "...........B..B.",
-    "...........BP.BP",
-    "...........BBBB.",
-    "..........MBBeBB",
-    "..........MBBBWW",
-    "..........MBB.WW",
-    ".BBBBBBBBBBBB...",
-    "DBBBBBBBBBBB....",
-    "D.BBBBBBBBBB....",
-    "...BBBBBBBB.....",
+    "..............BB.BB.",
+    "..............BP.BP.",
+    "..............BP.BP.",
+    ".............MBBBBB.",
+    "............MBBBeBBB",
+    "...........MBBBBBWWW",
+    "..........MBBBBBWWWW",
+    ".........MBBBB..WWW.",
+    ".BBBBBBBBBBBBB......",
+    "DBBBBBBBBBBBBB......",
+    "DBBBBBBBBBBBBB......",
+    "..BBBBBBBBBBBB......",
 )
 LEGS = {
-    "stand": ("...B.B...B.B....",
-              "...D.D...D.D...."),
-    "stride": ("..B...B.B...B...",
-               ".D.....D....D..."),
+    "stand": ("..BB.BB....BB.BB....",
+              "..BB.BB....BB.BB....",
+              "..DD.DD....DD.DD...."),
+    "stride": ("..BB.BB....BB.BB....",
+               ".BB...BB..BB...BB...",
+               ".DD...DD..DD...DD..."),
 }
-# Rump up, head down, hind legs thrown back (the whole 12-row sprite)
+# Rump up, head down, hind legs thrown back (the whole sprite)
 DONKEY_KICK = (
-    "................",
-    "...........B..B.",
-    "D..........BP.BP",
-    "DB.........BBBB.",
-    ".BBB......MBBeBB",
-    "..BBBBBBBBMBBBWW",
-    "..BBBBBBBBBBB.WW",
-    "DBBBBBBBBBBB....",
-    "..BBBBBBBBBB....",
-    "......BBBB......",
-    ".........B.B....",
-    ".........D.D....",
+    "....................",
+    "....................",
+    "D...................",
+    "DBB...........BB.BB.",
+    ".BBBB.........BP.BP.",
+    "..BBBBBBB.....BP.BP.",
+    "...BBBBBBBBBMBBBBB..",
+    "...BBBBBBBBBMBBBeBBB",
+    "BB.BBBBBBBBBMBBBBWWW",
+    "DBBBBBBBBBBBBBB.WWWW",
+    "D...BBBBBBBBBB...WW.",
+    "...........BB.BB....",
+    "...........BB.BB....",
+    "...........BB.BB....",
+    "...........DD.DD....",
 )
 
 BELL = (
@@ -98,20 +107,26 @@ BELL = (
 BELL_PALETTE = {"R": (210, 20, 30), "Y": (255, 170, 0), "L": (255, 240, 160),
                 "D": (120, 60, 0)}
 
+# 16x15: Santa with a 6x7 head (hat, fur brim, eyes, beard) in a sleigh with a present
 SLEIGH = (
-    "....RRW.....",
-    "...WWWW.....",
-    "...SSSS.....",
-    "...WWWW.GGG.",
-    "R..RWWR.GYG.",
-    "RRRRRRRRRRRR",
-    ".RRRRRRRRRR.",
-    "..RRRRRRRR..",
-    "..Y......Y..",
-    "YYYYYYYYYYY.",
+    "....RRRRW.......",
+    "...RRRRRR.......",
+    "...WWWWWW.......",
+    "...SeSSeS.......",
+    "...WSSSSW.......",
+    "...WWWWWW.GGYGG.",
+    "....WWWW..YYYYY.",
+    "R..RRRRRR.GGYGG.",
+    "RRRRRRRRRRRRRRRR",
+    "YYYYYYYYYYYYYYYY",
+    "RRRRRRRRRRRRRRRR",
+    ".RRRRRRRRRRRRRR.",
+    "..RRRRRRRRRRRR..",
+    "...Y........Y...",
+    "YYYYYYYYYYYYYYYY",
 )
-SLEIGH_PALETTE = {"R": (210, 20, 30), "W": (220, 220, 220), "S": (230, 150, 110),
-                  "G": (0, 150, 50), "Y": (255, 170, 0)}
+SLEIGH_PALETTE = {"R": (210, 20, 30), "W": (230, 230, 230), "S": (235, 160, 120),
+                  "G": (0, 150, 50), "Y": (255, 170, 0), "e": (0, 0, 0)}
 
 HEART = (
     ".R.R.",
@@ -128,7 +143,6 @@ NOTE = (
     "NNN.",
 )
 DERBY = (
-    "..KKK..",
     "..KKK..",
     "..YYY..",
     "KKKKKKK",
@@ -184,6 +198,29 @@ def shear(spr: np.ndarray, k: float) -> np.ndarray:
     return out
 
 
+def outline(spr: np.ndarray, c=(0, 0, 0)) -> np.ndarray:
+    """``spr`` with a 1-pixel border of colour ``c`` (default off) round it, so it
+    stands apart from whatever is behind. One pixel bigger on every side."""
+    h, w = spr.shape[:2]
+    mask = np.zeros((h + 2, w + 2), dtype=bool)
+    mask[1:-1, 1:-1] = spr[..., 3] > 0
+    grown = mask.copy()
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            grown |= np.roll(np.roll(mask, dy, axis=0), dx, axis=1)
+    out = np.zeros((h + 2, w + 2, 4), dtype=spr.dtype)
+    out[grown, :3] = color(c)
+    out[grown, 3] = 1
+    inner = mask[1:-1, 1:-1]
+    out[1:-1, 1:-1][inner] = spr[inner]
+    return out
+
+
+def blit_outlined(frame: np.ndarray, spr: np.ndarray, x: int, y: int) -> np.ndarray:
+    """:func:`blit` with a dark border round the sprite."""
+    return blit(frame, outline(spr), x - 1, y - 1)
+
+
 def blank(width: int, height: int) -> np.ndarray:
     return np.zeros((height, width, 3), dtype=np.int32)
 
@@ -237,26 +274,27 @@ def text_sprite(text: str, colors=ITALIA) -> np.ndarray:
 # Backgrounds (periodic, so looping animations don't jump)
 # ---------------------------------------------------------------------------
 
-GROUND = 3   # rows of snowy road at the bottom; sprites stand on the row above it
+GROUND = 2   # rows of snowy road at the bottom; sprites stand on the row above it
+HILL_SNOW = (90, 100, 125)   # dimmer than the flakes, so sprites stand out against it
 
 
 def hills(width: int, height: int, shift: int = 0, top: int = None) -> np.ndarray:
     """Snow-capped green hills behind a flat snowy road (the bottom GROUND rows).
     The hills repeat every ``width`` columns, so ``shift`` can roll them past."""
     frame = blank(width, height)
-    top = height - 8 if top is None else top
+    top = height - 7 if top is None else top
     for x in range(width):
         u = 2 * math.pi * (x + shift) / width
         ridge = int(round(top + 1.6 * math.sin(u) + 1.0 * math.sin(2 * u + 1.3)))
         ridge = min(max(ridge, 0), height - 1)
-        frame[ridge:, x] = (0, 55, 15)
-        frame[ridge, x] = COLORS["snow"]
+        frame[ridge:, x] = (0, 45, 12)
+        frame[ridge, x] = HILL_SNOW
     frame[height - GROUND:] = (0, 90, 25)
     frame[height - GROUND] = COLORS["snow"]
     return frame
 
 
-def on_ground(height: int, sprite_height: int = 12) -> int:
+def on_ground(height: int, sprite_height: int = 15) -> int:
     """The y that stands a sprite on the road."""
     return height - GROUND - sprite_height
 
@@ -281,9 +319,9 @@ def snow(frame: np.ndarray, t: int, n: int, count: int = None, seed: int = 7) ->
 # ---------------------------------------------------------------------------
 
 def _donkey(legs: str = "stand") -> np.ndarray:
-    """The donkey, 16x12, facing right. ``legs``: stand, stride or kick."""
+    """The donkey, DONKEY_W x DONKEY_H, facing right. ``legs``: stand, stride or kick."""
     art = DONKEY_KICK if legs == "kick" else list(DONKEY_TOP) + list(LEGS[legs])
-    return sprite([r.ljust(16, ".") for r in art], DONKEY_PALETTE)
+    return sprite([r.ljust(DONKEY_W, ".") for r in art], DONKEY_PALETTE)
 
 
 def donkey(legs: str = "stand", facing: str = "right") -> np.ndarray:
@@ -295,6 +333,10 @@ def donkey(legs: str = "stand", facing: str = "right") -> np.ndarray:
 # Scenes
 # ---------------------------------------------------------------------------
 
+def _donkey_x(width: int) -> int:
+    return (width - DONKEY_W) // 2
+
+
 def trot(width, height, flakes=True):
     """The donkey trotting over snowy hills that roll past; loops every ``width`` frames."""
     n = width
@@ -305,7 +347,7 @@ def trot(width, height, flakes=True):
         if flakes:
             snow(f, t, n)
         bob = t % 2
-        blit(f, d[(t // 2) % 2], (width - 16) // 2, on_ground(height) - bob)
+        blit_outlined(f, d[(t // 2) % 2], _donkey_x(width), on_ground(height) - bob)
         frames.append(f)
     return finish(frames)
 
@@ -313,14 +355,15 @@ def trot(width, height, flakes=True):
 def kick(width, height):
     """The donkey kicking up its hind legs, one pose per frame (4 frames)."""
     frames = []
+    x, y = _donkey_x(width), on_ground(height)
     for pose in ("stand", "kick", "stand", "kick"):
         f = hills(width, height)
-        blit(f, donkey(pose), (width - 16) // 2, on_ground(height))
-        if pose == "kick":                   # a spark where the hooves land
-            for dx, dy in ((-1, -1), (-2, 1), (0, 1), (-1, 2)):
-                x, y = (width - 16) // 2 + dx, on_ground(height) + 7 + dy
-                if 0 <= x < width and 0 <= y < height:
-                    f[y, x] = COLORS["yellow"]
+        blit_outlined(f, donkey(pose), x, y)
+        if pose == "kick":                   # a spark where the hooves fly
+            for dx, dy in ((-1, 0), (-2, -1), (-2, 1), (-3, 0)):
+                sx, sy = x + dx, y + 9 + dy
+                if 0 <= sx < width and 0 <= sy < height:
+                    f[sy, sx] = COLORS["yellow"]
         frames.append(f)
     return finish(frames)
 
@@ -328,13 +371,13 @@ def kick(width, height):
 def dance(width, height):
     """The donkey hopping and turning round on the beat (4 frames)."""
     frames = []
-    for facing, up, legs in (("right", 0, "stand"), ("right", 2, "stride"),
-                             ("left", 0, "stand"), ("left", 2, "stride")):
+    for facing, up, legs in (("right", 0, "stand"), ("right", 1, "stride"),
+                             ("left", 0, "stand"), ("left", 1, "stride")):
         f = blank(width, height)
-        f[height - 2:] = (0, 70, 20)
+        f[height - GROUND:] = (0, 70, 20)
         for i, x in enumerate(range(1, width, 6)):      # stage lights in flag colours
             f[0, x:x + 3] = COLORS[ITALIA[(i + (facing == "left")) % 3]]
-        blit(f, donkey(legs, facing), (width - 16) // 2, height - 14 - up)
+        blit_outlined(f, donkey(legs, facing), _donkey_x(width), on_ground(height) - up)
         frames.append(f)
     return finish(frames)
 
@@ -343,14 +386,14 @@ def hearts(width, height):
     """The donkey standing still while hearts float up around him (8 frames)."""
     n = 8
     heart = sprite(HEART, {"R": COLORS["pink"]})
-    spots = [(1, 0), (width - 6, 3), (3, 5), (width - 8, 7)]
+    spots = [(0, 0), (width - 5, 3), (1, 5), (width - 6, 7)]
     frames = []
     for t in range(n):
         f = hills(width, height)
-        blit(f, donkey("stand"), (width - 16) // 2, on_ground(height))
+        blit_outlined(f, donkey("stand"), _donkey_x(width), on_ground(height))
         for i, (x, phase) in enumerate(spots):
             y = height - GROUND - 5 - ((t * 2 + phase * 2) % (height + 2))
-            blit(f, heart, x, y)
+            blit_outlined(f, heart, x, y)
         frames.append(f)
     return finish(frames)
 
@@ -358,21 +401,23 @@ def hearts(width, height):
 def derby(width, height):
     """The donkey wearing a derby hat, which hops on every beat (2 frames)."""
     hat = sprite(DERBY, DERBY_PALETTE)
-    x = (width - 16) // 2
+    x, y = _donkey_x(width), on_ground(height)
     frames = []
-    for up in (0, 2):
+    for up in (0, 1):
         f = hills(width, height)
-        blit(f, donkey("stand"), x, on_ground(height))
-        blit(f, hat, x + 10, on_ground(height) - 3 - up)
+        blit_outlined(f, donkey("stand"), x, y)
+        blit_outlined(f, hat, x + 12, y - up)
         frames.append(f)
     return finish(frames)
 
 
 def sleigh(width, height, flakes=True):
     """The donkey pulling Santa's sleigh right across the grid, once."""
-    sleigh_spr = sprite(SLEIGH, SLEIGH_PALETTE)
-    legs = [donkey("stand"), donkey("stride")]
-    team_w = 12 + 2 + 16
+    sleigh_spr = outline(sprite(SLEIGH, SLEIGH_PALETTE))
+    legs = [outline(donkey("stand")), outline(donkey("stride"))]
+    sw = len(SLEIGH[0])
+    gap = 2
+    team_w = sw + gap + DONKEY_W
     n = width + team_w
     frames = []
     for t in range(n):
@@ -380,11 +425,11 @@ def sleigh(width, height, flakes=True):
         if flakes:
             snow(f, t, n)
         x, y = t - team_w, on_ground(height)
-        blit(f, sleigh_spr, x, y + 2)
-        gold = np.zeros((1, 5, 4), dtype=np.int32)          # harness, behind the donkey
-        gold[..., :3], gold[..., 3] = COLORS["gold"], 1
-        blit(f, gold, x + 11, y + 8)
-        blit(f, legs[(t // 2) % 2], x + 14, y)
+        blit(f, sleigh_spr, x - 1, y - 1)
+        harness = np.zeros((1, gap + 4, 4), dtype=np.int32)   # behind the donkey
+        harness[..., :3], harness[..., 3] = COLORS["gold"], 1
+        blit(f, harness, x + sw, y + 9)
+        blit(f, legs[(t // 2) % 2], x + sw + gap - 1, y - 1)
         frames.append(f)
     return finish(frames)
 
