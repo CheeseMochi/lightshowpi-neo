@@ -165,3 +165,6 @@ research/animations/*
 
 # research/testbed.py writes this from overrides.cfg on every run
 config/testbed.cfg
+
+# Storyboards: song lyrics stay out of git (public repo)
+research/lyrics/
