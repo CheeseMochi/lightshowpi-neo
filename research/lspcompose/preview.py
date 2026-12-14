@@ -156,11 +156,19 @@ const D = __DATA__;
 const audio = document.getElementById('a');
 let mode = 'clip', current = 0;
 const lamps = document.getElementById('lamps');
-// lights: per channel {name, note} (the Pi's light name; its band, or always on/off)
-const light = i => (D.lights && D.lights[i]) || { name: '', note: D.dead[i] ? 'always off' : '' };
+// lights: per channel {name, note, relay, invert} (the Pi's light name; its band; the Pi's
+// relay overrides, applied after the pattern as Channel.set_action does: always "off"/"on",
+// then invert). The data never changes; LEDs show it as is.
+const light = i => (D.lights && D.lights[i]) || { name: '', note: '', relay: null, invert: false };
+const relayOn = (i, on) => {
+  const l = light(i);
+  if (l.relay === 'off') on = false; else if (l.relay === 'on') on = true;
+  return l.invert ? !on : on;
+};
 const bulbs = D.dead.map((dead, i) => {
   const el = document.createElement('div'); el.className = 'lamp';
-  const b = document.createElement('div'); b.className = 'bulb' + (dead ? ' dead' : '');
+  const b = document.createElement('div');
+  b.className = 'bulb' + (dead ? ' dead' : '');
   const name = document.createElement('div'); name.className = 'name';
   name.textContent = (i + 1) + (light(i).name ? ' · ' + light(i).name : '');
   const lab = document.createElement('div');
@@ -209,7 +217,7 @@ function isOn(spans, t) {
 }
 function frame() {
   const t = audio.currentTime, spans = D.variants[current].spans[mode];
-  spans.forEach((s, i) => bulbs[i].classList.toggle('on', isOn(s, t)));
+  spans.forEach((s, i) => bulbs[i].classList.toggle('on', relayOn(i, isOn(s, t))));
   document.getElementById('t').textContent = t.toFixed(1) + ' s';
   requestAnimationFrame(frame);
 }
@@ -225,7 +233,8 @@ def write_bundle_preview(path: str, title: str, subtitle: str, audio: Dict[str, 
     One page for a whole bundle. ``variants``: dicts with name, title,
     description, spans {"clip": [...], "full": [...]} and metrics {"full": {...}}.
     ``audio``: {"clip": relative path, "full": relative path}. ``lights``: per
-    channel {name, note} (the light's name; its FFT band, or always on/off).
+    channel {name, note, relay} (the light's name; its FFT band; the Pi's relay
+    override, "off"/"on"/None, which the page applies to that bulb as the Pi does).
     """
     def clean(m):
         return {k: (v if not isinstance(v, float) or np.isfinite(v) else None) for k, v in m.items()}

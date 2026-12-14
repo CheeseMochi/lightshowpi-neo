@@ -450,17 +450,22 @@ def band_levels(spec: Spectrum, bands, band_of: Sequence[Optional[int]], active:
                 beat_times, rows: int, sample_rate: int, channels: int, timing_ms: int = 25,
                 opts: Optional[BandOptions] = None, dark_frames: Optional[np.ndarray] = None,
                 note_times=None, note_pitch=None,
-                steps: Optional[Sequence[Sequence[int]]] = None) -> Tuple[np.ndarray, Overlay]:
+                steps: Optional[Sequence[Sequence[int]]] = None,
+                band_cols: Optional[Sequence[int]] = None) -> Tuple[np.ndarray, Overlay]:
     """
     The FFT look on the Pi's bands, calmer, plus the zoom/sweep overlay when
     asked. Returns ([rows, channels] 0/1, the overlay).
+
+    ``band_cols``: the columns that get their band's look (default ``active``),
+    e.g. every column with a band, always-off relays included, since LEDs on
+    them still show the data; the zoom/sweep overlay stays on ``active``.
 
     ``dark_frames`` (bool per spectrum frame) forces dark outside the overlay,
     after the relay pass (the drop cut).
     """
     opts = opts or BandOptions()
     out = np.zeros((rows, channels))
-    lights = band_lights(band_of, active, len(bands))
+    lights = band_lights(band_of, active if band_cols is None else band_cols, len(bands))
     if rows == 0 or not any(lights) or spec.times.size < 3:
         return out, Overlay(out.copy(), np.zeros(rows, dtype=bool), [], [])
 

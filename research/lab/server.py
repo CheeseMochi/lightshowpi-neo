@@ -319,13 +319,14 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
         relays = {c for g in L.groups if g.kind == "relays" for c in g.channels}
         lights = []
         for c in range(L.gpio_len):
-            if c in L.always_on:
-                note = "always on"
-            elif c in L.always_off:
-                note = "always off"
-            else:
-                b = band_of[c if c < base else L.mirror_source(c)]
-                note = f"band {b + 1} · {bands[b][0]:.0f}–{bands[b][1]:.0f} Hz"
+            b = band_of[c if c < base else L.mirror_source(c)]
+            note = f"band {b + 1} · {bands[b][0]:.0f}–{bands[b][1]:.0f} Hz"
+            if c in relays and c in L.always_off:
+                note += " · relay always off"
+            elif c in relays and c in L.always_on:
+                note += " · relay always on"
+            if c in relays and c in L.invert:
+                note += " · relay inverted"
             lights.append({"channel": c, "name": L.names.get(c, ""), "relay": c in relays,
                            "note": note})
         return {"lights": lights, "fft_summary": layout_mod.describe_fft(fft, base),
@@ -527,10 +528,6 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             raise HTTPException(404, str(e))
         except ValueError as e:                 # LedSimError, or a CSV that doesn't parse
             raise HTTPException(422, str(e))
-        if body.variant == "fft" and manifest.get("dead_1based"):
-            off = ", ".join(map(str, manifest["dead_1based"]))
-            warnings.append(f"the fft variant leaves always-off channels ({off}) dark; "
-                            "in an FFT show the LEDs still follow them")
         return Response(pack_renders(renders, warnings), media_type="application/octet-stream")
 
     # -- matrix shows -----------------------------------------------------
@@ -837,10 +834,10 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
             for c in g.get("channels", []):
                 group_of.setdefault(c, g)
         lights = manifest.get("lights") or []
-        on = {c - 1 for c in manifest.get("always_on_1based", [])}
         channels = [{"index": c, "group": group_of.get(c, {}).get("label", ""),
                      "kind": group_of.get(c, {}).get("kind", "relays"),
-                     "dimmable": c not in relays, "dead": c in dead, "always_on": c in on,
+                     "dimmable": c not in relays, "dead": c in dead,
+                     "relay": lights[c].get("relay") if c < len(lights) else None,
                      "name": lights[c]["name"] if c < len(lights) else "",
                      "note": lights[c]["note"] if c < len(lights) else ""}
                     for c in range(manifest["channels"])]

@@ -31,6 +31,8 @@ class FftSettings:
     frequencies: Optional[List[float]] = None  # custom_channel_frequencies (band edges, Hz)
     sd_low: float = 0.5
     sd_high: float = 0.75
+    attenuate_pct: float = 0.0
+    decay_factor: float = 0.0
 
     @classmethod
     def from_api(cls, data: dict) -> "FftSettings":
@@ -40,13 +42,15 @@ class FftSettings:
                    float(data.get("max_frequency") or d.max_frequency),
                    [int(x) for x in data.get("custom_channel_mapping") or []] or None,
                    [float(x) for x in data.get("custom_channel_frequencies") or []] or None,
-                   float(data.get("sd_low", d.sd_low)), float(data.get("sd_high", d.sd_high)))
+                   float(data.get("sd_low", d.sd_low)), float(data.get("sd_high", d.sd_high)),
+                   float(data.get("attenuate_pct") or 0.0), float(data.get("decay_factor") or 0.0))
 
     def to_dict(self) -> dict:
         return {"chunk_size": self.chunk_size, "min_frequency": self.min_frequency,
                 "max_frequency": self.max_frequency, "custom_channel_mapping": self.mapping,
                 "custom_channel_frequencies": self.frequencies, "sd_low": self.sd_low,
-                "sd_high": self.sd_high}
+                "sd_high": self.sd_high, "attenuate_pct": self.attenuate_pct,
+                "decay_factor": self.decay_factor}
 
 
 @dataclass
@@ -58,6 +62,7 @@ class PiLayout:
     always_off: List[int] = field(default_factory=list)       # 0-based columns the show keeps dark
     fft: Optional[FftSettings] = None        # None: a Pi too old to report them (or no Pi)
     always_on: List[int] = field(default_factory=list)        # 0-based columns the show keeps lit
+    invert: List[int] = field(default_factory=list)           # 0-based columns the show inverts
     names: Dict[int, str] = field(default_factory=dict)       # column -> light name (Pi relay names)
 
     @classmethod
@@ -79,7 +84,7 @@ class PiLayout:
         return {"gpio_len": self.gpio_len, "base_count": self.base_count,
                 "virtual_source": self.virtual_source, "always_off": self.always_off,
                 "fft": self.fft.to_dict() if self.fft else None,
-                "always_on": self.always_on,
+                "always_on": self.always_on, "invert": self.invert,
                 "names": {str(c): n for c, n in sorted(self.names.items())},
                 "groups": [{"label": g.label, "channels": g.channels, "kind": g.kind}
                            for g in self.groups]}
@@ -138,12 +143,14 @@ def from_api(data: dict) -> PiLayout:
     # [lightshow] always_off_channels, 0-based (Pis before this field don't report it)
     off = sorted({int(c) for c in data.get("always_off") or [] if 0 <= int(c) < gpio_len})
     on = sorted({int(c) for c in data.get("always_on") or [] if 0 <= int(c) < gpio_len})
+    inv = sorted({int(c) for c in data.get("invert") or [] if 0 <= int(c) < gpio_len})
     fft = FftSettings.from_api(data["fft"]) if data.get("fft") else None
     # relay names from the Pi's device registry (or a saved copy: "names")
     raw = data.get("channel_labels") or data.get("names") or {}
     names = {int(c): str(n) for c, n in raw.items()
              if str(c).lstrip("-").isdigit() and 0 <= int(c) < gpio_len and str(n).strip()}
-    return PiLayout(gpio_len, base, groups, source, off, fft, on, names)
+    return PiLayout(gpio_len, base, groups, source, always_off=off, fft=fft, always_on=on,
+                    invert=inv, names=names)
 
 
 # What the lab assumed before Pis reported their FFT settings (production in 2026)

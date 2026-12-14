@@ -218,19 +218,20 @@ class TestLayout:
         assert L.always_off == [1] and L.to_dict()["always_off"] == [1]   # 9: not a channel
         assert layout_mod.from_api({"gpio_len": 7}).always_off == []     # older Pi API
 
-    def test_builds_keep_always_off_dark_unless_told_otherwise(self):
+    def test_always_off_is_a_relay_override_not_a_dead_channel(self):
         import bundle
         L = layout_mod.from_api({"gpio_len": 7, "always_off": [1]})
-        assert bundle.dead_channels("", L) == [1]
+        assert bundle.dead_channels("", L) == []          # the data still covers channel 2
         assert bundle.dead_channels("3", L) == [2]
         assert bundle.dead_channels("none", L) == []
 
     def test_always_on_and_names_from_the_api(self):
-        L = layout_mod.from_api({"gpio_len": 7, "always_on": [5, 6, 12],
+        L = layout_mod.from_api({"gpio_len": 7, "always_on": [5, 6, 12], "invert": [3, 9],
                                  "channel_labels": {"0": "Sidewalk trees", "9": "x", "3": " "}})
-        assert L.always_on == [5, 6] and L.names == {0: "Sidewalk trees"}
+        assert L.always_on == [5, 6] and L.invert == [3] and L.names == {0: "Sidewalk trees"}
         again = layout_mod.from_api(L.to_dict() | {"physical": [0, 7]})      # a saved copy
-        assert again.always_on == [5, 6] and again.names == {0: "Sidewalk trees"}
+        assert again.always_on == [5, 6] and again.invert == [3]
+        assert again.names == {0: "Sidewalk trees"}
 
     def test_builds_leave_always_on_out_unless_told_otherwise(self):
         import bundle
@@ -242,11 +243,16 @@ class TestLayout:
     def test_light_labels(self):
         import bundle
         bands = [(20.0, 70.0), (70.0, 250.0)]
-        out = bundle.light_labels(4, {0: "Trees"}, [0, None, 1, None], bands, dead=[1],
-                                  always_on=[3])
-        assert out[0] == {"name": "Trees", "note": "band 1 · 20–70 Hz", "band": 0}
-        assert out[1]["note"] == "always off" and out[3]["note"] == "always on"
-        assert out[2]["band"] == 1 and out[3]["band"] is None
+        out = bundle.light_labels(5, {0: "Trees"}, [0, 1, 1, 0, None], bands, relays={0, 1, 2, 3},
+                                  always_off=[1, 4], always_on=[3], invert=[2, 4])
+        assert out[0] == {"name": "Trees", "note": "band 1 · 20–70 Hz", "band": 0, "relay": None,
+                          "invert": False}
+        # an always-off relay keeps its band (LEDs show it); only the relay is overridden
+        assert out[1] == {"name": "", "note": "band 2 · 70–250 Hz · relay always off",
+                          "band": 1, "relay": "off", "invert": False}
+        assert out[2]["invert"] and out[2]["note"].endswith("relay inverted")
+        assert out[3]["relay"] == "on" and out[3]["band"] == 0
+        assert out[4] == {"name": "", "note": "", "band": None, "relay": None, "invert": False}
 
     def test_simple(self):
         L = layout_mod.PiLayout.simple(7)

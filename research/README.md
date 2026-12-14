@@ -30,9 +30,12 @@ Or activate the env and run the lab directly:
 **The loop:**
 1. **Pi tab:** log in (`http://piserver-neo.local:8000`, your admin user), then **Fetch layout**.
    Builds then use the Pi's exact column count and light sources (GPIO relays, Nanoleaf, …),
-   its FFT settings (`custom_channel_mapping`, frequencies, chunk size) and its
-   `always_on`/`always_off_channels`. **Lights** lists each channel with the band it shows
-   (or always on/off); name the relays there (**Save names to the Pi**: they're the Pi's relay
+   its FFT settings (`custom_channel_mapping`, frequencies, chunk size, `SD_low`/`SD_high`,
+   `attenuate_pct`, `decay_factor`) and its `always_on`/`always_off`/`invert_channels`. Like
+   the Pi, the lab applies those to the relays after the pattern, never to the pattern: every
+   pattern composes every channel (the LEDs on an always-off channel still show it), and only
+   the preview's relay bulbs are forced off/on, then inverted. **Lights** lists each channel
+   with the band it shows and its relay overrides; name the relays there (**Save names to the Pi**: they're the Pi's relay
    device names, also on its Devices page) and builds, the preview and the Edit tab show them.
 2. **Build:** choose your music folder, pick songs, patterns and mixes, the relay preset and
    clip, then **Build**.
@@ -252,9 +255,8 @@ is the music coming back (`sweep_dark_beats`, 0; zoom still waits `zoom_dark_bea
 lights on short runs) and `"fill"` are the alternatives. Zoom still follows the loudest
 note's place in the zoomed range.
 Both give every light that is on in the show its own step, in `--order` if given (else
-channel order), and skip the Pi's `always_off_channels`: builds take them from the layout
-(`always_off` in `/api/layout`, so fetch the layout again after updating the Pi), and
-`--dead 2` or `--dead none` overrides. Virtual columns light with the channel they mirror.
+channel order), and skip only `--dead` channels: the Pi's always on/off and invert
+overrides act on the relays after the pattern, so no pattern sees them. Virtual columns light with the channel they mirror.
 Each light holds at least `zoom_hold_beats`. On Wizards in Winter, zoom covers the 92-97 s piano passage and run sweeps
 cover the 33 short runs between hits. The detector also finds runs in most other songs
 (Undermistletoe 35, Deck the Halls 16), so set `sweep_runs = false` where they look random.
@@ -309,9 +311,14 @@ open research/out/evilwezil_carol-of-the-bells/preview.html     # every variant 
 
 - `--channels` must equal the Pi's `gpio_len` (7 on `piserver-neo`). The test bed checks it and
   refuses a mismatched bundle.
-- `--dead 2` keeps channels dark (1-based, like `always_off_channels`). The patterns then skip them.
-- `--always-on 7` (default: the layout's `always_on`) leaves channels out of the patterns and
-  lights them in every variant, as the Pi does. `--always-on none` composes for them anyway.
+- `--dead 2` marks channels with no light at all (1-based): every variant leaves them empty.
+  The Pi's `always_off_channels` aren't dead; they only darken the relay at show time.
+- `--always-on 7` (default: the layout's `always_on`) draws those relays lit in the preview,
+  as the Pi does; the data is unchanged.
+- **FFT benchmark:** `python research/fft_bench.py <song> --sync <.song.sync from the Pi>`
+  recomputes the Pi's FFT cache in the lab and compares it, chunk by chunk (levels, mean,
+  std, brightness, relays on/off). Copy the `.sync` and the `.cfg` beside it from the Pi's
+  music folder; the settings come from that `.cfg`.
 - Lights that share a band in `custom_channel_mapping` always fire together in the hit
   patterns (hits are scheduled per band, then copied to the band's lights), as on the Pi.
   To give a song more separate lights, set overrides for that song rather than splitting bands.

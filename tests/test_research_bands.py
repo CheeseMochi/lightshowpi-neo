@@ -334,11 +334,25 @@ def test_mel_onset_patterns_light_through_the_channel_mapping():
     assert not np.array_equal(even[:, 1], even[:, 2])
 
 
-def test_mel_onset_patterns_skip_dark_lights_in_a_shared_band():
+def test_mel_onset_patterns_skip_dead_lights():
     from lspcompose.variants import BY_NAME
-    ctx = _mel_ctx(dead=[1])                    # always_off: the letters (band 2's other light)
+    ctx = _mel_ctx(dead=[1])                    # --dead: no light, no band
     levels = BY_NAME["onset_dynamic"].build(ctx)
     assert levels[:, 1].sum() == 0 and levels[:, 2].any()
+
+
+@pytest.mark.parametrize("pattern", ["onset_bands", "onset_dynamic", "onset_pi", "bands_calm"])
+def test_always_off_relays_keep_their_bands_data(pattern):
+    """The Pi's always_off acts on the relay after the pattern, at show time; the CSV (and
+    the LEDs on that channel) carry its band, so it matches the light sharing the band."""
+    from lspcompose.variants import BY_NAME
+    ctx = _mel_ctx()                            # overrides never reach the pattern's layout
+    if pattern in ("onset_pi", "bands_calm"):
+        ctx.spectrum = spectrum.compute(song(descending_scale(4)), SR)
+        ctx.rows = timing.row_count(int(ctx.spectrum.times[-1] * SR), SR)
+        ctx.fft_levels = np.zeros((ctx.rows, 7))
+    levels = BY_NAME[pattern].build(ctx)
+    assert np.array_equal(levels[:, 1], levels[:, 2]) and levels[:, 2].any()
 
 
 def test_bridge_fills_short_gaps_only():
