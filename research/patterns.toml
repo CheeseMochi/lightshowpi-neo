@@ -40,7 +40,7 @@
 # breaks between hits) walks across the lights: a light up when the note rises, down when
 # it falls, carrying on from the last run if it ended within a beat (sweep_style = "fill":
 # lights stay on behind it; "pitch": each note's place in the run's range). Both cross only the lights that are on in the show (the
-# layout's always_off_channels stay dark), in --order if given. Neither is cut dark as a
+# --dead channels are skipped; the Pi's always on/off and invert overrides apply after the pattern), in --order if given. Neither is cut dark as a
 # drop, but one that starts in a drop waits zoom_dark_beats first. flash_starts: the first
 # hit after a drop flashes every light.
 #

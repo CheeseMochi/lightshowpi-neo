@@ -46,14 +46,13 @@ def parse_channels(text):
     return [int(p) - 1 for p in (text or "").split(",") if p.strip() and int(p) > 0]
 
 
-def dead_channels(text, pi_layout):
-    """--dead: '2,5' (1-based) or 'none'; empty follows the layout's always_off (0-based out)."""
+def dead_channels(text, pi_layout=None):
+    """--dead: '2,5' (1-based) -> 0-based; '' or 'none' -> none. The Pi's
+    always_off_channels aren't dead: they're a relay override at show time."""
     text = (text or "").strip()
-    if text.lower() == "none":
+    if not text or text.lower() == "none":
         return []
-    if text:
-        return parse_channels(text)
-    return list(pi_layout.always_off)       # the Pi's always_off_channels
+    return parse_channels(text)
 
 
 def always_on_channels(text, pi_layout):
@@ -66,22 +65,37 @@ def always_on_channels(text, pi_layout):
     return list(pi_layout.always_on)        # the Pi's always_on_channels
 
 
-def light_labels(channels, names, band_of, bands, dead, always_on):
-    """Per column, for the preview and Edit tab: the light's name and what it shows."""
+def light_labels(channels, names, band_of, bands, relays, always_off, always_on, invert=()):
+    """
+    Per column, for the preview and Edit tab: the light's name, its FFT band
+    and the relay overrides the Pi applies after the pattern, at show time
+    (``relay``: "off", "on" or None; ``invert``: bool). Only physical relays
+    have them; LEDs show the data regardless, and the data never changes.
+    """
     out = []
     for c in range(channels):
-        if c in always_on:
-            note = "always on"
-        elif c in dead:
-            note = "always off"
-        elif band_of[c] is not None:
+        parts = []
+        if band_of[c] is not None:
             lo, hi = bands[band_of[c]]
-            note = f"band {band_of[c] + 1} · {lo:.0f}–{hi:.0f} Hz"
-        else:
-            note = ""
-        out.append({"name": names.get(c, ""), "note": note,
-                    "band": None if c in always_on or c in dead else band_of[c]})
+            parts.append(f"band {band_of[c] + 1} · {lo:.0f}–{hi:.0f} Hz")
+        relay = None
+        if c in relays and c in always_off:
+            relay = "off"
+        elif c in relays and c in always_on:
+            relay = "on"
+        inv = c in relays and c in invert
+        if relay:
+            parts.append(f"relay always {relay}")
+        if inv:
+            parts.append("relay inverted")
+        out.append({"name": names.get(c, ""), "note": " · ".join(parts),
+                    "band": band_of[c], "relay": relay, "invert": inv})
     return out
+
+
+def relay_channels(pi_layout):
+    """Columns with a physical relay: the only ones the Pi's overrides act on."""
+    return {c for g in pi_layout.groups if g.kind == "relays" for c in g.channels}
 
 
 def build_parser():
@@ -93,11 +107,12 @@ def build_parser():
                    help="the Pi's /api/layout saved as JSON (sets the columns, virtual channels "
                         "and per-output groups; `python -m research.lab pi layout` saves it)")
     p.add_argument("--dead", default="",
-                   help="1-based channels kept dark, e.g. 2 (default: the --layout's always_off, "
-                        "i.e. the Pi's always_off_channels; 'none' for none)")
+                   help="1-based channels with no light at all, left empty in every variant, "
+                        "e.g. 2 (default none). The Pi's always_off_channels are not dead: "
+                        "they come from --layout and only darken the relay in the preview")
     p.add_argument("--always-on", default="",
-                   help="1-based channels the Pi keeps lit, left out of the patterns and lit in "
-                        "every variant (default: the --layout's always_on; 'none' for none)")
+                   help="1-based relays the Pi keeps lit, shown lit in the preview (default: the "
+                        "--layout's always_on; 'none' for none). The data is unchanged")
     p.add_argument("--variants", "--patterns", dest="variants", default="all",
                    help="comma-separated pattern and mix names (default all), built-in: "
                         + ", ".join(v.name for v in VARIANTS))
@@ -182,13 +197,16 @@ def bundle_one(song, args):
     feats = audio_mod.analyze_cached(song, audio, os.path.join(args.out_dir, ".cache"), args.tempo_scale)
 
     pi_layout = args.pi_layout
-    dead = dead_channels(args.dead, pi_layout)
-    lit = [c for c in always_on_channels(args.always_on, pi_layout) if c not in dead]
-    if any(d >= args.channels for d in dead + lit):
+    dead = dead_channels(args.dead)
+    relay_off = list(pi_layout.always_off)
+    relay_on = always_on_channels(args.always_on, pi_layout)
+    if any(d >= args.channels for d in dead + relay_on):
         raise SystemExit(f"--dead {args.dead} / --always-on {args.always_on} is outside "
                          f"--channels {args.channels}")
-    # The patterns leave always-on lights out (the Pi overrides them), then light them
-    layout = strategies.Layout(args.channels, sorted(dead + lit))
+    # always_off/always_on/invert are relay overrides the Pi applies after the pattern,
+    # at show time: no pattern sees them (the data covers every channel, as the Pi's
+    # .sync does, and LEDs on those channels show it). Only the preview applies them.
+    layout = strategies.Layout(args.channels, sorted(dead))
     rows = row_count(audio.frames, sr, args.timing_ms)
     n = frames_per_row(sr, args.timing_ms)
 
@@ -201,13 +219,12 @@ def bundle_one(song, args):
     mapping = fft.mapping
     fft_chunks, _ = baseline.fft_levels(song, base, fft.chunk_size, mapping, fft.min_frequency,
                                         fft.max_frequency, fft.sd_low, fft.sd_high,
-                                        fft.frequencies)
+                                        fft.frequencies, fft.attenuate_pct, fft.decay_factor)
     if base < args.channels:
         fft_chunks = np.hstack([fft_chunks] + [fft_chunks[:, [pi_layout.mirror_source(c)]]
                                                for c in range(base, args.channels)])
     fft_grid = baseline.levels_on_csv_grid(fft_chunks, sr, fft.chunk_size, rows, args.timing_ms,
-                                           layout.dead)
-    fft_grid[:, lit] = 1.0
+                                           dead)
     stem_feats = None
     if not args.no_stems and stems.available():
         print(f"  separating instruments with Demucs ({stems.MODEL}, cached after the first run)...",
@@ -220,11 +237,11 @@ def bundle_one(song, args):
     spec = spectrum.compute_cached(song, audio.samples, sr, os.path.join(args.out_dir, ".cache"))
     bands, base_band = spectrum.pi_bands(base, mapping, fft.min_frequency, fft.max_frequency,
                                          fft.frequencies)
-    band_of = [None if c in layout.dead else
+    band_of = [None if c in dead else
                base_band[c if c < base else pi_layout.mirror_source(c)]
                for c in range(args.channels)]
     # Sweep steps: each base light (in --order, else channel order) with the virtual
-    # columns that mirror it; always-off lights drop out in the patterns
+    # columns that mirror it
     order = parse_channels(args.order) or None
     steps = [[c] + [v for v in pi_layout.virtual if pi_layout.mirror_source(v) == c]
              for c in (order or range(base)) if c < base]
@@ -259,9 +276,6 @@ def bundle_one(song, args):
         if v.name in skipped:
             continue
         levels = v.build(ctx)
-        if lit:
-            levels = np.array(levels, dtype=float)
-            levels[:, lit] = 1.0
         parts = {"full": levels, "clip": levels[k:k + clip_rows]}
         bundlefiles.write_variant_files(out, v.name, parts, args.brightness_range)
         m = metrics.summarize(levels, sr, feats.beat_times, feats.energy_times, feats.energy_db,
@@ -274,8 +288,12 @@ def bundle_one(song, args):
     manifest = {
         "version": MANIFEST_VERSION, "song": os.path.basename(song), "sample_rate": sr,
         "channels": args.channels, "dead_1based": [d + 1 for d in dead],
-        "always_on_1based": [c + 1 for c in lit],
-        "lights": light_labels(args.channels, pi_layout.names, band_of, bands, dead, lit),
+        # the Pi's relay overrides: show time only, the data is unchanged
+        "relay_off_1based": [c + 1 for c in relay_off],
+        "always_on_1based": [c + 1 for c in relay_on],
+        "invert_1based": [c + 1 for c in pi_layout.invert],
+        "lights": light_labels(args.channels, pi_layout.names, band_of, bands,
+                               relay_channels(pi_layout), relay_off, relay_on, pi_layout.invert),
         "timing_ms": args.timing_ms, "brightness_range": args.brightness_range,
         "clip_start_s": round(k * n / sr, 3), "clip_seconds": round(clip_rows * n / sr, 3),
         "relays": args.relays, "min_on_s": args.min_on, "min_off_s": args.min_off,

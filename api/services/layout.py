@@ -65,6 +65,11 @@ def always_on(config, gpio_len: int) -> List[int]:
     return _channel_list(config, "always_on_channels", gpio_len)
 
 
+def inverted(config, gpio_len: int) -> List[int]:
+    """``[lightshow] invert_channels`` (1-based, -1 = none) as 0-based show channels."""
+    return _channel_list(config, "invert_channels", gpio_len)
+
+
 def _channel_list(config, option: str, gpio_len: int) -> List[int]:
     text = _clean(config.get("lightshow", option, fallback="-1"))
     out = []
@@ -84,18 +89,20 @@ def _numbers(text: str, kind=int) -> Optional[List]:
 def fft_settings(config, warnings: List[str]) -> dict:
     """
     The FFT show's audio settings, as configuration_manager reads them
-    (``[audio_processing]`` plus ``SD_low``/``SD_high`` from ``[lightshow]``), so
+    (``[audio_processing]`` plus ``SD_low``/``SD_high``/``attenuate_pct``/``decay_factor``
+    from ``[lightshow]``), so
     tools such as the pattern lab split the music into the same bands.
     ``custom_channel_mapping`` / ``custom_channel_frequencies`` are null when unset.
     """
     ap, ls = "audio_processing", "lightshow"
     out = {"chunk_size": 2048, "min_frequency": 20.0, "max_frequency": 15000.0,
            "custom_channel_mapping": None, "custom_channel_frequencies": None,
-           "sd_low": 0.5, "sd_high": 0.75}
+           "sd_low": 0.5, "sd_high": 0.75, "attenuate_pct": 0.0, "decay_factor": 0.0}
     for key, section, option, kind in (
             ("chunk_size", ap, "chunk_size", int), ("min_frequency", ap, "min_frequency", float),
             ("max_frequency", ap, "max_frequency", float), ("sd_low", ls, "SD_low", float),
-            ("sd_high", ls, "SD_high", float)):
+            ("sd_high", ls, "SD_high", float), ("attenuate_pct", ls, "attenuate_pct", float),
+            ("decay_factor", ls, "decay_factor", float)):
         text = _clean(config.get(section, option, fallback=""))
         if text:
             try:
@@ -121,8 +128,8 @@ def channel_layout(config_dir: str, labels: Optional[Dict[int, str]] = None) -> 
     Returns:
         dict: gpio_len, physical / led_extend / virtual ranges ([start, end)
         or None), virtual_sources, outputs [{name, type, channels}],
-        channel_labels, always_off / always_on (0-based channels the show
-        keeps dark / lit),
+        channel_labels, always_off / always_on / invert (0-based relay
+        overrides the show applies after the lights are computed),
         fft (the FFT show's audio settings, see fft_settings) and warnings
     """
     cm, leds, errors = configuration_manager.load_channel_config(
@@ -157,6 +164,7 @@ def channel_layout(config_dir: str, labels: Optional[Dict[int, str]] = None) -> 
                            if 0 <= k < hw.gpio_len},
         "always_off": always_off(cm.config, hw.gpio_len),
         "always_on": always_on(cm.config, hw.gpio_len),
+        "invert": inverted(cm.config, hw.gpio_len),
         "fft": fft_settings(cm.config, warnings),
         "warnings": warnings,
     })

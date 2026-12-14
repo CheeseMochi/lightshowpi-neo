@@ -258,9 +258,11 @@ class TestRoutes:
         assert 2.0 <= clip["times"][0] and clip["times"][-1] <= 4.0 < full["times"][-1]
         assert clip["rgb"].any()
 
-    def test_fft_variant_mentions_always_off_channels(self, lab):
+    def test_fft_variant_no_longer_warns_about_always_off_channels(self, lab):
+        """The data covers always-off channels now (an override on the relay at show time),
+        so the LEDs follow them as on the Pi: nothing to warn about."""
         r = lab().post("/api/led/render", json={"song": "Carol", "variant": "fft", "files": ["grid.cfg"]})
-        assert "always-off channels (2)" in unpack(r.content)["warnings"][0]
+        assert not any("always-off" in w for w in unpack(r.content)["warnings"])
 
     @pytest.mark.parametrize("change,status", [
         ({"song": "../Carol"}, 404), ({"variant": "../hits"}, 404), ({"files": []}, 422),

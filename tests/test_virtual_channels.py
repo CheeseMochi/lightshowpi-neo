@@ -535,14 +535,19 @@ class TestLayoutEndpoint:
         assert r.json() == {"gpio_len": 7, "physical": [0, 7], "led_extend": None,
                             "virtual": None, "virtual_sources": [], "outputs": [],
                             "channel_labels": {}, "always_off": [], "always_on": [],
-                            "warnings": [], "fft": {"chunk_size": 4096, "min_frequency": 20.0,
+                            "invert": [], "warnings": [], "fft": {"chunk_size": 4096, "min_frequency": 20.0,
                                     "max_frequency": 15000.0, "custom_channel_mapping": None,
                                     "custom_channel_frequencies": None,
-                                    "sd_low": 0.5, "sd_high": 0.75}}
+                                    "sd_low": 0.5, "sd_high": 0.75,
+                                    "attenuate_pct": 0.0, "decay_factor": 0.0}}
 
     def test_always_on_channels_are_reported_zero_based(self, layout_client, config_dir):
         write_overrides(config_dir, "[lightshow]\nalways_on_channels = 6,7  # trees\n")
         assert layout_client.get("/api/layout").json()["always_on"] == [5, 6]
+
+    def test_invert_channels_are_reported_zero_based(self, layout_client, config_dir):
+        write_overrides(config_dir, "[lightshow]\ninvert_channels = 3\n")
+        assert layout_client.get("/api/layout").json()["invert"] == [2]
 
     def test_fft_settings_reach_the_api(self, layout_client, config_dir):
         write_overrides(config_dir, "[audio_processing]\n"

@@ -144,7 +144,7 @@ const EditView = (() => {
       // the light's name (else its group) and, under it, its FFT band or always on/off
       const info = d.channels[ch], y = top() + ch * ROW_H;
       ctx.font = '12px system-ui';
-      ctx.fillStyle = info.dead || info.always_on ? '#56607a' : '#e8ecf4';
+      ctx.fillStyle = info.dead ? '#56607a' : '#e8ecf4';
       ctx.fillText(`${ch + 1} ${info.dimmable ? '◐' : '○'} ${info.name || info.group || ''}`,
                    4, info.note ? y + 12 : y + 16, LABEL_W - 8);
       if (info.note) {

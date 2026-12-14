@@ -121,7 +121,8 @@ def compose_one(song: str, args) -> dict:
             print(f"  ! {warning}")
         fft_levels, _ = baseline.fft_levels(song, args.channels, fft.chunk_size, fft.mapping,
                                             fft.min_frequency, fft.max_frequency, fft.sd_low,
-                                            fft.sd_high, fft.frequencies)
+                                            fft.sd_high, fft.frequencies, fft.attenuate_pct,
+                                            fft.decay_factor)
         fft_on = baseline.on_csv_grid(fft_levels, audio.sample_rate, fft.chunk_size, rows,
                                       args.timing_ms, layout.dead)
         fft_stats = metrics.summarize(fft_on, audio.sample_rate, beats, energy_t, energy_db,

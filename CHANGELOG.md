@@ -13,9 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `custom_channel_frequencies`, chunk size, `SD_low`/`SD_high`) and `always_on` channels.
   The lab takes them from the saved layout instead of assuming `1,2,2,3,4,5,4` and chunk
   2048; `--fft-mapping`/`--fft-chunk` still override them, and a layout from an older Pi
-  falls back with a warning. Always-on channels are left out of the patterns and lit in every
-  variant (`--always-on`). The Pi tab's new Lights panel lists each channel's band (or always
-  on/off) and names the relays on the Pi; the preview and the Edit tab show the names and bands.
+  falls back with a warning. The Pi tab's new Lights panel lists each channel's band and relay
+  override and names the relays on the Pi; the preview and the Edit tab show the names and bands.
+- **Pattern lab: FFT benchmark (research).** `research/fft_bench.py` recomputes a song's FFT
+  cache in the lab and compares it with the `.sync` the Pi wrote (levels, mean, std,
+  brightness, relays on/off). A test builds the reference with the show's own decoder,
+  `fft.py`, `save_cache` and `update_lights`, and the lab must match it exactly.
 - **Pattern lab: matrix show storyboards (research).** `python -m lspcompose.storyboard build
   <storyboard>` turns a TOML storyboard (scenes cued at beat numbers, with repeatable blocks
   for choruses and verses) into drawn GIFs and the Matrix tab's show file, ready to preview and
@@ -507,6 +510,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (still available as `bands = "mel_even"`). All hit patterns, the `bands = "pi"` ones
   included, schedule hits per band and copy them to every light in that band, so lights that
   share a band always fire together.
+- **Pattern lab: always off/on and invert are relay overrides, as on the Pi (research).**
+  No pattern sees them any more: the lab no longer empties `always_off_channels`, fills
+  `always_on_channels` or skips them in chases and sweeps. The Pi applies them to the relays
+  after the pattern, at show time, while LEDs and Nanoleafs on those channels follow the data.
+  The `fft` variant and every pattern now carry every channel; the preview applies always
+  off/on, then invert (now in `/api/layout` as `invert`), to the relay bulbs only. The lab's FFT also now matches the show's
+  exactly: 2 input channels as `setup_audio` passes, the show's mean/std for silent channels,
+  and `attenuate_pct`/`decay_factor` (now in `/api/layout`). `--dead` only marks channels
+  with no light.
 - **Dependencies**: the web app moves from `react-router-dom` 6 to `react-router` 7.18.7
   (fixes GHSA-wrjc-x8rr-h8h6 and GHSA-337j-9hxr-rhxg; same routes, no behaviour change).
   The Worker tests move from the deprecated `@cloudflare/vitest-pool-workers` to

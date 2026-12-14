@@ -7,8 +7,10 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 ### ✨ Highlights
 
 - **The pattern lab splits the music like your show does**: it reads the Pi's own FFT settings
-  (your `custom_channel_mapping`: 5 bands on 7 lights), keeps always-on and always-off lights
-  as the Pi does, and lights that share a band fire together in the hit patterns. Name your
+  (your `custom_channel_mapping`), computes the FFT exactly as the show does (check a song with
+  `research/fft_bench.py` and its `.sync` from the Pi), applies always on/off and invert
+  only to the relays, after the pattern, like the Pi (LEDs on those channels still follow the music), and lights that
+  share a band fire together in the hit patterns. Name your
   lights in the lab's Pi tab (they're the Pi's relay names) and the preview and Edit tab show
   each light's name and band. Fetch the layout again after updating the Pi.
 - **Clock and Christmas countdown on the LED grid between songs**: set

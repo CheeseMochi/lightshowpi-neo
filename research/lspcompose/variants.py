@@ -166,7 +166,8 @@ def _b_onset(ctx, opts, name):
         flash = strategies.start_flashes(dark, f.mel_times, getattr(f, "onset_times", None),
                                          times, max(o.min_on, 0.5 * bp))
         levels = levels.copy()
-        levels[np.ix_(flash, ctx.layout.active)] = 1.0
+        lit = sorted(set(ctx.layout.active) | set(_band_cols(ctx) if ctx.band_of else []))
+        levels[np.ix_(flash, lit)] = 1.0
         levels = strategies.relay_safe(levels, ctx.sample_rate, ctx.timing_ms, o.min_on, o.min_off)
     return levels
 
@@ -177,15 +178,26 @@ def _b_onset(ctx, opts, name):
 BAND_MODES = ("mel", "mel_even", "pi")
 
 
+def _band_cols(ctx) -> List[int]:
+    """
+    Columns that show their FFT band: every column with one, the Pi's
+    always-off relays included (overrides act on the relays at show time, and
+    LEDs on those channels still show the data). Only --dead columns have none.
+    """
+    return [c for c in range(ctx.layout.channels)
+            if c < len(ctx.band_of) and ctx.band_of[c] is not None]
+
+
 def _onset_per_band(ctx, o, flux, flux_times, n_bands, keep_rows=None):
     """
     Hits per band, scheduled with one column per band, then copied to every
     light showing that band: lights that share a band (custom_channel_mapping)
     always fire together, as on the Pi. Bands without a lit light drop out, so
-    "at most half fire per beat" counts the bands in play.
+    "at most half fire per beat" counts the bands in play. Lights here are every
+    column with a band (_band_cols), always-off relays included.
     """
     f = ctx.feats
-    cols = bandshow.band_lights(ctx.band_of, ctx.layout.active, n_bands)
+    cols = bandshow.band_lights(ctx.band_of, _band_cols(ctx), n_bands)
     live = [b for b in range(n_bands) if cols[b]]
     out = np.zeros((ctx.rows, ctx.layout.channels))
     if not live:
@@ -254,7 +266,8 @@ def _b_bands(ctx, opts, name):
                                            ctx.layout.active, f.beat_times, ctx.rows,
                                            ctx.sample_rate, ctx.layout.channels, ctx.timing_ms, o,
                                            dark_frames=dark, note_times=_notes(f)[0],
-                                           note_pitch=_notes(f)[1], steps=_steps(ctx))
+                                           note_pitch=_notes(f)[1], steps=_steps(ctx),
+                                           band_cols=_band_cols(ctx))
     ctx.extra[name] = {**ctx.extra.get(name, {}), **overlay.extra()}
     return levels
 
