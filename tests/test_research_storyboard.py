@@ -254,3 +254,45 @@ def test_song_source_needs_a_bundle(tmp_path):
     (tmp_path / "Song" / "manifest.json").write_text('{"song": "Song.m4a"}')
     path, manifest = storyboard.song_source("Song", str(tmp_path), str(tmp_path / "music"))
     assert path.endswith(os.path.join("Song", "audio", "full.wav"))
+
+
+# ---------------------------------------------------------------------------
+# Styles and the donkey's place on the grid
+# ---------------------------------------------------------------------------
+
+def test_styles_set_the_background():
+    night = scenes.trot(28, 18, style="night")[0]
+    day = scenes.trot(28, 18, style="day")[0]
+    assert tuple(night[0, 0]) == (0, 0, 0)
+    assert tuple(day[0, 0]) == scenes.STYLES["day"]["sky"]
+    with pytest.raises(ValueError, match="unknown style"):
+        scenes.trot(28, 18, style="dusk")
+
+
+def test_road_is_one_row_of_snow_and_one_of_grass():
+    for style, st in scenes.STYLES.items():
+        f = scenes.hills(28, 18, style=style)
+        assert all(tuple(p) == st["road"] for p in f[16])
+        assert all(tuple(p) == st["grass"] for p in f[17])
+
+
+def test_donkey_stands_on_the_road_with_one_row_free_for_the_bob():
+    frames = scenes.trot(28, 18, flakes=False)
+    donkey_rgb = {tuple(v) for v in scenes.STYLES["night"]["donkey"].values()} - {(0, 0, 0)}
+
+    def rows_with_donkey(f):
+        return [y for y in range(18) if any(tuple(p) in donkey_rgb for p in f[y])]
+
+    still, bobbed = rows_with_donkey(frames[0]), rows_with_donkey(frames[1])
+    assert still[0] == 1 and still[-1] == 15          # row 0 free, hooves on the road
+    assert bobbed[0] == 0                             # the bob uses the free row
+
+
+def test_storyboard_style_reaches_the_drawings(tmp_path):
+    b = board(style="day")
+    result = storyboard.build(b, BEATS, DURATION, 28, 18, str(tmp_path), None)
+    walk = matrixshow.load_frames(os.path.join(str(tmp_path), "Test", "walk.gif"))[0]
+    assert walk.getpixel((0, 0)) == scenes.STYLES["day"]["sky"]
+    assert result.warnings == []
+    with pytest.raises(StoryboardError, match="style"):
+        storyboard.check(board(style="dusk"))
