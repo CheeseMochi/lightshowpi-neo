@@ -523,7 +523,8 @@ def text(width, height, text="HELLO", colors=ITALIA, background="none", flakes=F
             snow(f, t, pulse, style=style if background == "hills" else "night")
         spr = text_sprite(text, cols[t % len(cols):] + cols[:t % len(cols)])
         y = (height - spr.shape[0]) // 2 - (3 if background == "hills" else 0)
-        blit(f, spr, (width - spr.shape[1]) // 2, max(0, y))
+        put = blit_outlined if background == "hills" else blit   # words on a lit sky need an edge
+        put(f, spr, (width - spr.shape[1]) // 2, max(0, y))
         frames.append(f)
     return finish(frames)
 
@@ -540,7 +541,8 @@ def scroll(width, height, text="HELLO", colors=ITALIA, flakes=False, background=
         if flakes:
             snow(f, t, n, style=style if background == "hills" else "night")
         y = (height - spr.shape[0]) // 2 - (3 if background == "hills" else 0)
-        blit(f, spr, width - t, max(0, y))
+        put = blit_outlined if background == "hills" else blit
+        put(f, spr, width - t, max(0, y))
         frames.append(f)
     return finish(frames)
 

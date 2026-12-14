@@ -8,7 +8,7 @@
 # Dominick.m4a, so rebuild the bundle and these move with it.
 
 song = "Dominick"
-style = "night"                 # night: bright donkey on black; day: dark donkey on white snow
+style = "day"                   # night: bright donkey on black; day: dark donkey on white snow
 
 # --- chorus -----------------------------------------------------------------
 

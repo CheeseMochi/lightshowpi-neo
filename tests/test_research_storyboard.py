@@ -296,3 +296,13 @@ def test_storyboard_style_reaches_the_drawings(tmp_path):
     assert result.warnings == []
     with pytest.raises(StoryboardError, match="style"):
         storyboard.check(board(style="dusk"))
+
+
+def test_words_over_the_day_sky_get_a_dark_edge():
+    f = scenes.text(28, 18, text="ITALY", background="hills", style="day", pulse=1)[0]
+    sky = scenes.STYLES["day"]["sky"]
+    spr = scenes.text_sprite("ITALY")
+    x0, y0 = (28 - spr.shape[1]) // 2, (18 - spr.shape[0]) // 2 - 3
+    # every lit letter pixel next to the sky would vanish: the row above the letters is off
+    assert all(tuple(f[y0 - 1, x]) != sky for x in range(x0, x0 + spr.shape[1])
+               if spr[0, x - x0, 3])
