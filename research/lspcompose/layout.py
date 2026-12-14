@@ -11,7 +11,7 @@ group per light source. Without a Pi, ``PiLayout.simple(n)`` is n relays.
 
 import json
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -22,12 +22,43 @@ class Group:
 
 
 @dataclass
+class FftSettings:
+    """The Pi's FFT show settings (``[audio_processing]``, SD_low/SD_high)."""
+    chunk_size: int = 2048
+    min_frequency: float = 20.0
+    max_frequency: float = 15000.0
+    mapping: Optional[List[int]] = None        # custom_channel_mapping, 1-based band per channel
+    frequencies: Optional[List[float]] = None  # custom_channel_frequencies (band edges, Hz)
+    sd_low: float = 0.5
+    sd_high: float = 0.75
+
+    @classmethod
+    def from_api(cls, data: dict) -> "FftSettings":
+        d = cls()
+        return cls(int(data.get("chunk_size") or d.chunk_size),
+                   float(data.get("min_frequency") or d.min_frequency),
+                   float(data.get("max_frequency") or d.max_frequency),
+                   [int(x) for x in data.get("custom_channel_mapping") or []] or None,
+                   [float(x) for x in data.get("custom_channel_frequencies") or []] or None,
+                   float(data.get("sd_low", d.sd_low)), float(data.get("sd_high", d.sd_high)))
+
+    def to_dict(self) -> dict:
+        return {"chunk_size": self.chunk_size, "min_frequency": self.min_frequency,
+                "max_frequency": self.max_frequency, "custom_channel_mapping": self.mapping,
+                "custom_channel_frequencies": self.frequencies, "sd_low": self.sd_low,
+                "sd_high": self.sd_high}
+
+
+@dataclass
 class PiLayout:
     gpio_len: int
     base_count: int                          # columns before any virtual channels
     groups: List[Group] = field(default_factory=list)
     virtual_source: List[int] = field(default_factory=list)   # FFT mirror source per virtual column
     always_off: List[int] = field(default_factory=list)       # 0-based columns the show keeps dark
+    fft: Optional[FftSettings] = None        # None: a Pi too old to report them (or no Pi)
+    always_on: List[int] = field(default_factory=list)        # 0-based columns the show keeps lit
+    names: Dict[int, str] = field(default_factory=dict)       # column -> light name (Pi relay names)
 
     @classmethod
     def simple(cls, channels: int) -> "PiLayout":
@@ -47,6 +78,9 @@ class PiLayout:
     def to_dict(self) -> dict:
         return {"gpio_len": self.gpio_len, "base_count": self.base_count,
                 "virtual_source": self.virtual_source, "always_off": self.always_off,
+                "fft": self.fft.to_dict() if self.fft else None,
+                "always_on": self.always_on,
+                "names": {str(c): n for c, n in sorted(self.names.items())},
                 "groups": [{"label": g.label, "channels": g.channels, "kind": g.kind}
                            for g in self.groups]}
 
@@ -103,7 +137,62 @@ def from_api(data: dict) -> PiLayout:
                                or data.get("virtual_channel_source") or [])]
     # [lightshow] always_off_channels, 0-based (Pis before this field don't report it)
     off = sorted({int(c) for c in data.get("always_off") or [] if 0 <= int(c) < gpio_len})
-    return PiLayout(gpio_len, base, groups, source, off)
+    on = sorted({int(c) for c in data.get("always_on") or [] if 0 <= int(c) < gpio_len})
+    fft = FftSettings.from_api(data["fft"]) if data.get("fft") else None
+    # relay names from the Pi's device registry (or a saved copy: "names")
+    raw = data.get("channel_labels") or data.get("names") or {}
+    names = {int(c): str(n) for c, n in raw.items()
+             if str(c).lstrip("-").isdigit() and 0 <= int(c) < gpio_len and str(n).strip()}
+    return PiLayout(gpio_len, base, groups, source, off, fft, on, names)
+
+
+# What the lab assumed before Pis reported their FFT settings (production in 2026)
+LEGACY_MAPPING = [1, 2, 2, 3, 4, 5, 4]
+
+
+def band_count(fft: FftSettings, channels: int) -> int:
+    """How many bands the FFT show splits the music into on ``channels`` base channels."""
+    return max(fft.mapping) if fft.mapping else channels
+
+
+def resolve_fft(pi_layout: PiLayout, mapping: Optional[str] = None,
+                chunk_size: Optional[int] = None) -> Tuple[FftSettings, List[str]]:
+    """
+    The FFT settings to compose with: the Pi's (from its layout), with the
+    --fft-mapping / --fft-chunk flags overriding them ('' = no mapping).
+    Without settings from the Pi, falls back to LEGACY_MAPPING and says so.
+    A mapping whose length isn't the base channel count is dropped, as the Pi
+    drops it (one band per channel), with a warning. Returns (settings, warnings).
+    """
+    warnings = []
+    if pi_layout.fft is not None:
+        fft = FftSettings(**vars(pi_layout.fft))
+    else:
+        fft = FftSettings(mapping=list(LEGACY_MAPPING))
+        if mapping is None:
+            warnings.append("the Pi's layout doesn't report its FFT settings (update the Pi, then "
+                            "re-pull the layout in the lab); assuming custom_channel_mapping = "
+                            + ",".join(map(str, LEGACY_MAPPING)))
+    if mapping is not None:
+        fft.mapping = [int(x) for x in mapping.split(",") if x.strip()] or None
+    if chunk_size is not None:
+        fft.chunk_size = int(chunk_size)
+    base = pi_layout.base_count
+    if fft.mapping and len(fft.mapping) != base:
+        warnings.append(f"custom_channel_mapping {','.join(map(str, fft.mapping))} has "
+                        f"{len(fft.mapping)} entries for {base} FFT channels; the Pi ignores it "
+                        f"too, so it's one band per channel")
+        fft.mapping = None
+    return fft, warnings
+
+
+def describe_fft(fft: FftSettings, channels: int) -> str:
+    """One line: how the FFT show splits the music onto the lights."""
+    n = band_count(fft, channels)
+    how = f"mapping {','.join(map(str, fft.mapping))}" if fft.mapping else "one band per channel"
+    edges = ("custom_channel_frequencies" if fft.frequencies and len(fft.frequencies) > n
+             else f"{fft.min_frequency:g}-{fft.max_frequency:g} Hz")
+    return f"{n} bands on {channels} channels ({how}), {edges}, chunk {fft.chunk_size}"
 
 
 def load(path: str) -> PiLayout:

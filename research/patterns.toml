@@ -25,7 +25,10 @@
 #                   follow_smooth, sweep_runs, sweep_style ("walk" | "fill" | "pitch"),
 #                   zoom_hold_beats, zoom_dark_beats, dynamic, quiet_damp, repeats,
 #                   repeat_beats, band_range ("pi" | "song"), zoom_bassless_db
-#   onset_bands also takes bands ("mel" = the even mel split, "pi" = the FFT's bands),
+#   onset_bands also takes bands ("mel" = the mel spectrogram cut at the FFT's band edges and
+#                   lit through custom_channel_mapping, so lights sharing a band fire together;
+#                   "mel_even" = one even mel slice per light, the look before 2026-12-14;
+#                   "pi" = the FFT's bands on the semitone spectrum),
 #                   bridge_beats, flash_starts, hits ("band" | "song"), hit_share,
 #                   quiet_damp, repeats ("off" | "chase" | "thin"), repeat_beats,
 #                   band_range, flux_floor_db, zoom_bassless_db, and with
@@ -69,7 +72,7 @@ base = "fft_safe"
 
 [patterns.onset_bands]
 title = "Hits per band"
-description = "Like today's one-band-per-channel idea, but channels fire on hits (drum, note attacks) in their band instead of loudness; hits snap to beats. (Your pick.)"
+description = "Today's FFT bands and channel mapping (lights that share a band fire together), but lights fire on hits (drum, note attacks) in their band instead of loudness; hits snap to beats. (Your pick.)"
 base = "onset_bands"
 scheduler = "first"
 

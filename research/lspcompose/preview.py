@@ -130,7 +130,8 @@ BUNDLE_PAGE = """<!doctype html>
            padding:6px 10px; font:inherit; cursor:pointer; }
   button.sel { background:var(--sel); border-color:#6b84d3; }
   .lamps { display:flex; flex-wrap:wrap; gap:14px; margin:18px 0; }
-  .lamp { width:64px; text-align:center; color:var(--muted); font-size:12px; }
+  .lamp { width:96px; text-align:center; color:var(--muted); font-size:12px; }
+  .lamp .name { color:var(--fg); }
   .bulb { width:56px; height:56px; margin:0 auto 6px; border-radius:50%; background:var(--off); }
   .bulb.on { background:var(--on); box-shadow:0 0 24px 6px rgba(255,211,107,.55); }
   .bulb.dead { background:var(--dead); }
@@ -155,11 +156,15 @@ const D = __DATA__;
 const audio = document.getElementById('a');
 let mode = 'clip', current = 0;
 const lamps = document.getElementById('lamps');
+// lights: per channel {name, note} (the Pi's light name; its band, or always on/off)
+const light = i => (D.lights && D.lights[i]) || { name: '', note: D.dead[i] ? 'always off' : '' };
 const bulbs = D.dead.map((dead, i) => {
   const el = document.createElement('div'); el.className = 'lamp';
   const b = document.createElement('div'); b.className = 'bulb' + (dead ? ' dead' : '');
-  const lab = document.createElement('div'); lab.textContent = 'ch ' + (i + 1) + (dead ? ' (off)' : '');
-  el.appendChild(b); el.appendChild(lab); el.label = lab;
+  const name = document.createElement('div'); name.className = 'name';
+  name.textContent = (i + 1) + (light(i).name ? ' · ' + light(i).name : '');
+  const lab = document.createElement('div');
+  el.appendChild(b); el.appendChild(name); el.appendChild(lab); el.label = lab;
   lamps.appendChild(el); return b;
 });
 const vrow = document.getElementById('variants');
@@ -179,8 +184,7 @@ function select(i, restart) {
   buttons.forEach((b, j) => b.classList.toggle('sel', j === i));
   document.getElementById('desc').textContent = D.variants[i].description;
   const labels = D.variants[i].labels;
-  bulbs.forEach((b, j) => { b.parentNode.label.textContent = 'ch ' + (j + 1) +
-    (labels ? ' ' + labels[j] : (D.dead[j] ? ' (off)' : '')); });
+  bulbs.forEach((b, j) => { b.parentNode.label.textContent = labels ? labels[j] : light(j).note; });
   if (restart) { audio.currentTime = 0; audio.play(); }
 }
 function setMode(m) {
@@ -215,11 +219,13 @@ setMode('clip'); select(0, false); requestAnimationFrame(frame);
 
 
 def write_bundle_preview(path: str, title: str, subtitle: str, audio: Dict[str, str],
-                         dead: List[bool], variants: List[dict]) -> None:
+                         dead: List[bool], variants: List[dict],
+                         lights: Optional[List[dict]] = None) -> None:
     """
     One page for a whole bundle. ``variants``: dicts with name, title,
     description, spans {"clip": [...], "full": [...]} and metrics {"full": {...}}.
-    ``audio``: {"clip": relative path, "full": relative path}.
+    ``audio``: {"clip": relative path, "full": relative path}. ``lights``: per
+    channel {name, note} (the light's name; its FFT band, or always on/off).
     """
     def clean(m):
         return {k: (v if not isinstance(v, float) or np.isfinite(v) else None) for k, v in m.items()}
@@ -227,6 +233,7 @@ def write_bundle_preview(path: str, title: str, subtitle: str, audio: Dict[str, 
     data = {
         "audio": {k: quote(v) for k, v in audio.items()},
         "dead": dead,
+        "lights": lights,
         "variants": [{**v, "metrics": {k: clean(m) for k, m in v["metrics"].items()}}
                      for v in variants],
     }

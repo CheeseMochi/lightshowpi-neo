@@ -5,7 +5,7 @@
 'use strict';
 const EditView = (() => {
   const E = EditCore;
-  const LABEL_W = 96, BAND = 20, TICKS = 6, ROW_H = 26;
+  const LABEL_W = 150, BAND = 20, TICKS = 6, ROW_H = 26;
   const GAMMA = (v) => Math.round(255 * Math.pow(v / 255, 1 / 2.2));
 
   let d = null;                     // GET /api/edit/<song>
@@ -140,12 +140,19 @@ const EditView = (() => {
     }
     // labels on top, so they never scroll away
     ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, LABEL_W, h);
-    ctx.font = '12px system-ui';
     for (let ch = 0; ch < rows; ch++) {
+      // the light's name (else its group) and, under it, its FFT band or always on/off
       const info = d.channels[ch], y = top() + ch * ROW_H;
-      ctx.fillStyle = info.dead ? '#56607a' : '#e8ecf4';
-      ctx.fillText(`${ch + 1} ${info.dimmable ? '◐' : '○'} ${info.group || ''}`, 4, y + 16, LABEL_W - 8);
+      ctx.font = '12px system-ui';
+      ctx.fillStyle = info.dead || info.always_on ? '#56607a' : '#e8ecf4';
+      ctx.fillText(`${ch + 1} ${info.dimmable ? '◐' : '○'} ${info.name || info.group || ''}`,
+                   4, info.note ? y + 12 : y + 16, LABEL_W - 8);
+      if (info.note) {
+        ctx.font = '10px system-ui'; ctx.fillStyle = '#8a93a8';
+        ctx.fillText(info.note, 16, y + 23, LABEL_W - 20);
+      }
     }
+    ctx.font = '12px system-ui';
     ctx.fillStyle = '#8a93a8'; ctx.fillText(fmt(t0), 4, 14);
   }
   const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;

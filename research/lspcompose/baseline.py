@@ -32,7 +32,8 @@ def _pcm16(path: str):
 
 def fft_levels(path: str, channels: int, chunk_size: int = 2048,
                mapping: Optional[Sequence[int]] = None, min_frequency: float = 20,
-               max_frequency: float = 15000, sd_low: float = 0.5, sd_high: float = 0.75):
+               max_frequency: float = 15000, sd_low: float = 0.5, sd_high: float = 0.75,
+               frequencies: Optional[Sequence[float]] = None):
     """Per-chunk brightness (0..1) as the FFT show computes it, plus the sample rate."""
     if _PY_DIR not in sys.path:
         sys.path.insert(0, _PY_DIR)
@@ -40,7 +41,8 @@ def fft_levels(path: str, channels: int, chunk_size: int = 2048,
 
     pcm, sr, nch = _pcm16(path)
     calc = fft.FFT(chunk_size, sr, channels, min_frequency, max_frequency,
-                   list(mapping) if mapping else 0, 0, nch, False)
+                   list(mapping) if mapping else 0, list(frequencies) if frequencies else 0,
+                   nch, False)
     step = chunk_size * nch
     matrix = np.array([calc.calculate_levels(pcm[i:i + step].tobytes())
                        for i in range(0, len(pcm), step)])

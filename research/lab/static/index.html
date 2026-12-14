@@ -259,6 +259,13 @@
       <span class="muted">Builds then use the Pi's column count and light sources.</span></div>
   </div>
   <div class="panel">
+    <h2>Lights</h2>
+    <p class="muted" id="fftnote"></p>
+    <table id="lighttable"><thead><tr><th>Channel</th><th>Light</th><th>Shows</th></tr></thead><tbody></tbody></table>
+    <div class="row"><button class="primary" id="savelights">Save names to the Pi</button>
+      <span class="muted">Names are the Pi's relay names (also on its Devices page); builds and the Edit tab show them.</span></div>
+  </div>
+  <div class="panel">
     <h2>Playlist on the Pi</h2>
     <button id="pisongs">Refresh</button>
     <table id="pisongtable"><thead><tr><th>#</th><th>Song</th><th>Sequence</th><th>Variants</th><th></th></tr></thead><tbody></tbody></table>
@@ -289,7 +296,7 @@ async function refresh() {
   $('recentdirs').innerHTML = S.recent_music_dirs.map(d => `<option value="${esc(d)}">`).join('');
   $('pistatus').innerHTML = S.pi.logged_in ? `<span class="ok">● ${esc(S.pi.url)}</span>` : `<span class="muted">○ not logged in to ${esc(S.pi.url)}</span>`;
   $('piurl').value = $('piurl').value || S.pi.url;
-  renderSongs(); renderPatternPicker(); renderRelays(); renderLayoutNote();
+  renderSongs(); renderPatternPicker(); renderRelays(); renderLayoutNote(); renderLights();
   renderBundles(); renderPatternEditor(); renderMixes();
 }
 
@@ -351,6 +358,24 @@ function renderLayoutNote() {
     ? `Using the Pi's saved layout: ${L.gpio_len} columns — ` + L.groups.map(g => `${g.label} ${g.channels.map(c => c + 1).join(',')}`).join(' · ')
     : 'No Pi layout saved yet (Pi tab → Fetch layout); builds use 7 channels unless you set Channels.';
 }
+function renderLights() {
+  const L = S.layout && !S.layout.error ? S.layout : null;
+  $('fftnote').textContent = L
+    ? 'FFT: ' + L.fft_summary + (L.fft_warnings.length ? ' — ' + L.fft_warnings.join('; ') : '')
+    : 'Fetch the Pi\'s layout first.';
+  const body = $('lighttable').querySelector('tbody');
+  if (body.contains(document.activeElement)) return;          // don't clobber typing
+  body.innerHTML = (L ? L.lights : []).map(l => `<tr><td>${l.channel + 1}</td>
+    <td>${l.relay ? `<input data-light="${l.channel}" value="${esc(l.name)}" size="22">` : esc(l.name || '-')}</td>
+    <td class="muted">${esc(l.note)}</td></tr>`).join('');
+}
+$('savelights').onclick = async () => {
+  const names = {};
+  $('lighttable').querySelectorAll('[data-light]').forEach(i => { if (i.value.trim()) names[i.dataset.light] = i.value.trim(); });
+  try { const r = await api('POST', '/api/pi/lights', { names });
+        toast(r.renamed.length ? `Renamed ${r.renamed.length} light(s) on the Pi` : 'No changes'); await refresh(); }
+  catch (e) { toast(e.message, true); }
+};
 $('build').onclick = async () => {
   const songs = [...picked];
   const variants = [...pickedPat].filter(p => p !== '__none__');

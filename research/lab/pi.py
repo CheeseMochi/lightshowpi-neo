@@ -121,6 +121,33 @@ class PiClient:
     def layout(self) -> dict:
         return self._call("GET", "/api/layout")
 
+    def relays(self) -> List[dict]:
+        """The Pi's relay devices ({id, name, channel, ...}), synced from its config first
+        if it has none yet."""
+        relays = self._call("GET", "/api/devices", query={"kind": "relay"}) or []
+        if not relays:
+            self._call("POST", "/api/devices/sync")
+            relays = self._call("GET", "/api/devices", query={"kind": "relay"}) or []
+        return relays
+
+    def name_lights(self, names: dict) -> List[int]:
+        """
+        Rename the Pi's relays: ``names`` maps a 0-based channel to its new name
+        (the light it drives). Returns the channels renamed. Channels without a
+        relay device (LED and virtual channels) raise PiError(422).
+        """
+        by_channel = {r.get("channel"): r for r in self.relays()}
+        missing = sorted(int(c) for c in names if int(c) not in by_channel)
+        if missing:
+            raise PiError(422, "no relay on channel(s) " + ", ".join(str(c + 1) for c in missing)
+                          + ": only relays can be named")
+        done = []
+        for c, name in sorted((int(c), str(n).strip()) for c, n in names.items()):
+            if name and name != by_channel[c].get("name"):
+                self._call("PATCH", f"/api/devices/{by_channel[c]['id']}", {"name": name})
+                done.append(c)
+        return done
+
     def songs(self) -> List[dict]:
         return self._call("GET", "/api/songs").get("songs", [])
 

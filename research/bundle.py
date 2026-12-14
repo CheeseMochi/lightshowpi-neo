@@ -56,6 +56,34 @@ def dead_channels(text, pi_layout):
     return list(pi_layout.always_off)       # the Pi's always_off_channels
 
 
+def always_on_channels(text, pi_layout):
+    """--always-on: '6,7' (1-based) or 'none'; empty follows the layout's always_on (0-based out)."""
+    text = (text or "").strip()
+    if text.lower() == "none":
+        return []
+    if text:
+        return parse_channels(text)
+    return list(pi_layout.always_on)        # the Pi's always_on_channels
+
+
+def light_labels(channels, names, band_of, bands, dead, always_on):
+    """Per column, for the preview and Edit tab: the light's name and what it shows."""
+    out = []
+    for c in range(channels):
+        if c in always_on:
+            note = "always on"
+        elif c in dead:
+            note = "always off"
+        elif band_of[c] is not None:
+            lo, hi = bands[band_of[c]]
+            note = f"band {band_of[c] + 1} · {lo:.0f}–{hi:.0f} Hz"
+        else:
+            note = ""
+        out.append({"name": names.get(c, ""), "note": note,
+                    "band": None if c in always_on or c in dead else band_of[c]})
+    return out
+
+
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("songs", nargs="+")
@@ -67,6 +95,9 @@ def build_parser():
     p.add_argument("--dead", default="",
                    help="1-based channels kept dark, e.g. 2 (default: the --layout's always_off, "
                         "i.e. the Pi's always_off_channels; 'none' for none)")
+    p.add_argument("--always-on", default="",
+                   help="1-based channels the Pi keeps lit, left out of the patterns and lit in "
+                        "every variant (default: the --layout's always_on; 'none' for none)")
     p.add_argument("--variants", "--patterns", dest="variants", default="all",
                    help="comma-separated pattern and mix names (default all), built-in: "
                         + ", ".join(v.name for v in VARIANTS))
@@ -85,9 +116,11 @@ def build_parser():
     p.add_argument("--min-on", type=float, default=None, help="override the preset (seconds)")
     p.add_argument("--min-off", type=float, default=None, help="override the preset (seconds)")
     p.add_argument("--tempo-scale", type=float, default=1.0, choices=(0.5, 1.0, 2.0))
-    p.add_argument("--fft-chunk", type=int, default=2048, help="the Pi's chunk_size (production 2048)")
-    p.add_argument("--fft-mapping", default="1,2,2,3,4,5,4",
-                   help="the Pi's custom_channel_mapping ('' for none)")
+    p.add_argument("--fft-chunk", type=int, default=None,
+                   help="override the Pi's chunk_size (default: from --layout)")
+    p.add_argument("--fft-mapping", default=None,
+                   help="override the Pi's custom_channel_mapping ('' for none; default: from "
+                        "--layout)")
     p.add_argument("--order", default="",
                    help="1-based channels from one end of the display to the other, for scale "
                         "sweeps (default 1..N)")
@@ -149,23 +182,32 @@ def bundle_one(song, args):
     feats = audio_mod.analyze_cached(song, audio, os.path.join(args.out_dir, ".cache"), args.tempo_scale)
 
     pi_layout = args.pi_layout
-    layout = strategies.Layout(args.channels, dead_channels(args.dead, pi_layout))
-    if any(d >= args.channels for d in layout.dead):
-        raise SystemExit(f"--dead {args.dead} is outside --channels {args.channels}")
+    dead = dead_channels(args.dead, pi_layout)
+    lit = [c for c in always_on_channels(args.always_on, pi_layout) if c not in dead]
+    if any(d >= args.channels for d in dead + lit):
+        raise SystemExit(f"--dead {args.dead} / --always-on {args.always_on} is outside "
+                         f"--channels {args.channels}")
+    # The patterns leave always-on lights out (the Pi overrides them), then light them
+    layout = strategies.Layout(args.channels, sorted(dead + lit))
     rows = row_count(audio.frames, sr, args.timing_ms)
     n = frames_per_row(sr, args.timing_ms)
 
     # Today's FFT runs on the base channels; virtual columns mirror them (as on the Pi)
     base = pi_layout.base_count
-    mapping = [int(x) for x in args.fft_mapping.split(",") if x.strip()] or None
-    if mapping and len(mapping) != base:
-        mapping = None
-    fft_chunks, _ = baseline.fft_levels(song, base, args.fft_chunk, mapping)
+    fft, fft_warnings = layout_mod.resolve_fft(pi_layout, args.fft_mapping, args.fft_chunk)
+    for warning in fft_warnings:
+        print(f"  ! {warning}")
+    print(f"  FFT: {layout_mod.describe_fft(fft, base)}", flush=True)
+    mapping = fft.mapping
+    fft_chunks, _ = baseline.fft_levels(song, base, fft.chunk_size, mapping, fft.min_frequency,
+                                        fft.max_frequency, fft.sd_low, fft.sd_high,
+                                        fft.frequencies)
     if base < args.channels:
         fft_chunks = np.hstack([fft_chunks] + [fft_chunks[:, [pi_layout.mirror_source(c)]]
                                                for c in range(base, args.channels)])
-    fft_grid = baseline.levels_on_csv_grid(fft_chunks, sr, args.fft_chunk, rows, args.timing_ms,
+    fft_grid = baseline.levels_on_csv_grid(fft_chunks, sr, fft.chunk_size, rows, args.timing_ms,
                                            layout.dead)
+    fft_grid[:, lit] = 1.0
     stem_feats = None
     if not args.no_stems and stems.available():
         print(f"  separating instruments with Demucs ({stems.MODEL}, cached after the first run)...",
@@ -176,7 +218,8 @@ def bundle_one(song, args):
             print(f"  ! instrument separation failed ({type(e).__name__}: {e}); skipping 'stems'")
     # The band patterns: the Pi's bands and mapping (virtual columns show their mirror's band)
     spec = spectrum.compute_cached(song, audio.samples, sr, os.path.join(args.out_dir, ".cache"))
-    bands, base_band = spectrum.pi_bands(base, mapping)
+    bands, base_band = spectrum.pi_bands(base, mapping, fft.min_frequency, fft.max_frequency,
+                                         fft.frequencies)
     band_of = [None if c in layout.dead else
                base_band[c if c < base else pi_layout.mirror_source(c)]
                for c in range(args.channels)]
@@ -216,6 +259,9 @@ def bundle_one(song, args):
         if v.name in skipped:
             continue
         levels = v.build(ctx)
+        if lit:
+            levels = np.array(levels, dtype=float)
+            levels[:, lit] = 1.0
         parts = {"full": levels, "clip": levels[k:k + clip_rows]}
         bundlefiles.write_variant_files(out, v.name, parts, args.brightness_range)
         m = metrics.summarize(levels, sr, feats.beat_times, feats.energy_times, feats.energy_db,
@@ -227,12 +273,18 @@ def bundle_one(song, args):
 
     manifest = {
         "version": MANIFEST_VERSION, "song": os.path.basename(song), "sample_rate": sr,
-        "channels": args.channels, "dead_1based": [d + 1 for d in layout.dead],
+        "channels": args.channels, "dead_1based": [d + 1 for d in dead],
+        "always_on_1based": [c + 1 for c in lit],
+        "lights": light_labels(args.channels, pi_layout.names, band_of, bands, dead, lit),
         "timing_ms": args.timing_ms, "brightness_range": args.brightness_range,
         "clip_start_s": round(k * n / sr, 3), "clip_seconds": round(clip_rows * n / sr, 3),
         "relays": args.relays, "min_on_s": args.min_on, "min_off_s": args.min_off,
         "tempo_bpm": round(feats.tempo, 1), "duration_s": round(rows * n / sr, 3),
         "layout": pi_layout.to_dict(),
+        # the FFT settings composed with and the bands they give (Hz), band_of per column
+        "fft": fft.to_dict() | {"summary": layout_mod.describe_fft(fft, base),
+                                "bands": [[round(a, 1), round(b, 1)] for a, b in bands],
+                                "band_of": band_of},
         "variants": [{k2: s[k2] for k2 in ("name", "title", "description", "labels", "recipe")} |
                      {"metrics": s["metrics"]["full"]} for s in summary],
     }

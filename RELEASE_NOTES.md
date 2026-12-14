@@ -6,6 +6,11 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **The pattern lab splits the music like your show does**: it reads the Pi's own FFT settings
+  (your `custom_channel_mapping`: 5 bands on 7 lights), keeps always-on and always-off lights
+  as the Pi does, and lights that share a band fire together in the hit patterns. Name your
+  lights in the lab's Pi tab (they're the Pi's relay names) and the preview and Edit tab show
+  each light's name and band. Fetch the layout again after updating the Pi.
 - **Clock and Christmas countdown on the LED grid between songs**: set
   `idle_screens = clock,countdown` in the grid's LED config and, during the postshow, the
   grid shows the time and the days left to Christmas in big bold text, 10 seconds each,

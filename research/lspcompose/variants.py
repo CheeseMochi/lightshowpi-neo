@@ -147,8 +147,8 @@ def _notes(f):
 def _b_onset(ctx, opts, name):
     f = ctx.feats
     o = _onset_options(ctx, opts)
-    if o.bands not in ("mel", "pi"):
-        raise PatternError(f"{name}: bands must be \"mel\" or \"pi\"")
+    if o.bands not in BAND_MODES:
+        raise PatternError(f"{name}: bands must be one of {', '.join(BAND_MODES)}")
     if (o.zoom or o.sweep_runs) and o.bands != "pi":
         raise PatternError(f"{name}: zoom and sweep_runs need bands = \"pi\"")
     if o.sweep_style not in bandshow.SWEEP_STYLES:
@@ -171,9 +171,42 @@ def _b_onset(ctx, opts, name):
     return levels
 
 
+# "mel": the mel features split at the Pi's band edges, lit through its channel mapping
+# (one even mel slice per light without the Pi's bands); "mel_even": one even mel slice
+# per light whatever the mapping (the look before 2026-12-14); "pi": the semitone spectrum
+BAND_MODES = ("mel", "mel_even", "pi")
+
+
+def _onset_per_band(ctx, o, flux, flux_times, n_bands, keep_rows=None):
+    """
+    Hits per band, scheduled with one column per band, then copied to every
+    light showing that band: lights that share a band (custom_channel_mapping)
+    always fire together, as on the Pi. Bands without a lit light drop out, so
+    "at most half fire per beat" counts the bands in play.
+    """
+    f = ctx.feats
+    cols = bandshow.band_lights(ctx.band_of, ctx.layout.active, n_bands)
+    live = [b for b in range(n_bands) if cols[b]]
+    out = np.zeros((ctx.rows, ctx.layout.channels))
+    if not live:
+        return out
+    per_band = strategies.onset_bands(
+        f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
+        ctx.sample_rate, strategies.Layout(len(live)), ctx.timing_ms, o,
+        flux=np.asarray(flux)[live], flux_times=flux_times,
+        band_cols=[[i] for i in range(len(live))], keep_rows=keep_rows)
+    for i, b in enumerate(live):
+        out[:, cols[b]] = per_band[:, [i]]
+    return out
+
+
 def _onset_levels(ctx, o, name):
     f = ctx.feats
-    if o.bands == "mel":
+    if o.bands == "mel" and ctx.pi_bands and ctx.band_of is not None:
+        groups = spectrum.mel_groups(f.mel_db.shape[0], ctx.sample_rate, ctx.pi_bands)
+        return _onset_per_band(ctx, o, strategies.group_flux(f.mel_db, groups), f.mel_times,
+                               len(groups))
+    if o.bands in ("mel", "mel_even"):
         return strategies.onset_bands(f.mel_times, f.mel_db, f.beat_times, f.energy_times,
                                       f.energy_db, ctx.rows, ctx.sample_rate, ctx.layout,
                                       ctx.timing_ms, o)
@@ -189,13 +222,8 @@ def _onset_levels(ctx, o, name):
                                     *_notes(f), ctx.rows, ctx.sample_rate, ctx.layout.channels,
                                     ctx.timing_ms, o, dark_rows=dark)
     ctx.extra[name] = {**ctx.extra.get(name, {}), **overlay.extra()}
-    levels = strategies.onset_bands(
-        f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
-        ctx.sample_rate, ctx.layout, ctx.timing_ms, o,
-        flux=bandshow.onset_flux(ctx.spectrum, bands, o.flux_floor_db),
-        flux_times=ctx.spectrum.times,
-        band_cols=bandshow.band_lights(ctx.band_of, active, len(bands)),
-        keep_rows=overlay.window)
+    levels = _onset_per_band(ctx, o, bandshow.onset_flux(ctx.spectrum, bands, o.flux_floor_db),
+                             ctx.spectrum.times, len(bands), keep_rows=overlay.window)
     if not overlay.window.any():
         return levels
     return strategies.relay_safe(overlay.apply(levels, active), ctx.sample_rate, ctx.timing_ms,
@@ -423,7 +451,8 @@ def kind_label(spec: dict) -> str:
     base = spec.get("base", "")
     parts = [_KIND_BASE.get(base, base)]
     if base in ("onset_bands", "onset_runs"):
-        parts.append("FFT bands" if spec.get("bands") == "pi" else "mel bands")
+        parts.append({"pi": "FFT bands", "mel_even": "even mel split"}.get(spec.get("bands"),
+                                                                           "mel bands"))
         if spec.get("dynamic") or base == "onset_runs":
             parts.append("dynamic")
         if spec.get("hits") == "song":
