@@ -70,6 +70,20 @@ def test_pi_bands_match_the_pis_fft():
     assert np.allclose(np.array(ours), np.array(calc.frequency_limits), rtol=1e-6)
 
 
+def test_pi_bands_follow_the_pis_frequency_range_and_custom_frequencies():
+    import fft
+    calc = fft.FFT(2048, SR, 7, 40, 10000, MAPPING, 0, 2, False)
+    bands, band_of = spectrum.pi_bands(7, MAPPING, 40, 10000)
+    assert np.allclose([bands[b] for b in band_of], calc.frequency_limits, rtol=1e-6)
+    edges = [0, 150, 400, 1000, 3000, 9000]
+    calc = fft.FFT(2048, SR, 7, 20, 15000, MAPPING, edges, 2, False)
+    bands, band_of = spectrum.pi_bands(7, MAPPING, frequencies=edges)
+    assert len(bands) == 5
+    assert np.allclose([bands[b] for b in band_of], calc.frequency_limits)
+    # too few edges for the bands: the Pi ignores them, and so do we
+    assert spectrum.pi_bands(7, MAPPING, frequencies=[0, 100, 200])[0] == spectrum.pi_bands(7, MAPPING)[0]
+
+
 def test_pi_bands_without_a_mapping_is_one_band_per_channel():
     bands, band_of = spectrum.pi_bands(7, None)
     assert band_of == list(range(7)) and len(bands) == 7
@@ -253,6 +267,78 @@ def test_onset_bands_default_path_is_unchanged_by_explicit_mel_flux():
                                25, opts, flux=strategies.band_flux(mel_db, 6),
                                flux_times=mel_times, band_cols=[[c] for c in layout.active])
     assert np.array_equal(a, b)
+
+
+def test_mel_centres_match_librosa():
+    librosa = pytest.importorskip("librosa")
+    for sr in (44100, 22050):
+        fmax = min(15000, sr / 2)
+        ours = spectrum.mel_centres(64, sr)
+        theirs = librosa.mel_frequencies(n_mels=66, fmin=0.0, fmax=fmax)[1:-1]
+        assert np.allclose(ours, theirs, rtol=1e-6)
+
+
+def test_mel_groups_split_at_the_pis_band_edges():
+    bands, _ = spectrum.pi_bands(7, MAPPING)
+    groups = spectrum.mel_groups(64, SR, bands)
+    centres = spectrum.mel_centres(64, SR)
+    assert len(groups) == 5 and all(groups)
+    for (lo, hi), g in zip(bands[1:], groups[1:]):
+        assert all(lo <= centres[i] < hi for i in g)
+    # bins in order, low band first, none in two bands (bar a borrowed nearest bin)
+    flat = [i for g in groups[1:] for i in g]
+    assert flat == sorted(flat) and len(set(flat)) == len(flat)
+    # a band narrower than the mel spacing still gets its nearest bin
+    assert spectrum.mel_groups(64, SR, [(100.0, 101.0)]) != [[]]
+
+
+def test_group_flux_puts_narrow_and_wide_bands_on_one_scale():
+    rng = np.random.default_rng(1)
+    mel_db = rng.normal(-40, 3, (64, 4000))                  # noise: no band should dominate
+    flux = strategies.group_flux(mel_db, [[0], list(range(1, 5)), list(range(5, 28))])
+    p99 = np.percentile(flux, 99, axis=1)
+    assert p99.max() / p99.min() < 2.0
+    raw = strategies.band_flux(mel_db, 1)                     # the plain sum, for contrast
+    assert raw.shape == (1, 4000)
+
+
+def _mel_ctx(channels=7, dead=(), mapping=MAPPING):
+    """A Context with synthetic mel features: hits in every mel bin in turn."""
+    from lspcompose.variants import Context
+    rng = np.random.default_rng(5)
+    frames = 2600
+    mel_times = np.arange(frames) * 512 / SR
+    mel_db = rng.normal(-40, 2, (64, frames))
+    for t in range(30, frames, 20):
+        mel_db[(t // 20 * 7) % 64, t:t + 3] += 35
+    beats = np.arange(0, mel_times[-1], 0.5)
+    rows = timing.row_count(frames * 512, SR)
+    feats = SimpleNamespace(beat_times=beats, mel_times=mel_times, mel_db=mel_db,
+                            energy_times=mel_times, energy_db=np.full(frames, -20.0),
+                            onset_times=None, note_times=None, note_pitch=None)
+    bands, base_band = spectrum.pi_bands(channels, mapping)
+    band_of = [None if c in dead else base_band[c] for c in range(channels)]
+    return Context(feats, rows, SR, Layout(channels, list(dead)), 25, 0.05, 0.05,
+                   np.zeros((rows, channels)), pi_bands=bands, band_of=band_of)
+
+
+def test_mel_onset_patterns_light_through_the_channel_mapping():
+    from lspcompose.variants import BY_NAME, pattern_variant
+    ctx = _mel_ctx()
+    levels = BY_NAME["onset_bands"].build(ctx)
+    # MAPPING 1,2,2,3,4,5,4: lights 2+3 share band 2 and 5+7 share band 4
+    assert np.array_equal(levels[:, 1], levels[:, 2]) and levels[:, 1].any()
+    assert np.array_equal(levels[:, 4], levels[:, 6]) and levels[:, 4].any()
+    # the old even split gives every light its own slice
+    even = pattern_variant("even", {"base": "onset_bands", "bands": "mel_even"}).build(_mel_ctx())
+    assert not np.array_equal(even[:, 1], even[:, 2])
+
+
+def test_mel_onset_patterns_skip_dark_lights_in_a_shared_band():
+    from lspcompose.variants import BY_NAME
+    ctx = _mel_ctx(dead=[1])                    # always_off: the letters (band 2's other light)
+    levels = BY_NAME["onset_dynamic"].build(ctx)
+    assert levels[:, 1].sum() == 0 and levels[:, 2].any()
 
 
 def test_bridge_fills_short_gaps_only():

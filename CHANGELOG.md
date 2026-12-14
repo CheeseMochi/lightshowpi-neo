@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Pattern lab: your FFT settings, overrides and light names (research).** `/api/layout`
+  now reports the show's FFT settings (`fft`: `custom_channel_mapping`, min/max frequency,
+  `custom_channel_frequencies`, chunk size, `SD_low`/`SD_high`) and `always_on` channels.
+  The lab takes them from the saved layout instead of assuming `1,2,2,3,4,5,4` and chunk
+  2048; `--fft-mapping`/`--fft-chunk` still override them, and a layout from an older Pi
+  falls back with a warning. Always-on channels are left out of the patterns and lit in every
+  variant (`--always-on`). The Pi tab's new Lights panel lists each channel's band (or always
+  on/off) and names the relays on the Pi; the preview and the Edit tab show the names and bands.
 - **Pattern lab: matrix show storyboards (research).** `python -m lspcompose.storyboard build
   <storyboard>` turns a TOML storyboard (scenes cued at beat numbers, with repeatable blocks
   for choruses and verses) into drawn GIFs and the Matrix tab's show file, ready to preview and
@@ -493,6 +501,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stronger hit (on the samples with SSRs, the kick light fires 2.3x as often).
 
 ### Changed
+- **Pattern lab: hit patterns follow the channel mapping (research).** `onset_bands`,
+  `onset_dynamic`, `onset_smooth` and `onset_sensitive` now cut the mel spectrogram at the
+  Pi's band edges (5 bands on 7 lights in production) instead of one even slice per light
+  (still available as `bands = "mel_even"`). All hit patterns, the `bands = "pi"` ones
+  included, schedule hits per band and copy them to every light in that band, so lights that
+  share a band always fire together.
 - **Dependencies**: the web app moves from `react-router-dom` 6 to `react-router` 7.18.7
   (fixes GHSA-wrjc-x8rr-h8h6 and GHSA-337j-9hxr-rhxg; same routes, no behaviour change).
   The Worker tests move from the deprecated `@cloudflare/vitest-pool-workers` to

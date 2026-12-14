@@ -38,6 +38,10 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "testserver"}
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 
+class LightNames(BaseModel):
+    names: Dict[int, str]                  # 0-based channel -> the light's name
+
+
 class BuildRequest(BaseModel):
     songs: List[str]                       # paths relative to the music folder
     variants: List[str] = []               # empty = all
@@ -298,10 +302,34 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
         from lspcompose import layout as layout_mod
         if os.path.exists(layout_file):
             try:
-                return layout_mod.load(layout_file).to_dict()
+                L = layout_mod.load(layout_file)
             except (ValueError, OSError) as e:
                 return {"error": str(e)}
+            return L.to_dict() | lights_info(L)
         return None
+
+    def lights_info(L) -> dict:
+        """Per channel: its name, whether it's a relay (nameable), and what it shows."""
+        from lspcompose import layout as layout_mod
+        from lspcompose import spectrum
+        fft, warnings = layout_mod.resolve_fft(L)
+        base = L.base_count
+        bands, band_of = spectrum.pi_bands(base, fft.mapping, fft.min_frequency,
+                                           fft.max_frequency, fft.frequencies)
+        relays = {c for g in L.groups if g.kind == "relays" for c in g.channels}
+        lights = []
+        for c in range(L.gpio_len):
+            if c in L.always_on:
+                note = "always on"
+            elif c in L.always_off:
+                note = "always off"
+            else:
+                b = band_of[c if c < base else L.mirror_source(c)]
+                note = f"band {b + 1} · {bands[b][0]:.0f}–{bands[b][1]:.0f} Hz"
+            lights.append({"channel": c, "name": L.names.get(c, ""), "relay": c in relays,
+                           "note": note})
+        return {"lights": lights, "fft_summary": layout_mod.describe_fft(fft, base),
+                "fft_warnings": warnings}
 
     @app.get("/api/state")
     def get_state():
@@ -808,9 +836,13 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
         for g in (manifest.get("layout") or {}).get("groups") or []:
             for c in g.get("channels", []):
                 group_of.setdefault(c, g)
+        lights = manifest.get("lights") or []
+        on = {c - 1 for c in manifest.get("always_on_1based", [])}
         channels = [{"index": c, "group": group_of.get(c, {}).get("label", ""),
                      "kind": group_of.get(c, {}).get("kind", "relays"),
-                     "dimmable": c not in relays, "dead": c in dead}
+                     "dimmable": c not in relays, "dead": c in dead, "always_on": c in on,
+                     "name": lights[c]["name"] if c < len(lights) else "",
+                     "note": lights[c]["note"] if c < len(lights) else ""}
                     for c in range(manifest["channels"])]
         min_on, min_off = edits.relay_limits(manifest)
         sr, timing = manifest["sample_rate"], manifest.get("timing_ms", 25)
@@ -893,6 +925,16 @@ def create_app(music_dir: str, pi_url: str, out_dir: str = store.OUT_DIR,
         with open(layout_file, "w") as f:
             json.dump(data, f, indent=2)
         return {"saved": layout_file, "layout": layout_info()}
+
+    @app.post("/api/pi/lights")
+    def pi_name_lights(body: LightNames):
+        """Name the lights (the Pi's relay devices), then save the Pi's layout again so
+        builds and the Edit tab show the names."""
+        renamed = pi_errors(lambda: client().name_lights(body.names))
+        data = pi_errors(lambda: client().layout())
+        with open(layout_file, "w") as f:
+            json.dump(data, f, indent=2)
+        return {"renamed": renamed, "layout": layout_info()}
 
     @app.post("/api/pi/push")
     def pi_push(body: PushBody):

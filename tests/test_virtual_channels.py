@@ -534,7 +534,22 @@ class TestLayoutEndpoint:
         assert r.status_code == 200
         assert r.json() == {"gpio_len": 7, "physical": [0, 7], "led_extend": None,
                             "virtual": None, "virtual_sources": [], "outputs": [],
-                            "channel_labels": {}, "always_off": [], "warnings": []}
+                            "channel_labels": {}, "always_off": [], "always_on": [],
+                            "warnings": [], "fft": {"chunk_size": 4096, "min_frequency": 20.0,
+                                    "max_frequency": 15000.0, "custom_channel_mapping": None,
+                                    "custom_channel_frequencies": None,
+                                    "sd_low": 0.5, "sd_high": 0.75}}
+
+    def test_always_on_channels_are_reported_zero_based(self, layout_client, config_dir):
+        write_overrides(config_dir, "[lightshow]\nalways_on_channels = 6,7  # trees\n")
+        assert layout_client.get("/api/layout").json()["always_on"] == [5, 6]
+
+    def test_fft_settings_reach_the_api(self, layout_client, config_dir):
+        write_overrides(config_dir, "[audio_processing]\n"
+                                    "custom_channel_mapping = 1,2,2,3,4,5,4\nchunk_size = 2048\n")
+        fft = layout_client.get("/api/layout").json()["fft"]
+        assert fft["custom_channel_mapping"] == [1, 2, 2, 3, 4, 5, 4]
+        assert fft["chunk_size"] == 2048
 
     def test_always_off_channels_are_reported_zero_based(self, layout_client, config_dir):
         write_overrides(config_dir, "[lightshow]\nalways_off_channels = 2, 9  # letters off\n")

@@ -179,6 +179,40 @@ class TestLayout:
         assert L.mirror_source(7) == 6 and L.mirror_source(8) == 0
         assert L.groups[-1].label == "Virtual channels"
 
+    def test_fft_settings_from_the_api(self):
+        L = layout_mod.from_api({"gpio_len": 7, "fft": {
+            "chunk_size": 4096, "min_frequency": 30, "max_frequency": 12000,
+            "custom_channel_mapping": [1, 2, 2, 3, 4, 5, 4], "custom_channel_frequencies": None,
+            "sd_low": 0.4, "sd_high": 0.9}})
+        assert L.fft.mapping == [1, 2, 2, 3, 4, 5, 4] and L.fft.chunk_size == 4096
+        assert (L.fft.min_frequency, L.fft.max_frequency, L.fft.sd_low) == (30, 12000, 0.4)
+        assert layout_mod.from_api(L.to_dict() | {"physical": [0, 7]}).fft == L.fft
+        assert layout_mod.from_api({"gpio_len": 7}).fft is None            # older Pi API
+
+    def test_resolve_fft_uses_the_pis_mapping(self):
+        L = layout_mod.from_api({"gpio_len": 7, "fft": {"custom_channel_mapping": [1, 1, 2, 2, 3, 3, 3]}})
+        fft, warnings = layout_mod.resolve_fft(L)
+        assert fft.mapping == [1, 1, 2, 2, 3, 3, 3] and warnings == []
+        assert layout_mod.band_count(fft, 7) == 3
+        assert layout_mod.describe_fft(fft, 7).startswith("3 bands on 7 channels")
+
+    def test_resolve_fft_flags_override_the_pi(self):
+        L = layout_mod.from_api({"gpio_len": 7, "fft": {"custom_channel_mapping": [1, 1, 2, 2, 3, 3, 3]}})
+        fft, _ = layout_mod.resolve_fft(L, "", 1024)
+        assert fft.mapping is None and fft.chunk_size == 1024
+        assert L.fft.mapping == [1, 1, 2, 2, 3, 3, 3]                      # the layout is untouched
+        assert layout_mod.band_count(fft, 7) == 7
+
+    def test_resolve_fft_without_pi_settings_warns_and_assumes_production(self):
+        fft, warnings = layout_mod.resolve_fft(layout_mod.PiLayout.simple(7))
+        assert fft.mapping == layout_mod.LEGACY_MAPPING
+        assert len(warnings) == 1 and "re-pull the layout" in warnings[0]
+
+    def test_resolve_fft_drops_a_mapping_of_the_wrong_length_loudly(self):
+        fft, warnings = layout_mod.resolve_fft(layout_mod.PiLayout.simple(8), "1,2,2,3,4,5,4")
+        assert fft.mapping is None
+        assert len(warnings) == 1 and "7 entries for 8 FFT channels" in warnings[0]
+
     def test_always_off_from_the_api(self):
         L = layout_mod.from_api({"gpio_len": 7, "always_off": [1, 9]})
         assert L.always_off == [1] and L.to_dict()["always_off"] == [1]   # 9: not a channel
@@ -190,6 +224,29 @@ class TestLayout:
         assert bundle.dead_channels("", L) == [1]
         assert bundle.dead_channels("3", L) == [2]
         assert bundle.dead_channels("none", L) == []
+
+    def test_always_on_and_names_from_the_api(self):
+        L = layout_mod.from_api({"gpio_len": 7, "always_on": [5, 6, 12],
+                                 "channel_labels": {"0": "Sidewalk trees", "9": "x", "3": " "}})
+        assert L.always_on == [5, 6] and L.names == {0: "Sidewalk trees"}
+        again = layout_mod.from_api(L.to_dict() | {"physical": [0, 7]})      # a saved copy
+        assert again.always_on == [5, 6] and again.names == {0: "Sidewalk trees"}
+
+    def test_builds_leave_always_on_out_unless_told_otherwise(self):
+        import bundle
+        L = layout_mod.from_api({"gpio_len": 7, "always_on": [5]})
+        assert bundle.always_on_channels("", L) == [5]
+        assert bundle.always_on_channels("7", L) == [6]
+        assert bundle.always_on_channels("none", L) == []
+
+    def test_light_labels(self):
+        import bundle
+        bands = [(20.0, 70.0), (70.0, 250.0)]
+        out = bundle.light_labels(4, {0: "Trees"}, [0, None, 1, None], bands, dead=[1],
+                                  always_on=[3])
+        assert out[0] == {"name": "Trees", "note": "band 1 · 20–70 Hz", "band": 0}
+        assert out[1]["note"] == "always off" and out[3]["note"] == "always on"
+        assert out[2]["band"] == 1 and out[3]["band"] is None
 
     def test_simple(self):
         L = layout_mod.PiLayout.simple(7)
@@ -264,6 +321,22 @@ def fake_pi():
     def layout(authorization: str = Header(None)):
         auth(authorization)
         return LAYOUT
+
+    app.state.relays = [{"id": 10 + c, "kind": "relay", "name": f"Relay {c}", "channel": c}
+                        for c in range(7)]
+
+    @app.get("/api/devices")
+    def devices(kind: str = None, authorization: str = Header(None)):
+        auth(authorization)
+        return [d for d in app.state.relays if kind in (None, d["kind"])]
+
+    @app.patch("/api/devices/{device_id}")
+    def rename(device_id: int, body: dict, authorization: str = Header(None)):
+        auth(authorization)
+        d = next(d for d in app.state.relays if d["id"] == device_id)
+        d.update(body)
+        app.state.calls.append(("rename", device_id, body.get("name")))
+        return d
 
     @app.put("/api/songs/{index}/variants/{name}")
     async def upload(index: int, name: str, file: UploadFile = File(...), replace: bool = False,
@@ -442,6 +515,28 @@ def lab(tmp_path):
     return TestClient(app), app_pi, runs, tmp_path
 
 
+class TestNamingLights:
+
+    def test_name_lights_renames_only_changed_relays(self, pi):
+        app, client = pi
+        client.login("admin", "pw")
+        assert client.name_lights({0: "Sidewalk trees", 1: "Relay 1", 3: " "}) == [0]
+        assert app.state.calls == [("rename", 10, "Sidewalk trees")]
+
+    def test_only_relays_can_be_named(self, pi):
+        _app, client = pi
+        client.login("admin", "pw")
+        with pytest.raises(pi_mod.PiError, match="channel\\(s\\) 9"):
+            client.name_lights({8: "Nanoleaf"})
+
+    def test_lab_names_lights_and_saves_the_layout(self, lab):
+        c, app_pi, _runs, tmp = lab
+        c.post("/api/pi/login", json={"password": "pw"})
+        r = c.post("/api/pi/lights", json={"names": {"0": "Sidewalk trees"}}).json()
+        assert r["renamed"] == [0] and os.path.exists(tmp / "layout.json")
+        assert app_pi.state.calls[-1] == ("rename", 10, "Sidewalk trees")
+
+
 class TestLabServer:
 
     def test_only_localhost_and_json_writes(self, lab):
@@ -518,6 +613,10 @@ class TestLabServer:
         assert [s["name"] for s in c.get("/api/pi/songs").json()][0] == "Wizards In Winter"
         saved = c.post("/api/pi/layout", json={}).json()
         assert saved["layout"]["gpio_len"] == 13 and os.path.exists(tmp / "layout.json")
+        lights = saved["layout"]["lights"]
+        assert [lt["relay"] for lt in lights] == [True] * 7 + [False] * 6
+        assert lights[1]["note"].startswith("band 2 ·") and lights[2]["note"] == lights[1]["note"]
+        assert saved["layout"]["fft_warnings"]                    # the fake Pi reports no FFT block
         r = c.post("/api/pi/push", json={"song": "WizardsInWinter", "variants": ["onset_dynamic"]}).json()
         assert r["results"][0]["ok"] and "onset_dynamic" in app_pi.state.variants[0]
         assert c.post("/api/pi/play", json={"song": "WizardsInWinter", "variant": "fft"}).json()["variant"] == "fft"

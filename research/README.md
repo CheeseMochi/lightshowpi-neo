@@ -29,7 +29,11 @@ Or activate the env and run the lab directly:
 
 **The loop:**
 1. **Pi tab:** log in (`http://piserver-neo.local:8000`, your admin user), then **Fetch layout**.
-   Builds then use the Pi's exact column count and light sources (GPIO relays, Nanoleaf, …).
+   Builds then use the Pi's exact column count and light sources (GPIO relays, Nanoleaf, …),
+   its FFT settings (`custom_channel_mapping`, frequencies, chunk size) and its
+   `always_on`/`always_off_channels`. **Lights** lists each channel with the band it shows
+   (or always on/off); name the relays there (**Save names to the Pi**: they're the Pi's relay
+   device names, also on its Devices page) and builds, the preview and the Edit tab show them.
 2. **Build:** choose your music folder, pick songs, patterns and mixes, the relay preset and
    clip, then **Build**.
 3. **Compare & rate:** play the 30 s clip or the full song in the preview, switch variants, and
@@ -210,7 +214,7 @@ kept. `research/edits/` is gitignored, so **git doesn't back it up**.
 |---|---|---|
 | 1 | `fft` | **Today's show**: one frequency band per channel, ON above a 0.5 threshold. It's simulated with the Pi's own `fft.py` and your `chunk_size = 2048` and channel mapping. |
 | 2 | `fft_safe` | The same levels with hysteresis and minimum on/off times. The same look with far less flicker. |
-| 3 | `onset_bands` | **Steve's pick.** One band per channel like today, but channels fire on *hits* (drums, note attacks), not loudness. Hits near a beat snap to it. |
+| 3 | `onset_bands` | **Steve's pick.** Today's FFT bands and channel mapping, but lights fire on *hits* (drums, note attacks), not loudness. Hits near a beat snap to it. The mel spectrogram is cut at the Pi's band edges (`bands = "mel"`); before 2026-12-14 it was split evenly into one slice per light, which is still `bands = "mel_even"`. |
 | 4 | `onset_dynamic` | Hits per band, plus: how many channels may fire per beat follows loudness (sparse when quiet, full in big moments), and **everything cuts to dark the instant the music drops ≥ 10 dB and stays down**. |
 | 5 | `onset_smooth` | The dynamic version with each hit held a full beat: calmer. |
 | 6 | `onset_sensitive` | The dynamic version that catches softer hits and cuts on smaller (6 dB) drops, for gentle songs. |
@@ -231,7 +235,9 @@ kept. `research/edits/` is gitignored, so **git doesn't back it up**.
 
 **Band patterns and zoom** (14–19): `research/lspcompose/spectrum.py` computes a semitone
 spectrogram once per song (cached next to the features), and the patterns sum it into the
-Pi's bands, using fft.py's exact edges and your `--fft-mapping`. Lights that share a band
+Pi's bands, using fft.py's exact edges and the Pi's own FFT settings (`custom_channel_mapping`,
+min/max frequency, `custom_channel_frequencies`, chunk size) from the saved layout; `--fft-mapping`
+and `--fft-chunk` override them. Lights that share a band
 (1 and 2, 4 and 6 in production) stay identical in the band look. Zoom (`zoom`) finds stretches where at most
 `zoom_bands` bands (judged below 4.2 kHz: above that it's overtones and cymbals) are within
 `zoom_margin` std of the loudest, for at least `zoom_seconds`. The zoomed range follows where
@@ -304,6 +310,11 @@ open research/out/evilwezil_carol-of-the-bells/preview.html     # every variant 
 - `--channels` must equal the Pi's `gpio_len` (7 on `piserver-neo`). The test bed checks it and
   refuses a mismatched bundle.
 - `--dead 2` keeps channels dark (1-based, like `always_off_channels`). The patterns then skip them.
+- `--always-on 7` (default: the layout's `always_on`) leaves channels out of the patterns and
+  lights them in every variant, as the Pi does. `--always-on none` composes for them anyway.
+- Lights that share a band in `custom_channel_mapping` always fire together in the hit
+  patterns (hits are scheduled per band, then copied to the band's lights), as on the Pi.
+  To give a song more separate lights, set overrides for that song rather than splitting bands.
 - Instrument separation (`stems`) takes ~20 s per minute of audio on the Mac CPU the first time
   and is cached in `research/out/.cache` (also its ~50 MB model). `--no-stems` skips it.
 - The clip defaults to 20 s before to 10 s after the song's biggest sudden drop, so you can see the

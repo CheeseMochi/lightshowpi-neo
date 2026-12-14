@@ -48,7 +48,8 @@ def subtitle(manifest: dict, variant_count: int, tempo: Optional[float] = None) 
     """The line under the preview page's title (``tempo``: the unrounded BPM, if known)."""
     start = manifest["clip_start_s"]
     tempo = manifest["tempo_bpm"] if tempo is None else tempo
-    return (f"{variant_count} variants · {manifest['channels']} channels · "
+    fft = (manifest.get("fft") or {}).get("summary")
+    return (f"{variant_count} variants · {fft or str(manifest['channels']) + ' channels'} · "
             f"{tempo:.0f} BPM · "
             f"clip {start:.0f}-{start + manifest['clip_seconds']:.0f} s · light_delay not applied")
 
@@ -60,7 +61,8 @@ def write_preview_page(out: str, stem: str, manifest: dict, summary: List[dict],
     dead = [c + 1 in manifest["dead_1based"] for c in range(manifest["channels"])]
     preview.write_bundle_preview(
         os.path.join(out, "preview.html"), stem, subtitle(manifest, len(summary), tempo),
-        {"clip": "audio/clip.wav", "full": "audio/full.wav"}, dead, summary)
+        {"clip": "audio/clip.wav", "full": "audio/full.wav"}, dead, summary,
+        lights=manifest.get("lights"))
 
 
 def read_manifest(out: str) -> dict:

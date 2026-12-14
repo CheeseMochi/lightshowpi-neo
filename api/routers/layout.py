@@ -25,6 +25,17 @@ class LayoutOutput(BaseModel):
     channels: List[int]
 
 
+class FftSettings(BaseModel):
+    """The FFT show's audio settings ([audio_processing], SD_low/SD_high)."""
+    chunk_size: int
+    min_frequency: float
+    max_frequency: float
+    custom_channel_mapping: Optional[List[int]] = None       # 1-based band per base channel
+    custom_channel_frequencies: Optional[List[float]] = None
+    sd_low: float
+    sd_high: float
+
+
 class Layout(BaseModel):
     gpio_len: int
     physical: List[int]
@@ -34,6 +45,8 @@ class Layout(BaseModel):
     outputs: List[LayoutOutput]
     channel_labels: Dict[str, str]
     always_off: List[int] = []      # 0-based; [lightshow] always_off_channels (1-based there)
+    always_on: List[int] = []       # 0-based; [lightshow] always_on_channels
+    fft: Optional[FftSettings] = None
     warnings: List[str]
 
 
@@ -57,7 +70,10 @@ def get_layout(config_dir: str = Depends(get_config_dir),
     Show channel ranges as ``[start, end)``: ``physical`` (GPIO), ``led_extend``
     (LED EXTEND/LEDONLY channels) and ``virtual`` (``[hardware]
     virtual_channels``), each null when empty, plus every output's channels
-    and the channels the show keeps dark (``always_off``, 0-based). CSV
+    the channels the show keeps dark or lit (``always_off``/``always_on``,
+    0-based), and the
+    FFT show's audio settings (``fft``: chunk size, frequency range, channel
+    mapping and frequencies). CSV
     sequences have ``gpio_len`` columns.
     """
     try:

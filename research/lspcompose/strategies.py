@@ -198,7 +198,9 @@ class OnsetOptions:
     drop_window: float = 3.0           # "recent peak" = loudest point in this many seconds (s)
     scheduler: str = "smart"           # "smart": shorten/overflow/strongest-wins; "first": first hit wins
     overflow: int = 1                  # smart: try neighbour lights up to this many places away
-    bands: str = "mel"                 # "mel": 64 mel bins split evenly (the original);
+    bands: str = "mel"                 # "mel": the mel bins split at the Pi's band edges and
+                                       # lit through its mapping; "mel_even": 64 mel bins split
+                                       # evenly, one slice per light (the original);
                                        # "pi": the Pi's own FFT bands and channel mapping
     bridge_beats: float = 0.0          # fill OFF gaps up to this many beats (calmer: busy
                                        # bands stay lit instead of blinking on every hit)
@@ -507,6 +509,22 @@ def band_flux(mel_db: np.ndarray, groups: int) -> np.ndarray:
     edges = np.linspace(0, mel_db.shape[0], groups + 1).astype(int)
     diff = np.maximum(0.0, np.diff(mel_db, axis=1, prepend=mel_db[:, :1]))
     return np.array([diff[a:b].sum(axis=0) for a, b in zip(edges[:-1], edges[1:])])
+
+
+def group_flux(mel_db: np.ndarray, groups: List[List[int]]) -> np.ndarray:
+    """
+    Positive spectral flux per group of mel bins: [groups, frames]. The Pi's
+    log bands hold very different numbers of mel bins (1 for the bass band, 23
+    for the top ones). Flux summed over n bins grows ~sqrt(n) with noise, so each
+    sum is scaled by sqrt(even share / n): a narrow band isn't drowned by the
+    floor (relative to the strongest band), nor does a one-bin band fire on its
+    noise. On Wizards in Winter (onset_bands) light-ons per band land within
+    ~2x of each other, like the even split.
+    """
+    mel_db = np.asarray(mel_db, dtype=float)
+    diff = np.maximum(0.0, np.diff(mel_db, axis=1, prepend=mel_db[:, :1]))
+    each = mel_db.shape[0] / max(1, len(groups))
+    return np.array([diff[g].sum(axis=0) * np.sqrt(each / len(g)) for g in groups])
 
 
 def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: int,

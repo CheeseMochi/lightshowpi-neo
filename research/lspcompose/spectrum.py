@@ -79,20 +79,64 @@ def log_edges(lo: float, hi: float, n: int) -> List[Tuple[float, float]]:
 
 
 def pi_bands(channels: int, mapping: Optional[Sequence[int]] = None, fmin: float = FMIN,
-             fmax: float = FMAX) -> Tuple[List[Tuple[float, float]], List[int]]:
+             fmax: float = FMAX, frequencies: Optional[Sequence[float]] = None
+             ) -> Tuple[List[Tuple[float, float]], List[int]]:
     """
     The Pi's bands and which band each base channel shows, as py/fft.py does:
     with a custom mapping of the right length there are max(mapping) bands and
     channel c shows band mapping[c] - 1; otherwise one band per channel.
+    ``frequencies`` (custom_channel_frequencies) replaces the edges when it has
+    at least bands + 1 values, as on the Pi.
     """
     custom = bool(mapping) and len(mapping) == channels
     n = max(mapping) if custom else channels
-    # fft.py steps by 10 ** (0.3 * octaves per band) (~2 ** octaves), so its top edge
-    # lands a little under max_frequency; match it exactly
-    step = 10 ** (0.3 * np.log2(fmax / fmin) / n)
-    e = fmin * step ** np.arange(n + 1)
+    if frequencies and len(frequencies) >= n + 1:
+        e = np.asarray(frequencies[:n + 1], dtype=float)
+    else:
+        # fft.py steps by 10 ** (0.3 * octaves per band) (~2 ** octaves), so its top
+        # edge lands a little under max_frequency; match it exactly
+        step = 10 ** (0.3 * np.log2(fmax / fmin) / n)
+        e = fmin * step ** np.arange(n + 1)
     bands = [(float(x), float(y)) for x, y in zip(e[:-1], e[1:])]
     return bands, ([int(m) - 1 for m in mapping] if custom else list(range(channels)))
+
+
+def _hz_to_mel(hz):
+    """Slaney mel scale (librosa's default): linear to 1 kHz, log above."""
+    hz = np.asarray(hz, dtype=float)
+    lin = hz / (200.0 / 3)
+    return np.where(hz >= 1000.0, 15.0 + np.log(np.maximum(hz, 1e-9) / 1000.0) / (np.log(6.4) / 27),
+                    lin)
+
+
+def _mel_to_hz(mel):
+    mel = np.asarray(mel, dtype=float)
+    return np.where(mel >= 15.0, 1000.0 * np.exp((np.log(6.4) / 27) * (mel - 15.0)),
+                    mel * (200.0 / 3))
+
+
+def mel_centres(n_mels: int, sample_rate: int, fmax: float = FMAX) -> np.ndarray:
+    """Centre (Hz) of each bin of librosa's melspectrogram(n_mels, fmin=0,
+    fmax=min(fmax, sr/2)), as audio.analyze computes the mel features."""
+    top = _hz_to_mel(min(fmax, sample_rate / 2))
+    return _mel_to_hz(np.linspace(0.0, float(top), n_mels + 2))[1:-1]
+
+
+def mel_groups(n_mels: int, sample_rate: int,
+               bands: Sequence[Tuple[float, float]]) -> List[List[int]]:
+    """
+    The mel bins in each band (by bin centre), low to high, so mel features
+    split the music at the Pi's band edges. A band too narrow to hold a centre
+    gets its nearest bin.
+    """
+    centres = mel_centres(n_mels, sample_rate)
+    out = []
+    for lo, hi in bands:
+        idx = np.flatnonzero((centres >= lo) & (centres < hi))
+        if idx.size == 0:
+            idx = np.array([int(np.argmin(np.abs(np.log(centres + 1e-9) - np.log(np.sqrt(lo * hi)))))])
+        out.append([int(i) for i in idx])
+    return out
 
 
 def song_range(spec: "Spectrum", low_q: float = 0.03, high_q: float = 0.97,
