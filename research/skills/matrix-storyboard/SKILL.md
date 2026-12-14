@@ -10,13 +10,15 @@ The output is `research/storyboards/<song>.toml`, built with
 lab's Matrix tab file (`research/shows/<song>.json`). Steve previews it in the Matrix tab and
 sends it to the Pi from there. Read the docstrings at the top of
 `research/lspcompose/storyboard.py` (file format) and `research/lspcompose/scenes.py`
-(drawings), and `research/storyboards/Dominick.toml` (a whole song), before you start.
+(drawings), and `research/storyboards/example.toml` (a whole song), before you start.
+Storyboards for Steve's songs live in `research/storyboards/<song>.toml` and are **gitignored**:
+they're his show, not the repo's. Start a new one by copying the example.
 
 ## 1. Inputs
 
 - **Lyrics: Steve pastes them.** Don't fetch or recite them. If they're useful later, save them in
   `research/lyrics/<song>.txt` (gitignored). **Never put lyrics in a storyboard or a commit**: the
-  repo is public. Short words drawn on the grid ("HEE HAW", "ITALY") are fine.
+  repo is public. Short words drawn on the grid ("HO HO", "JOY") are fine.
 - **His description** of the show, or offer a concept (scenes per section, imagery from the
   lyrics) and let him pick. Ask how tightly to sync. The default that worked: lyric-cued moments
   for the hooks, looping scenes per section in between.
@@ -35,8 +37,8 @@ the vocals with a red line every 4 beats. Read the plot. Then:
 
 - Vocal entries after a silence are verse or chorus starts. A pickup ("Ay!") is a beat or two
   before the line's downbeat.
-- Find the song's repeating cycle in beats (Dominick: 70 beats, i.e. chorus 16, la-la 16, gap 6,
-  verse 32). Lines usually start every 4 or 8 beats. Old recordings drift in tempo, so count
+- Find the song's repeating cycle in beats (one song came out at 70 beats: chorus 16, tag 16,
+  gap 6, verse 32). Lines usually start every 4 or 8 beats. Old recordings drift in tempo, so count
   beats and don't use seconds.
 - If the choruses don't line up, cross-correlate the vocals stem's mel spectrogram
   (`stems-*.npz` in `research/out/.cache`, key `mel_vocals`) around each chorus against the
@@ -84,4 +86,5 @@ into his checkout, or to rerun `build` there.
 - The grid's LED config needs `matrix_show = True` (and `led_multiprocess = False`) for the Pi
   to play it. Only the real grid shows how it actually looks: put the check in his Show Week
   Checklist doc.
-- Commit the storyboard (and any new scenes and tests). The GIFs and the show file are gitignored.
+- Don't commit the song's storyboard: it's gitignored and stays on Steve's Mac. Commit new scenes
+  and their tests (and changes to the example). The GIFs and the show file are gitignored too.

@@ -14,7 +14,7 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 - **A grid show written as a storyboard**: describe which scene plays at which beat in a small
   file (a donkey that trots and kicks, Santa's sleigh, bells, a waving flag, words in bold) and
   `python -m lspcompose.storyboard build` draws it and hands it to the Matrix tab to preview and
-  send to the Pi. Dominick the Donkey is the first. See
+  send to the Pi. Start from `research/storyboards/example.toml`. See
   [Storyboards](research/README.md#storyboards-a-matrix-show-from-a-text-file).
 - **Fix a sequence by hand**: the pattern lab's Edit tab lets you paint lights on and off along
   the song, copy a good chorus to the next one, and save it as a new variant to compare and send

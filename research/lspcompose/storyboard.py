@@ -11,20 +11,20 @@ drag a boundary or swap an animation, and Send to Pi as usual.
 
 ``research/storyboards/<song>.toml``::
 
-    song = "Dominick"              # the lab's song name (its bundle in research/out)
-    style = "night"                # night (bright donkey on black) or day (dark on snow)
+    song = "MySong"                # the lab's song name (its bundle in research/out)
+    style = "day"                  # night (bright donkey on black) or day (dark on snow)
 
-    [scenes.jing]                  # a scene: one drawing from scenes.SCENES ...
-    draw = "jing_hee_haw"
+    [scenes.hoho]                  # a scene: one drawing from scenes.SCENES ...
+    draw = "bells_words"
     beats_per_frame = 0.5          # ... cue settings (step, beats_per_frame, fps,
-    words = ["HEE", "HAW"]         #     accent, fit, once) and the drawing's options
+    words = ["HO", "HO"]           #     accent, fit, once) and the drawing's options
 
     [blocks.chorus]                # scenes at beat offsets from where the block starts
-    cues = [[0, "jing"], [4, "kick"], [8, "jing"], [12, "flag"]]
+    cues = [[0, "hoho"], [4, "sleigh"], [8, "hoho"], [12, "joy"]]
 
     [[cue]]                        # the timeline
     beat = 12                      # a beat number from the song's analysis (0 = first beat)
-    block = "chorus"               # or: scene = "jing"; or: at = 6.85 (seconds)
+    block = "chorus"               # or: scene = "hoho"; or: at = 6.85 (seconds)
     note = "chorus 1"
 
 A cue starts a section that runs until the next cue. ``scene = "off"`` leaves
@@ -34,11 +34,12 @@ scenes. A scene with ``once = true`` plays its frames exactly once over each
 section it's in (its fps is worked out per section): use it for scrolling
 text and for things that cross the grid.
 
-    python -m lspcompose.storyboard build storyboards/Dominick.toml --sheet /tmp/d.png
-    python -m lspcompose.storyboard timing Dominick --plot /tmp/vocals.png
+    python -m lspcompose.storyboard timing MySong --plot /tmp/vocals.png
+    python -m lspcompose.storyboard build storyboards/MySong.toml --sheet /tmp/s.png
 
-Keep lyrics out of storyboards: the repo is public. ``research/lyrics/`` is
-gitignored for that.
+``research/storyboards/example.toml`` is a whole worked example. Your own
+storyboards in ``research/storyboards/`` are gitignored (they belong to your
+show, and git doesn't back them up), and so is ``research/lyrics/``.
 """
 
 import argparse

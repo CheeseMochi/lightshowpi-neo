@@ -166,5 +166,8 @@ research/animations/*
 # research/testbed.py writes this from overrides.cfg on every run
 config/testbed.cfg
 
-# Storyboards: song lyrics stay out of git (public repo)
+# Storyboards: your own songs' storyboards and lyrics stay local (public repo);
+# only the example is checked in
 research/lyrics/
+research/storyboards/*
+!research/storyboards/example.toml

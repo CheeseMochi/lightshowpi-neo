@@ -498,7 +498,7 @@ def bells(width, height, n=4):
     return finish(frames)
 
 
-def jing_hee_haw(width, height, words=("HEE", "HAW"), colors=("green", "red")):
+def bells_words(width, height, words=("HO", "HO"), colors=("green", "red")):
     """One bar on half beats: four frames of swinging bells, then the two words taking
     turns, twice. Use ``beats_per_frame = 0.5``."""
     frames = list(bells(width, height, 4))
@@ -624,7 +624,7 @@ SCENES: Dict[str, Tuple[Callable, dict]] = {
     "derby": (derby, {"step": "beat", "beats_per_frame": 1}),
     "sleigh": (sleigh, {"step": "fps", "fps": 10, "once": True}),
     "bells": (bells, {"step": "beat", "beats_per_frame": 0.5}),
-    "jing_hee_haw": (jing_hee_haw, {"step": "beat", "beats_per_frame": 0.5}),
+    "bells_words": (bells_words, {"step": "beat", "beats_per_frame": 0.5}),
     "text": (text, {"step": "beat", "beats_per_frame": 1, "accent": 0.3}),
     "scroll": (scroll, {"step": "fps", "fps": 10, "once": True}),
     "flag": (flag, {"step": "fps", "fps": 10}),
