@@ -342,12 +342,14 @@ class TestPrePostShowOverrideBypass:
         net.broadcast(networking.BcastArray(array=np.zeros(7), use_overrides=False))
         assert self._name(net) == networking_sacn.SOURCE_NAME_NO_OVERRIDES
 
-    def test_bare_arrays_keep_overrides_on(self, monkeypatch):
-        # ambient mode rebroadcasts a plain list; legacy clients applied overrides to it
+    def test_bare_arrays_keep_the_last_flag(self, monkeypatch):
         net = make_sacn(monkeypatch, "sacn_server", address="10.0.0.2")
-        net.broadcast(networking.BcastPin(pin=1, brightness=1.0, use_overrides=False))
         net.broadcast([1.0] * 7)
         assert self._name(net) == networking_sacn.SOURCE_NAME
+        net.broadcast(networking.BcastPin(pin=1, brightness=1.0, use_overrides=False))
+        net.broadcast([1.0] * 7)
+        assert self._name(net) == networking_sacn.SOURCE_NAME_NO_OVERRIDES
+        net.broadcast(networking.BcastArray(array=np.zeros(7), use_overrides=True))
         net.broadcast(np.zeros(7))
         assert self._name(net) == networking_sacn.SOURCE_NAME
 
@@ -422,3 +424,12 @@ class TestPrePostShowOverrideBypass:
         server, server_net, client, client_net = self._setup(monkeypatch)
         server.turn_on_lights(True)
         assert self._deliver(server_net, client_net, client)[1] == 0
+
+    def test_ambient_rebroadcast_keeps_always_off_channel_lit(self, monkeypatch):
+        # synchronized_lights ambient: set_array(arr) (no overrides), then the
+        # same list rebroadcast every second; the client must match the server
+        server, server_net, client, client_net = self._setup(monkeypatch)
+        levels = [1.0] * 7
+        server.set_array(levels)
+        server.network.broadcast(levels)
+        assert self._deliver(server_net, client_net, client) == [1, 1, 1, 1, 1, 1, 1]

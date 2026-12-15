@@ -602,9 +602,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `BcastPin` messages carried, so clients applied overrides to every frame. The
   server now marks such frames with the E1.31 source name
   `LightShowPi;no-overrides` (in every packet and keepalive), and clients skip
-  their overrides for them. Show frames, preshow/postshow transitions and plain
-  arrays (ambient mode) still apply them. Update the server and the clients;
-  an older client simply keeps applying overrides.
+  their overrides for them. Show frames and preshow/postshow transitions still
+  apply them; ambient mode now matches the server too. Update the server and the
+  clients; an older client simply keeps applying overrides.
 - **Repeat mode stays in sync between the web UI and the buttons.** The API
   and the button manager each kept their own repeat flag, so they drifted: a
   web UI toggle didn't run the button manager's repeat loop, and the max-songs

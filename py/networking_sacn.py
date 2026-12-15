@@ -279,7 +279,7 @@ class SACNNetworking(object):
         ``use_overrides`` of a BcastPin/BcastArray goes out with the frame
         (see SOURCE_NAME_NO_OVERRIDES), so a postshow that sets lights
         without overrides does the same on the clients as on the server.
-        A bare ndarray/list means overrides on, as legacy clients treat it.
+        A bare ndarray/list keeps the flag of the frame before it.
         """
         if not args:
             return
@@ -300,8 +300,8 @@ class SACNNetworking(object):
                 if isinstance(payload, networking.BcastArray):
                     self._use_overrides = bool(payload.use_overrides)
                     payload = payload.array
-                else:
-                    self._use_overrides = True
+                # a bare ndarray/list (ambient mode's rebroadcast of its
+                # set_array frame) keeps the last frame's flag
                 levels = np.asarray(payload, dtype='float32').ravel()
                 if len(levels) == len(self._levels):
                     self._levels[:] = levels
