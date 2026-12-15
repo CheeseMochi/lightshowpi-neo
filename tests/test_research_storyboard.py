@@ -310,3 +310,99 @@ def test_words_over_the_day_sky_get_a_dark_edge():
     # every lit letter pixel next to the sky would vanish: the row above the letters is off
     assert all(tuple(f[y0 - 1, x]) != sky for x in range(x0, x0 + spr.shape[1])
                if spr[0, x - x0, 3])
+
+
+# ---------------------------------------------------------------------------
+# The grump, his dog and friends
+# ---------------------------------------------------------------------------
+
+def test_grump_draws_one_frame_per_pose_and_rejects_unknown_poses():
+    frames = scenes.grump(28, 18, poses=["sneer", "grin", "left", "right", "blink"])
+    assert len(frames) == 5
+    assert len({f.tobytes() for f in frames}) == 5          # every pose looks different
+    with pytest.raises(ValueError, match="pose"):
+        scenes.grump(28, 18, poses=["wink"])
+
+
+def test_grump_fits_the_grid_with_and_without_the_hat():
+    assert scenes.grump_sprite(hat=True).shape[:2] == (18, scenes.GRUMP_W)
+    assert scenes.grump_sprite(hat=False).shape[:2] == (14, scenes.GRUMP_W)
+    eyes_only = scenes.grump_sprite("sneer", hat=False, face=False)
+    green = np.array(scenes.GRUMP_PALETTE["G"])
+    assert not (eyes_only[..., :3] == green).all(axis=2).any()
+
+
+def test_grump_alarm_flashes_a_red_border_every_other_frame():
+    frames = scenes.grump(28, 18, poses=["left", "right"], hat=False, alarm=True)
+    red = np.array(scenes.COLORS["red"])
+    assert not (frames[0][0] == red).all(axis=1).any()
+    assert (frames[1][0] == red).all()
+
+
+def test_text_scale_doubles_the_letters():
+    one = scenes.text(28, 18, text="25", colors=["red"], pulse=1)[0]
+    two = scenes.text(28, 18, text="25", colors=["red"], pulse=1, scale=2)[0]
+    assert two.any(axis=2).sum() == 4 * one.any(axis=2).sum()
+
+
+def test_sled_loops_in_place_or_crosses_once():
+    loop = scenes.sled(28, 18, flakes=False)
+    assert len(loop) == 28
+    cross = scenes.sled(28, 18, cross=True, flakes=False)
+    assert len(cross) > 28
+    sled_rgb = np.array(scenes.SLED_PALETTE["S"])
+    has_sled = [bool((f == sled_rgb).all(axis=2).any()) for f in cross]
+    assert not has_sled[0] and has_sled[len(cross) // 2] and not has_sled[-1]
+
+
+def test_tree_lights_go_out_until_the_tree_is_dark():
+    frames = scenes.tree(28, 18, lights_out=True)
+    lights = {scenes.color(c) for c in scenes.LIGHT_COLORS} - {scenes.COLORS["green"]}
+
+    def lit(f):
+        return sum(tuple(int(v) for v in px) in lights for px in f.reshape(-1, 3))
+    counts = [lit(f) for f in frames]
+    assert counts[0] > 0 and counts[-1] == 0
+    assert counts == sorted(counts, reverse=True)
+
+
+def test_heartbreak_splits_the_heart_apart():
+    frames = scenes.heartbreak(28, 18)
+    assert len(frames) == 5
+    first, last = frames[0].any(axis=2), frames[-1].any(axis=2)
+    middle = 28 // 2
+    assert first[:, middle].any() and not last[:, middle - 1:middle + 1].any()
+
+
+def test_ban_sign_marks_every_other_frame():
+    red = np.array(scenes.COLORS["red"])
+    for frames in (scenes.town(28, 18, ban=True), scenes.nogift(28, 18)):
+        reds = [int((f == red).all(axis=2).sum()) for f in frames]
+        assert reds[1] > reds[0] + 20
+
+
+def test_calendar_falls_back_to_small_digits_when_2x_does_not_fit():
+    big = scenes.calendar(28, 18, number="25")[0]
+    narrow = scenes.calendar(16, 18, number="25")[0]
+    red = np.array(scenes.COLORS["red"])
+    assert (big[3:] == red).all(axis=2).sum() > 3 * (narrow[3:] == red).all(axis=2).sum()
+
+
+def test_sparkle_keeps_off_the_word():
+    word = scenes.sparkle(28, 18, n=1, text="ICE")[0]          # glints on frame 0 only
+    plain = scenes.text(28, 18, text="ICE", colors=[(120, 200, 255)], pulse=1)[0]
+    letters = plain.any(axis=2)
+    assert (word[letters] == plain[letters]).all()
+
+
+def test_siren_turns_once_per_colour():
+    frames = scenes.siren(28, 18, colors=["red", "blue"])
+    assert len(frames) == 8
+    left, front, right, back = (f[:-3].any(axis=2).sum(axis=0) for f in frames[:4])  # above the base
+    middle = 28 // 2
+    assert left[:middle - 5].sum() > 0 and left[middle + 6:].sum() == 0
+    assert right[middle + 6:].sum() > 0 and right[:middle - 5].sum() == 0
+    assert back[:middle - 6].sum() == 0 and back[middle + 7:].sum() == 0
+    assert front[:middle - 5].sum() > 0 and front[middle + 6:].sum() > 0
+    blue = np.array(scenes.COLORS["blue"])
+    assert (frames[4] == blue).all(axis=2).any() and not (frames[0] == blue).all(axis=2).any()
