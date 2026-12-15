@@ -59,6 +59,13 @@ case " $* " in
             while true; do
                 started=$SECONDS
                 "$PY" "$SHOW" "$@"
+                # 75: another show (e.g. one the web UI started) holds the
+                # show lock; never play next to it, and don't keep retrying
+                if [ $? -eq 75 ]; then
+                    echo "Another show is running: playlist loop stopped" >&2
+                    rm -f "$LOOP_PID_FILE"
+                    break
+                fi
                 # A run that ends within MIN_RUN seconds is an error (bad
                 # config, missing playlist): pause so it can't spin
                 if [ $((SECONDS - started)) -lt "$MIN_RUN" ]; then

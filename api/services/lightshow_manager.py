@@ -26,10 +26,12 @@ from threading import Event, Thread, Lock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
 
 import event_log
+from show_lock import EXIT_SHOW_RUNNING
 from api.core.config import APIConfig
 from api.models.schemas import LightshowState
 from api.services.button_manager import REPEAT_STATE_KEY
-from api.services.show_processes import default_runner, find_show_pids, show_loop_pid
+from api.services.show_processes import (default_runner, find_show_pids, show_loop_pid,
+                                         stop_requested_since)
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +111,7 @@ class LightshowManager:
         self._stop_event = Event()
         self._supervisor: Optional[Thread] = None
         self._spawned_at: Optional[float] = None
+        self._spawned_wall: Optional[float] = None
         # Last lines the current run printed, so a crash's cause reaches the
         # event log instead of only the API log.
         self._output_tail: deque = deque(maxlen=self.OUTPUT_TAIL_LINES)
@@ -210,8 +213,10 @@ class LightshowManager:
                 self.error_message = "Test mode is active - exit test mode first"
                 return False
 
-            # Never a second show next to one cron started (GPIO, audio)
-            found = None if self.process else self.adopted_show(fresh=True)
+            # Never a second show next to one cron started (GPIO, audio). A
+            # finished run left in self.process must not skip the check.
+            own_alive = self.process is not None and self.process.poll() is None
+            found = None if own_alive else self.adopted_show(fresh=True)
             if found:
                 self.error_message = self._adopted_message(found)
                 log.warning(self.error_message)
@@ -328,6 +333,7 @@ class LightshowManager:
             env=os.environ.copy()
         )
         self._spawned_at = time.monotonic()
+        self._spawned_wall = time.time()  # compared with the stop script's marker
         self._output_tail = deque(maxlen=self.OUTPUT_TAIL_LINES)
         self.output_thread = Thread(target=self._read_output,
                                     args=(self.process, self._output_tail), daemon=True)
@@ -364,6 +370,8 @@ class LightshowManager:
             proc.wait()
             if self._stop_event.is_set():
                 return
+            if self._stand_down(proc):
+                return
             ran = time.monotonic() - (self._spawned_at or 0)
             if ran < self.min_run_seconds:
                 fast_failures += 1
@@ -397,6 +405,17 @@ class LightshowManager:
                     self.process = None
                     self.state = LightshowState.IDLE
                     return
+                # A show started elsewhere since (by hand, cron between our
+                # songs): never start a second one next to it
+                found = self.adopted_show(fresh=True)
+                if found:
+                    self.process = None
+                    self.state = LightshowState.IDLE
+                    self.error_message = None
+                    log.warning("Playlist loop stopped: %s", self._adopted_message(found))
+                    record_event("show_stop", source="external", reason="other_show",
+                                 pid=(found["pids"] or [found["loop_pid"]])[0])
+                    return
                 try:
                     self._spawn(self._cmd)
                     self.state = LightshowState.PLAYING
@@ -409,6 +428,39 @@ class LightshowManager:
                     record_event("error", source="api", action="playlist_loop",
                                  message=self.error_message)
                     return
+
+    def _stand_down(self, proc: subprocess.Popen) -> bool:
+        """End the playlist loop when its run was ended from outside the API.
+
+        Two cases look like a song ending but are not, and starting the next
+        song in them plays two shows at once (or keeps a stopped show going):
+
+        - the run exited with EXIT_SHOW_RUNNING: another show holds the show
+          lock (py/show_lock.py)
+        - bin/stop_music_and_lights ran after this run started: cron's stop,
+          or bin/start_music_and_lights taking the show over
+
+        Returns:
+            True when the loop must stop (state and event are set here)
+        """
+        if proc.returncode == EXIT_SHOW_RUNNING:
+            reason, detail = "other_show", "another show holds the show lock"
+            state = LightshowState.IDLE
+        elif stop_requested_since(self.home, self._spawned_wall or 0.0):
+            reason, detail = "stop_script", "bin/stop_music_and_lights ran"
+            state = LightshowState.STOPPED
+        else:
+            return False
+        with self.lock:
+            if self._stop_event.is_set():
+                return True
+            self.process = None
+            self.current_song = None
+            self.state = state
+            self.error_message = None
+        log.warning("Playlist loop stopped: %s", detail)
+        record_event("show_stop", source="external", reason=reason)
+        return True
 
     def _looping(self) -> bool:
         return (self._supervisor is not None and self._supervisor.is_alive()

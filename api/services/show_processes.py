@@ -17,6 +17,8 @@ SHOW_SCRIPT = "synchronized_lights.py"
 BUTTON_SCRIPT = "buttonmanager.py"
 # bin/start_music_and_lights (cron) writes its playlist loop's PID here
 LOOP_PID_FILE = os.path.join("logs", "show_loop.pid")
+# bin/stop_music_and_lights touches this before it kills any show
+STOP_REQUEST_FILE = os.path.join("logs", "show_stop.request")
 
 
 def default_runner(argv: Sequence[str], timeout: float = 60.0,
@@ -98,6 +100,20 @@ def show_loop_pid(home: str, proc_dir: str = "/proc") -> Optional[int]:
     except (OSError, ValueError):
         return None
     return pid if "bin/start_" in cmdline else None
+
+
+def stop_requested_since(home: str, since: float) -> bool:
+    """
+    True if ``bin/stop_music_and_lights`` ran at or after ``since`` (epoch s).
+
+    The stop script touches :data:`STOP_REQUEST_FILE` before killing shows, so
+    a show this process started that ended after that was stopped from
+    outside (cron's stop, or a start script taking over), not a song ending.
+    """
+    try:
+        return os.path.getmtime(os.path.join(home, STOP_REQUEST_FILE)) >= since
+    except OSError:
+        return False
 
 
 def find_button_manager_pids(runner: Callable[..., Any] = default_runner) -> List[int]:
