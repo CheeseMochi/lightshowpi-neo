@@ -129,6 +129,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### 🐛 Notable Fixes
 
+- Multi-Pi shows: a postshow script that turns lights on past `always_off_channels`
+  (e.g. `random_pattern_ci.py`) does so on sACN clients again, as it does on the
+  server. Update both the server and the clients.
 - Repeat mode is the same in the web UI and on the buttons: the dashboard
   shows it whether you switched it on there or held the physical button, and
   either one switches it off. Stopping the show ends repeat mode.

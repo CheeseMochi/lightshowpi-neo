@@ -183,14 +183,15 @@ class TestClientReceive:
 
     def test_levels_round_trip(self, monkeypatch):
         net = self._client(monkeypatch, [packet([1.0, 0, 0, 1.0, 0, 0, 1.0])])
-        (levels,) = net.receive()
-        np.testing.assert_allclose(levels, [1, 0, 0, 1, 0, 0, 1])
+        (frame,) = net.receive()
+        np.testing.assert_allclose(frame.array, [1, 0, 0, 1, 0, 0, 1])
+        assert frame.use_overrides is True
 
     def test_all_off_frame_is_all_zero(self, monkeypatch):
         net = self._client(monkeypatch, [packet([1.0] * 7, sequence=0), packet([0.0] * 7, sequence=1)])
         net.receive()
-        (levels,) = net.receive()
-        assert not levels.any()
+        (frame,) = net.receive()
+        assert not frame.array.any()
 
     def test_out_of_order_packet_dropped(self, monkeypatch):
         net = self._client(monkeypatch, [packet([1.0] * 7, sequence=10), packet([0.0] * 7, sequence=9)])
@@ -215,8 +216,8 @@ class TestClientReceive:
         net = self._client(monkeypatch, [packet([1, 1, 1, 1], universe=100),
                                          packet([0.0, 1.0], universe=101)], boundary=4)
         net.receive()
-        (levels,) = net.receive()
-        np.testing.assert_allclose(levels, [1, 1, 1, 1, 0, 1])
+        (frame,) = net.receive()
+        np.testing.assert_allclose(frame.array, [1, 1, 1, 1, 0, 1])
 
     def test_control_plane_is_non_blocking(self, monkeypatch):
         net = make_sacn(monkeypatch, "sacn_client")
@@ -321,3 +322,103 @@ class TestOverridesEndToEnd:
         # Only the client's own config overrides (set_overrides: all False) are applied
         for channel in client.channels:
             assert all(c.args == (False,) for c in channel.set_always_off.call_args_list)
+
+
+class TestPrePostShowOverrideBypass:
+    """A postshow script's set_light(use_overrides=False) skips always_off on
+    the clients too, as it does on the server (legacy BcastPin carried the
+    flag; sACN frames dropped it until the source name carried it)."""
+
+    @staticmethod
+    def _name(net, index=-1):
+        return net.parse_e131_packet(packets_of(net.network_stream)[index])["source_name"]
+
+    def test_server_marks_frames_without_overrides(self, monkeypatch):
+        net = make_sacn(monkeypatch, "sacn_server", address="10.0.0.2")
+        net.broadcast(networking.BcastArray(array=np.full(7, 1.0), use_overrides=True))
+        assert self._name(net) == networking_sacn.SOURCE_NAME
+        net.broadcast(networking.BcastPin(pin=1, brightness=1.0, use_overrides=False))
+        assert self._name(net) == networking_sacn.SOURCE_NAME_NO_OVERRIDES
+        net.broadcast(networking.BcastArray(array=np.zeros(7), use_overrides=False))
+        assert self._name(net) == networking_sacn.SOURCE_NAME_NO_OVERRIDES
+
+    def test_bare_arrays_keep_overrides_on(self, monkeypatch):
+        # ambient mode rebroadcasts a plain list; legacy clients applied overrides to it
+        net = make_sacn(monkeypatch, "sacn_server", address="10.0.0.2")
+        net.broadcast(networking.BcastPin(pin=1, brightness=1.0, use_overrides=False))
+        net.broadcast([1.0] * 7)
+        assert self._name(net) == networking_sacn.SOURCE_NAME
+        net.broadcast(np.zeros(7))
+        assert self._name(net) == networking_sacn.SOURCE_NAME
+
+    def test_keepalive_resends_the_flag(self, monkeypatch):
+        net = make_sacn(monkeypatch, "sacn_server", address="10.0.0.2")
+        net.broadcast(networking.BcastPin(pin=1, brightness=1.0, use_overrides=False))
+        net._resend_last()
+        assert self._name(net) == networking_sacn.SOURCE_NAME_NO_OVERRIDES
+        assert net.parse_e131_packet(packets_of(net.network_stream)[-1])["dmx_data"][1] == 255
+
+    def test_every_universe_carries_the_flag(self, monkeypatch):
+        net = make_sacn(monkeypatch, "sacn_server", address="10.0.0.2", gpio_len=10, boundary=4)
+        net.broadcast(networking.BcastArray(array=np.ones(10), use_overrides=False))
+        names = {net.parse_e131_packet(p)["source_name"] for p in packets_of(net.network_stream)}
+        assert names == {networking_sacn.SOURCE_NAME_NO_OVERRIDES}
+
+    def test_unknown_source_name_applies_overrides(self, monkeypatch):
+        # other E1.31 senders and servers without this fix
+        net = make_sacn(monkeypatch, "sacn_client")
+        raw = bytes(E131Packet(name="Some Console", universe=100, data=[255] * 7).packet_data)
+        net.network_stream = FakeRecvSocket([raw])
+        (frame,) = net.receive()
+        assert frame.use_overrides is True
+
+    # --- server Hardware -> packets -> client Hardware with real Channels ----
+
+    def _setup(self, monkeypatch):
+        cm = SimpleNamespace(hardware=SimpleNamespace(gpio_len=7, physical_gpio_len=7,
+                                                      gpio_pins=list(range(7))))
+        monkeypatch.setattr(hardware_controller, "cm", cm)
+        server_net = make_sacn(monkeypatch, "sacn_server", address="10.0.0.2")
+        server = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        server.network = server_net
+        server.server = True
+        server.broadcast = server_net.broadcast
+        server.channels = [Mock() for _ in range(7)]
+        server.outputs = []
+
+        client_net = make_sacn(monkeypatch, "sacn_client")
+        client_net.control_stream = FakeRecvSocket([])
+        client = hardware_controller.Hardware.__new__(hardware_controller.Hardware)
+        client.network = client_net
+        client.server = False
+        client.outputs = []
+        client.channels = []
+        for pin in range(7):
+            channel = hardware_controller.Channel(pin, False, False, 100)
+            channel.action = Mock()
+            client.channels.append(channel)
+        # piclient: always_off_channels = 2 (1-based)
+        client.channels[1].set_always_off(True)
+        return server, server_net, client, client_net
+
+    def _deliver(self, server_net, client_net, client):
+        client_net.network_stream = FakeRecvSocket(packets_of(server_net.network_stream)[-1:])
+        client.receive_and_process()
+        return [c.last_output for c in client.channels]
+
+    def test_postshow_turn_on_light_lights_always_off_channel(self, monkeypatch):
+        server, server_net, client, client_net = self._setup(monkeypatch)
+        for light in range(7):
+            server.turn_on_light(light)          # what random_pattern_ci.py does
+        assert self._deliver(server_net, client_net, client) == [1, 1, 1, 1, 1, 1, 1]
+
+    def test_show_frames_keep_always_off(self, monkeypatch):
+        server, server_net, client, client_net = self._setup(monkeypatch)
+        server.set_array(np.ones(7, dtype="float32"), True)    # synchronized_lights
+        assert self._deliver(server_net, client_net, client) == [1, 0, 1, 1, 1, 1, 1]
+
+    def test_preshow_transitions_keep_always_off(self, monkeypatch):
+        # prepostshow transitions call turn_on_lights(True): overrides on, as on the server
+        server, server_net, client, client_net = self._setup(monkeypatch)
+        server.turn_on_lights(True)
+        assert self._deliver(server_net, client_net, client)[1] == 0
