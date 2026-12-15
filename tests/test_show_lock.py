@@ -97,3 +97,17 @@ def test_unopenable_lock_never_blocks_the_show(tmp_path, caplog):
     lock = show_lock.ShowLock(str(blocker / show_lock.LOCK_NAME))
     assert lock.acquire(wait=0) is True
     assert "running without it" in caplog.text
+
+
+def test_read_only_lock_file_still_locks(tmp_path):
+    # Left root-owned (not writable by the show user) by an old root run
+    path = lock_path(tmp_path)
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w") as f:
+        f.write("1\n")
+    os.chmod(path, 0o444)
+    first = show_lock.ShowLock(path)
+    assert first.acquire(wait=0) is True
+    second = show_lock.ShowLock(path)
+    assert second.acquire(wait=0) is False
+    first.release()

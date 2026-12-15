@@ -55,6 +55,14 @@ class ShowLock(object):
             # os.open fds are not inherited by children (PEP 446), so audio
             # decoders or mpg123 can't keep the lock after the show exits
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o664)
+        except PermissionError:
+            # Left root-owned by an old root run: flock works on a read-only
+            # fd too (only the PID can't be written)
+            try:
+                fd = os.open(self.path, os.O_RDONLY)
+            except OSError as e:
+                log.warning("could not open show lock %s (%s); running without it", self.path, e)
+                return True
         except OSError as e:
             log.warning("could not open show lock %s (%s); running without it", self.path, e)
             return True
