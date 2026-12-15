@@ -605,6 +605,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their overrides for them. Show frames and preshow/postshow transitions still
   apply them; ambient mode now matches the server too. Update the server and the
   clients; an older client simply keeps applying overrides.
+- **No more two shows at once (cron and the web UI).** Both songs played and the
+  relays and LEDs flipped between them every frame. `bin/start_music_and_lights`
+  (cron) first runs `bin/stop_music_and_lights`, which killed a show the web UI
+  had started; the API's playlist loop took that for a song ending and started
+  the next one next to cron's new loop. Killing a show by hand had the same
+  effect, and cron's 22:30 stop never stopped a web UI show. Now:
+  - `bin/stop_music_and_lights` touches `logs/show_stop.request` before killing
+    anything, and the API's playlist loop stops instead of starting the next song
+    when that happened during its song. It also checks for a show started
+    elsewhere before each next song, and a finished run no longer skips the
+    start-time check.
+  - `synchronized_lights.py` takes an exclusive lock (`logs/show.lock`, new
+    `py/show_lock.py`) before touching audio or GPIO. A second show waits up to
+    10 s (a stopped show may still be turning its lights off), then exits with
+    code 75 and says which PID holds it. The API's loop and the bin/ loops stop
+    on that code instead of retrying. `--createcache` doesn't take the lock.
 - **Repeat mode stays in sync between the web UI and the buttons.** The API
   and the button manager each kept their own repeat flag, so they drifted: a
   web UI toggle didn't run the button manager's repeat loop, and the max-songs

@@ -27,6 +27,16 @@ fi
 
 echo "Stopping lightshow and button manager..."
 
+# Tell the API's playlist loop this stop came from outside it (cron, a start
+# script taking over, by hand), before its song is killed: otherwise it takes
+# the kill for a song ending and starts the next one (two shows at once, or a
+# show that outlives the cron stop). See api/services/show_processes.py.
+mkdir -p "$SYNCHRONIZED_LIGHTS_HOME/logs" 2>/dev/null
+# rm first: a root-run stop may have left a root-owned marker that touch can't
+# update (removing it only needs write access to logs/)
+rm -f "$SYNCHRONIZED_LIGHTS_HOME/logs/show_stop.request" 2>/dev/null
+touch "$SYNCHRONIZED_LIGHTS_HOME/logs/show_stop.request" 2>/dev/null || true
+
 # Stop the playlist loop first so it can't start another song
 LOOP_PID_FILE="$SYNCHRONIZED_LIGHTS_HOME/logs/show_loop.pid"
 if [ -f "$LOOP_PID_FILE" ]; then

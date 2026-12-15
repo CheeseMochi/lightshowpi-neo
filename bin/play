@@ -28,4 +28,6 @@ for f in $@
 do
   filename=$(basename "$f")
   python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --file="$f"
+  # 75: another show holds the show lock
+  [ $? -eq 75 ] && break
 done

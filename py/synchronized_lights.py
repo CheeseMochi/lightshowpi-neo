@@ -242,6 +242,7 @@ cache_group.add_argument('--createcache', action="store_true",
 # Module-level imports
 import event_log
 import hardware_controller
+import show_lock
 import show_logging
 
 # These will be initialized in main when running as script
@@ -1381,6 +1382,20 @@ if __name__ == "__main__":
 
     # Setup log file (replaces any stderr handler an import-time warning created)
     show_logging.configure_show_logging(LOG_DIR, args.log)
+
+    # One show at a time, whoever started it (cron, the API, buttons, by hand):
+    # taken before any audio or GPIO, held until this process exits.
+    # --createcache plays nothing, so it may run next to a show.
+    if not args.createcache:
+        show_lock_held = show_lock.ShowLock(os.path.join(LOG_DIR, show_lock.LOCK_NAME))
+        if not show_lock_held.acquire():
+            holder = show_lock_held.holder()
+            message = ("Another show is already running%s; not starting a second one. "
+                       "Stop it first (web UI Stop, or bin/stop_music_and_lights)."
+                       % (" (PID %d)" % holder if holder else ""))
+            log.error(message)
+            print(message, file=sys.stderr)
+            sys.exit(show_lock.EXIT_SHOW_RUNNING)
 
     # Initialize hardware controller
     hc = hardware_controller.Hardware(param_config=args.config)

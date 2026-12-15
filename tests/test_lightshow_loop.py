@@ -167,3 +167,72 @@ def test_restart_keeps_looping(mgr):
     assert mgr.restart() is True
     before = len(mgr.runs())
     assert wait_for(lambda: len(mgr.runs()) >= before + 2)
+
+
+# --- two shows at once (2026-12-14): cron's start/stop and the show lock ----
+
+def touch_stop_marker(home):
+    marker = home / "logs" / "show_stop.request"
+    marker.parent.mkdir(exist_ok=True)
+    marker.touch()
+
+
+def test_stop_script_during_a_song_ends_the_loop(mgr, tmp_path, monkeypatch):
+    # bin/stop_music_and_lights (cron's stop, or start_music_and_lights taking
+    # over) kills our song: the loop must not take that for a song ending
+    monkeypatch.setenv("SONG_SECONDS", "0.6")
+    assert mgr.start() is True
+    assert wait_for(lambda: len(mgr.runs()) >= 1)
+    touch_stop_marker(tmp_path)
+    assert wait_for(lambda: not mgr.is_running(), timeout=5)
+    count = len(mgr.runs())
+    time.sleep(1.0)
+    assert len(mgr.runs()) == count, "a song started after the stop script ran"
+    assert mgr.state == LightshowState.STOPPED
+
+
+def test_old_stop_marker_is_ignored(mgr, tmp_path):
+    touch_stop_marker(tmp_path)
+    time.sleep(0.05)
+    assert mgr.start() is True
+    assert wait_for(lambda: len(mgr.runs()) >= 3), mgr.runs()
+    assert mgr.is_running()
+
+
+def test_lock_exit_ends_the_loop_without_error(mgr, monkeypatch):
+    # The run found another show holding py/show_lock.py's lock
+    from show_lock import EXIT_SHOW_RUNNING
+    monkeypatch.setenv("SONG_SECONDS", "0.3")
+    monkeypatch.setenv("SONG_EXIT", str(EXIT_SHOW_RUNNING))
+    assert mgr.start() is True
+    assert wait_for(lambda: not mgr.is_running(), timeout=5)
+    time.sleep(0.5)
+    assert len(mgr.runs()) == 1
+    assert mgr.state == LightshowState.IDLE
+    assert mgr.error_message is None
+
+
+def test_no_next_song_next_to_an_outside_show(mgr, monkeypatch):
+    found = {"pids": [4242], "loop_pid": None}
+    outside = {"show": None}
+    monkeypatch.setattr(mgr, "adopted_show", lambda fresh=False: outside["show"])
+    assert mgr.start() is True
+    assert wait_for(lambda: len(mgr.runs()) >= 1)
+    outside["show"] = found          # e.g. started by hand between our songs
+    assert wait_for(lambda: mgr.state == LightshowState.IDLE, timeout=5)
+    count = len(mgr.runs())
+    time.sleep(0.8)
+    assert len(mgr.runs()) == count
+
+
+def test_finished_run_does_not_skip_the_outside_show_check(mgr, monkeypatch):
+    # A run left in mgr.process after it ended (ERROR path) used to skip the check
+    done = Mock()
+    done.poll.return_value = 0
+    mgr.process = done
+    mgr.state = LightshowState.ERROR
+    monkeypatch.setattr(mgr, "adopted_show",
+                        lambda fresh=False: {"pids": [4242], "loop_pid": None})
+    assert mgr.start() is False
+    assert "PID 4242" in mgr.error_message
+    mgr.process = None
