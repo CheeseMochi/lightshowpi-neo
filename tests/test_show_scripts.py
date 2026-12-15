@@ -91,6 +91,17 @@ def test_start_loops_through_songs_until_stopped(home):
     assert len(runs(home)) == count, "loop kept starting songs after stop"
 
 
+def test_stop_leaves_the_stop_marker_for_the_api(home):
+    # The API's playlist loop reads it (show_processes.stop_requested_since)
+    home, env = home
+    marker = home / "logs" / "show_stop.request"
+    assert not marker.exists()
+    before = time.time() - 1
+    subprocess.run(["bash", str(home / "bin" / "stop_music_and_lights")], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+    assert marker.stat().st_mtime >= before
+
+
 def test_file_argument_plays_once(home):
     home, env = home
     subprocess.run(["bash", str(home / "bin" / "start_music_and_lights"), "--file=/tmp/x.mp3"],
