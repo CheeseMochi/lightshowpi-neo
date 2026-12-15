@@ -129,6 +129,10 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### 🐛 Notable Fixes
 
+- Two songs no longer play at once when cron starts the show while one started
+  from the web UI is playing. Only one show can run on a Pi now; a second one
+  stops with "Another show is already running (PID …)". Cron's stop time also
+  stops a show started from the web UI.
 - Repeat mode is the same in the web UI and on the buttons: the dashboard
   shows it whether you switched it on there or held the physical button, and
   either one switches it off. Stopping the show ends repeat mode.

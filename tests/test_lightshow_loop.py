@@ -199,6 +199,19 @@ def test_old_stop_marker_is_ignored(mgr, tmp_path):
     assert mgr.is_running()
 
 
+def test_lock_exit_ends_the_loop_without_error(mgr, monkeypatch):
+    # The run found another show holding py/show_lock.py's lock
+    from show_lock import EXIT_SHOW_RUNNING
+    monkeypatch.setenv("SONG_SECONDS", "0.3")
+    monkeypatch.setenv("SONG_EXIT", str(EXIT_SHOW_RUNNING))
+    assert mgr.start() is True
+    assert wait_for(lambda: not mgr.is_running(), timeout=5)
+    time.sleep(0.5)
+    assert len(mgr.runs()) == 1
+    assert mgr.state == LightshowState.IDLE
+    assert mgr.error_message is None
+
+
 def test_no_next_song_next_to_an_outside_show(mgr, monkeypatch):
     found = {"pids": [4242], "loop_pid": None}
     outside = {"show": None}

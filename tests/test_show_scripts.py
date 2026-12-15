@@ -26,7 +26,8 @@ pytestmark = [
 FAKE_PYTHON = """#!/bin/bash
 # Fake python: a "song" logs one line and lasts 0.5 s
 case "$*" in
-  *synchronized_lights.py*) echo "run $*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/runs.txt"; sleep 0.5 ;;
+  *synchronized_lights.py*) echo "run $*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/runs.txt"; sleep 0.5
+                            exit "${FAKE_SHOW_EXIT:-0}" ;;
   *-c*) echo False ;;
   *) exit 0 ;;
 esac
@@ -89,6 +90,19 @@ def test_start_loops_through_songs_until_stopped(home):
     count = len(runs(home))
     time.sleep(1.5)
     assert len(runs(home)) == count, "loop kept starting songs after stop"
+
+
+def test_loop_stops_when_another_show_holds_the_lock(home):
+    # synchronized_lights.py exits 75 when another show (e.g. the web UI's)
+    # holds py/show_lock.py's lock: cron's loop must not keep retrying
+    home, env = home
+    env = dict(env, FAKE_SHOW_EXIT="75")
+    subprocess.run(["bash", str(home / "bin" / "start_music_and_lights")], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+    assert wait_for(lambda: len(runs(home)) >= 1)
+    assert wait_for(lambda: not (home / "logs" / "show_loop.pid").exists())
+    time.sleep(1.5)
+    assert len(runs(home)) == 1
 
 
 def test_stop_leaves_the_stop_marker_for_the_api(home):

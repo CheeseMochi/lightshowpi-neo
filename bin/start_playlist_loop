@@ -27,5 +27,7 @@ $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights $$
 
 while true; do
     python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --playlist=$PLAYLIST
+    # 75: another show holds the show lock
+    [ $? -eq 75 ] && break
 done
 

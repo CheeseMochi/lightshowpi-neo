@@ -26,6 +26,7 @@ from threading import Event, Thread, Lock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
 
 import event_log
+from show_lock import EXIT_SHOW_RUNNING
 from api.core.config import APIConfig
 from api.models.schemas import LightshowState
 from api.services.button_manager import REPEAT_STATE_KEY
@@ -431,15 +432,21 @@ class LightshowManager:
     def _stand_down(self, proc: subprocess.Popen) -> bool:
         """End the playlist loop when its run was ended from outside the API.
 
-        bin/stop_music_and_lights ran after this run started (cron's stop, or
-        bin/start_music_and_lights taking the show over): that looks like a
-        song ending, and starting the next song then plays two shows at once
-        (or keeps a stopped show going).
+        Two cases look like a song ending but are not, and starting the next
+        song in them plays two shows at once (or keeps a stopped show going):
+
+        - the run exited with EXIT_SHOW_RUNNING: another show holds the show
+          lock (py/show_lock.py)
+        - bin/stop_music_and_lights ran after this run started: cron's stop,
+          or bin/start_music_and_lights taking the show over
 
         Returns:
             True when the loop must stop (state and event are set here)
         """
-        if stop_requested_since(self.home, self._spawned_wall or 0.0):
+        if proc.returncode == EXIT_SHOW_RUNNING:
+            reason, detail = "other_show", "another show holds the show lock"
+            state = LightshowState.IDLE
+        elif stop_requested_since(self.home, self._spawned_wall or 0.0):
             reason, detail = "stop_script", "bin/stop_music_and_lights ran"
             state = LightshowState.STOPPED
         else:

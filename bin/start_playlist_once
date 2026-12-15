@@ -29,6 +29,8 @@ SONGCOUNT=`wc -l $PLAYLIST | cut -f1 -d' '`
 for (( i=1; i<=$SONGCOUNT; i++ ))
 do
     python $SYNCHRONIZED_LIGHTS_HOME/py/synchronized_lights.py --playlist=$PLAYLIST
+    # 75: another show holds the show lock
+    [ $? -eq 75 ] && break
 done
 
 # Uncomment if you want to leave lights on after show
