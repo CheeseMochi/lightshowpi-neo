@@ -393,3 +393,16 @@ def test_sparkle_keeps_off_the_word():
     plain = scenes.text(28, 18, text="ICE", colors=[(120, 200, 255)], pulse=1)[0]
     letters = plain.any(axis=2)
     assert (word[letters] == plain[letters]).all()
+
+
+def test_siren_turns_once_per_colour():
+    frames = scenes.siren(28, 18, colors=["red", "blue"])
+    assert len(frames) == 8
+    left, front, right, back = (f[:-3].any(axis=2).sum(axis=0) for f in frames[:4])  # above the base
+    middle = 28 // 2
+    assert left[:middle - 5].sum() > 0 and left[middle + 6:].sum() == 0
+    assert right[middle + 6:].sum() > 0 and right[:middle - 5].sum() == 0
+    assert back[:middle - 6].sum() == 0 and back[middle + 7:].sum() == 0
+    assert front[:middle - 5].sum() > 0 and front[middle + 6:].sum() > 0
+    blue = np.array(scenes.COLORS["blue"])
+    assert (frames[4] == blue).all(axis=2).any() and not (frames[0] == blue).all(axis=2).any()

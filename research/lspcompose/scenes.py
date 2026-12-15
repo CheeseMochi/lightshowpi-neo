@@ -1158,6 +1158,44 @@ def warning(width, height):
     return finish(frames)
 
 
+def siren(width, height, colors=("red",)):
+    """A police light on a base, turning: the beam sweeps left, flashes straight out,
+    sweeps right, then faces away (4 frames per turn). With several ``colors`` each turn
+    takes the next one (e.g. red, blue)."""
+    cx, cy = (width - 1) / 2, height - 7
+    half = (2, 3, 4, 4, 4, 4)                   # the dome, row by row from the top
+    top = height - 3 - len(half)
+    yy, xx = np.mgrid[0:height, 0:width]
+    frames = []
+    for c in colors:
+        rgb = np.array(color(c), dtype=float)
+        for phase in ("left", "front", "right", "back"):
+            f = blank(width, height)
+            dx, dy = xx - cx, yy - cy
+            if phase in ("left", "right", "front"):     # a cone of light, fading out
+                sides = {"left": (dx < 0,), "right": (dx > 0,), "front": (dx < 0, dx > 0)}[phase]
+                spread = 0.55 if phase != "front" else 0.3
+                reach = width / 2 if phase != "front" else width / 3
+                for side in sides:
+                    cone = side & (np.abs(dy) <= np.abs(dx) * spread) & (np.abs(dx) > 4)
+                    fade = np.clip(1 - (np.abs(dx) - 4) / reach, 0, 1)
+                    on = cone & (fade > 0.15)
+                    f[on] = (rgb * (0.35 + 0.65 * fade[on, None])).astype(np.int32)
+            dome = rgb if phase != "back" else rgb * 0.35
+            for k, h in enumerate(half):
+                y = top + k
+                f[y, int(cx) - h + 1:int(cx) + h + 1] = dome.astype(np.int32)
+            if phase == "front":                # the lamp staring out at the street
+                f[top + 2:top + 4, int(cx):int(cx) + 2] = COLORS["white"]
+            elif phase in ("left", "right"):
+                x = int(cx) - 2 if phase == "left" else int(cx) + 3
+                f[top + 2:top + 4, x] = COLORS["white"]
+            f[height - 3:, int(cx) - 5:int(cx) + 7] = COLORS["darkgrey"]
+            f[height - 3, int(cx) - 5:int(cx) + 7] = COLORS["grey"]
+            frames.append(f)
+    return finish(frames)
+
+
 # name -> (draw function, cue defaults for the storyboard)
 SCENES: Dict[str, Tuple[Callable, dict]] = {
     "trot": (trot, {"step": "fps", "fps": 8}),
@@ -1188,4 +1226,5 @@ SCENES: Dict[str, Tuple[Callable, dict]] = {
     "calendar": (calendar, {"step": "beat", "beats_per_frame": 1}),
     "sparkle": (sparkle, {"step": "beat", "beats_per_frame": 0.5}),
     "warning": (warning, {"step": "beat", "beats_per_frame": 1}),
+    "siren": (siren, {"step": "beat", "beats_per_frame": 0.5}),
 }

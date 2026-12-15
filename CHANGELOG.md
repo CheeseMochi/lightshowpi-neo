@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   his eyes alone, a dog with one antler, a sled with a sack (looping or crossing once), a
   steaming mug, a beating or breaking heart, a tree whose lights twinkle or go out, a snowy
   street (optionally under a "no" sign), a present under a "no" sign, a door being padlocked,
-  a calendar page with a big number, ice glints round a word and a hazard sign. `text` takes
+  a calendar page with a big number, ice glints round a word, a hazard sign and a turning
+  police light. `text` takes
   `scale = 2` for big numbers.
 - **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
   Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
