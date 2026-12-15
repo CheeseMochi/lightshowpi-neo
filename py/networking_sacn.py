@@ -43,6 +43,18 @@ from e131packet import E131Packet
 # Named tuples for GPIO channel data
 SACNGPIOData = namedtuple('SACNGPIOData', ['universe', 'sequence', 'dmx_data'])
 
+# E1.31 source names. The server marks frames whose client relays must skip
+# always_on/always_off/invert (a pre/postshow script calling set_light with
+# use_overrides=False) with SOURCE_NAME_NO_OVERRIDES. It rides in every packet,
+# so it can't fall out of step with the levels; receivers that don't know it
+# (older clients, other E1.31 gear) only see a different display name and
+# apply overrides as before.
+SOURCE_NAME = 'LightShowPi'
+SOURCE_NAME_NO_OVERRIDES = 'LightShowPi;no-overrides'
+
+# Framing layer source name: 64 bytes, NUL padded
+_SOURCE_NAME_SLICE = slice(44, 108)
+
 
 class SACNNetworking(object):
     """sACN E1.31 network controller for GPIO channels with control plane.
@@ -80,6 +92,9 @@ class SACNNetworking(object):
         # Last levels sent, so a single-pin update (pre/post-show) can be sent
         # as a full frame: sACN has no "one channel" message
         self._levels = np.zeros(cm.hardware.gpio_len, dtype='float32')
+        # ...and whether client relays apply overrides to them (resent with
+        # them by the keepalive)
+        self._use_overrides = True
 
         # Last levels received (client), across all universes
         self._rx_levels = np.zeros(0, dtype='float32')
@@ -260,6 +275,11 @@ class SACNNetworking(object):
         - ``BcastPin``: one channel changed (pre/post-show); the full frame is
           resent with that channel updated
         - ``BcastOverrides``: forwarded to the control plane
+
+        ``use_overrides`` of a BcastPin/BcastArray goes out with the frame
+        (see SOURCE_NAME_NO_OVERRIDES), so a postshow that sets lights
+        without overrides does the same on the clients as on the server.
+        A bare ndarray/list keeps the flag of the frame before it.
         """
         if not args:
             return
@@ -274,10 +294,14 @@ class SACNNetworking(object):
             if isinstance(payload, networking.BcastPin):
                 if 0 <= payload.pin < len(self._levels):
                     self._levels[payload.pin] = payload.brightness
+                self._use_overrides = bool(payload.use_overrides)
                 levels = self._levels
             else:
                 if isinstance(payload, networking.BcastArray):
+                    self._use_overrides = bool(payload.use_overrides)
                     payload = payload.array
+                # a bare ndarray/list (ambient mode's rebroadcast of its
+                # set_array frame) keeps the last frame's flag
                 levels = np.asarray(payload, dtype='float32').ravel()
                 if len(levels) == len(self._levels):
                     self._levels[:] = levels
@@ -293,7 +317,10 @@ class SACNNetworking(object):
         self.send_levels(self._levels)
 
     def send_levels(self, brightness_array):
-        """Encode levels (0.0-1.0) as DMX (0-255) and send them as E1.31."""
+        """Encode levels (0.0-1.0) as DMX (0-255) and send them as E1.31.
+
+        The source name carries the current ``use_overrides`` flag.
+        """
         if self.network_stream is None:
             log.debug("sACN stream closed, skipping broadcast")
             return
@@ -307,6 +334,7 @@ class SACNNetworking(object):
 
         targets = self.target_addresses if (self.target_addresses and not self.enable_multicast) \
             else [self.target_address]
+        name = SOURCE_NAME if self._use_overrides else SOURCE_NAME_NO_OVERRIDES
 
         # Send data across one or more universes
         for univ_idx in range(num_universes):
@@ -322,7 +350,7 @@ class SACNNetworking(object):
                 universe_data = [0]
 
             packet = E131Packet(
-                name='LightShowPi',
+                name=name,
                 universe=universe,
                 data=universe_data,
                 sequence=self.sequence_num
@@ -386,10 +414,12 @@ class SACNNetworking(object):
         """Receive one E1.31 packet and return its levels.
 
         Returns:
-            ``(levels,)`` with ``levels`` a float32 ndarray (0.0-1.0) of the
-            channels the server sent, or None for an invalid, out-of-order or
-            timed-out packet. Clients map server channels with
-            ``[network] channels``; anything the server didn't send reads as 0.
+            ``(BcastArray(levels, use_overrides),)`` with ``levels`` a float32
+            ndarray (0.0-1.0) of the channels the server sent, or None for an
+            invalid, out-of-order or timed-out packet. Clients map server
+            channels with ``[network] channels``; anything the server didn't
+            send reads as 0. ``use_overrides`` is False only for frames the
+            server marked with SOURCE_NAME_NO_OVERRIDES.
         """
         try:
             data, address = self.network_stream.recvfrom(1144)
@@ -433,7 +463,8 @@ class SACNNetworking(object):
         self._rx_levels[offset:end] = 0.0
         self._rx_levels[offset:needed] = dmx
 
-        return (self._rx_levels.copy(),)
+        use_overrides = parsed.get('source_name') != SOURCE_NAME_NO_OVERRIDES
+        return (networking.BcastArray(array=self._rx_levels.copy(), use_overrides=use_overrides),)
 
     def receive_control_message(self):
         """Receive control messages from control plane (non-blocking).
@@ -519,10 +550,14 @@ class SACNNetworking(object):
             while len(dmx_data) > 1 and dmx_data[-1] == 0:
                 dmx_data.pop()
 
+            source_name = bytes(data[_SOURCE_NAME_SLICE]).split(b'\x00', 1)[0] \
+                .decode('utf-8', errors='replace')
+
             return {
                 'universe': universe,
                 'sequence': sequence,
-                'dmx_data': dmx_data
+                'dmx_data': dmx_data,
+                'source_name': source_name,
             }
 
         except Exception as e:

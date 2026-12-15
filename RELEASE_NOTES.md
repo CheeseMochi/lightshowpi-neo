@@ -129,6 +129,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### 🐛 Notable Fixes
 
+- Multi-Pi shows: a postshow script that turns lights on past `always_off_channels`
+  (e.g. `random_pattern_ci.py`) does so on sACN clients again, as it does on the
+  server. Update both the server and the clients.
 - Two songs no longer play at once when cron starts the show while one started
   from the web UI is playing. Only one show can run on a Pi now; a second one
   stops with "Another show is already running (PID …)". Cron's stop time also

@@ -595,6 +595,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **sACN clients: postshow lights skip always on/off again.** A pre/postshow
+  script that sets lights without overrides (`hc.turn_on_light(n)`, as
+  `random_pattern_ci.py` does) lit an `always_off` channel on the server but not
+  on `sacn_client` Pis: sACN frames dropped the `use_overrides` flag that legacy
+  `BcastPin` messages carried, so clients applied overrides to every frame. The
+  server now marks such frames with the E1.31 source name
+  `LightShowPi;no-overrides` (in every packet and keepalive), and clients skip
+  their overrides for them. Show frames and preshow/postshow transitions still
+  apply them; ambient mode now matches the server too. Update the server and the
+  clients; an older client simply keeps applying overrides.
 - **No more two shows at once (cron and the web UI).** Both songs played and the
   relays and LEDs flipped between them every frame. `bin/start_music_and_lights`
   (cron) first runs `bin/stop_music_and_lights`, which killed a show the web UI
