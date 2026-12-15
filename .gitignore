@@ -171,3 +171,6 @@ config/testbed.cfg
 research/lyrics/
 research/storyboards/*
 !research/storyboards/example.toml
+# your own scene drawings (characters you can't publish, one-offs); see its __init__.py
+research/lspcompose/scenes/local/*
+!research/lspcompose/scenes/local/__init__.py

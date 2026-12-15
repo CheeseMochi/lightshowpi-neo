@@ -9,7 +9,7 @@ The output is `research/storyboards/<song>.toml`, built with
 `python -m lspcompose.storyboard build` into GIFs (`research/animations/<song>/`) and the
 lab's Matrix tab file (`research/shows/<song>.json`). Steve previews it in the Matrix tab and
 sends it to the Pi from there. Read the docstrings at the top of
-`research/lspcompose/storyboard.py` (file format) and `research/lspcompose/scenes.py`
+`research/lspcompose/storyboard.py` (file format) and `research/lspcompose/scenes/__init__.py`
 (drawings), and `research/storyboards/example.toml` (a whole song), before you start.
 Storyboards for Steve's songs live in `research/storyboards/<song>.toml` and are **gitignored**:
 they're his show, not the repo's. Start a new one by copying the example.
@@ -55,8 +55,13 @@ best, not word-level: say so to Steve.
   (`step`, `beats_per_frame`, `fps`, `accent`, `once`) and the drawing's options go alongside.
   `once = true` plays the frames exactly once per section: use it for scrolling text and
   things that cross the grid.
-- New drawings go in `scenes.py` and need a test in `tests/test_research_storyboard.py`
-  (the parametrized test covers new `SCENES` entries automatically). Keep them chunky: the grid
+- New drawings go in a themed module of `research/lspcompose/scenes/` (a new song with its
+  own imagery gets its own module), registered with `@scene(step=..., ...)` from `core`, and
+  need a test in `tests/test_research_scenes.py` (the parametrized test covers every registered
+  scene automatically). A new module is imported in `scenes/__init__.py`.
+- Drawings that can't be published (film or TV characters, Steve's private one-offs) go in
+  `research/lspcompose/scenes/local/`, which is gitignored and loaded automatically. Never
+  commit them. Keep them chunky: the grid
   is about 28x18 bulbs seen from the street, and Steve rejected 1-pixel text. Use
   `text_sprite` (bold 7-row font) for words, 2-pixel strokes where it matters, and black for off.
   Make loops periodic so they don't jump.
@@ -87,4 +92,4 @@ into his checkout, or to rerun `build` there.
   to play it. Only the real grid shows how it actually looks: put the check in his Show Week
   Checklist doc.
 - Don't commit the song's storyboard: it's gitignored and stays on Steve's Mac. Commit new scenes
-  and their tests (and changes to the example). The GIFs and the show file are gitignored too.
+  and their tests (and changes to the example), except the `scenes/local/` ones. The GIFs and the show file are gitignored too.

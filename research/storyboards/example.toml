@@ -10,7 +10,7 @@
 # where each verse and chorus starts. Beat numbers follow the music even when
 # the tempo drifts, so prefer them to seconds. Everything else (which scene
 # plays, what it says, its colours) is yours to change. The drawings and
-# their options are listed in lspcompose/scenes.py.
+# their options are in the lspcompose/scenes/ package (see its __init__.py).
 #
 # This made-up song: an 8-beat intro, then verse (32 beats: four lines of 8)
 # and chorus (16 beats: four lines of 4) twice, a 16-beat tag, and an ending.
