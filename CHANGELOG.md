@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   send to the Pi. `timing <song>` lists the beats, sections and sung phrases (from the Demucs
   vocals) to write one against. Night and day looks (`style`). A worked example is in
   `research/storyboards/example.toml`; your own storyboards there are gitignored.
+  More drawings: a green grump's face in poses (with or without a Santa hat, an alarm border),
+  his eyes alone, a dog with one antler, a sled with a sack (looping or crossing once), a
+  steaming mug, a beating or breaking heart, a tree whose lights twinkle or go out, a snowy
+  street (optionally under a "no" sign), a present under a "no" sign, a door being padlocked,
+  a calendar page with a big number, ice glints round a word and a hazard sign. `text` takes
+  `scale = 2` for big numbers.
 - **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
   Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
   (pause and scrub included, with the tried brightness and wiring), run the wiring check, or
