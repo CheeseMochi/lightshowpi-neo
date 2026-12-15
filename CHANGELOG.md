@@ -31,7 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   street (optionally under a "no" sign), a present under a "no" sign, a door being padlocked,
   a calendar page with a big number, ice glints round a word, a hazard sign and a turning
   police light. `text` takes
-  `scale = 2` for big numbers.
+  `scale = 2` for big numbers. The drawings are now a package, `lspcompose/scenes/` (core,
+  words, effects, holiday, donkey, grump), each registering its scenes with `@scene(...)`; your
+  own drawings in the gitignored `lspcompose/scenes/local/` load automatically, for characters
+  and one-offs that can't be published.
 - **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
   Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
   (pause and scrub included, with the tried brightness and wiring), run the wiring check, or
