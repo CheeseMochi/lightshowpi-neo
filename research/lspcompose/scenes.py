@@ -1121,7 +1121,7 @@ def sparkle(width, height, n=8, text="", colors=("white", (120, 200, 255))):
         word = f.any(axis=2)                    # glints stay off the letters
         for x, y, phase in stars:
             age = (t - phase) % n
-            if word[y - 1:y + 2, x - 1:x + 2].any() or age > 1:
+            if word[max(0, y - 2):y + 3, max(0, x - 2):x + 3].any() or age > 1:
                 continue
             if age == 0:                        # a flare: a plus with a bright middle
                 for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
