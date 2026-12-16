@@ -730,7 +730,8 @@ class LightshowManager:
 
     def restart(self, source: str = "api", user: Optional[str] = None) -> bool:
         """
-        Restart the lightshow with current settings (playlist and mode).
+        Restart the lightshow in the current mode. The configured playlist is
+        re-read; a playlist the caller named on start is kept.
 
         Args:
             source: Who asked, for the event log

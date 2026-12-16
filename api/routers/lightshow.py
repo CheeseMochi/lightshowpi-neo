@@ -343,7 +343,8 @@ async def restart_lightshow(
 
     **Requires:** Admin authentication
 
-    Stops and then starts the lightshow with the current playlist.
+    Stops and then starts the lightshow in the current mode, re-reading the
+    configured playlist (a playlist chosen explicitly on start is kept).
     Useful for recovering from errors.
 
     **Returns:**
