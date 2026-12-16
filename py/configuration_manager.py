@@ -156,20 +156,52 @@ class Configuration(object):
             outputs.append(values)
         self.outputs = outputs
 
-    def load_config(self):
-        """Load config files into ConfigParser instance"""
-        self.config.read_file(open(self.config_dir + 'defaults.cfg'))
-
-        overrides = list()
+    def _overrides_file(self):
+        """The overrides file layered on defaults.cfg (param_config or overrides.cfg)."""
         if self.param_config:
             # Handle both absolute paths (e.g., from tests) and relative paths
             if os.path.isabs(self.param_config):
-                overrides.append(self.param_config)
-            else:
-                overrides.append(self.config_dir + self.param_config)
-        else:
-            overrides.append(self.config_dir + "overrides.cfg")
-        self.config.read(overrides)
+                return self.param_config
+            return self.config_dir + self.param_config
+        return self.config_dir + "overrides.cfg"
+
+    def load_config(self):
+        """Load config files into ConfigParser instance"""
+        with open(self.config_dir + 'defaults.cfg') as defaults:
+            self.config.read_file(defaults)
+        self.config.read([self._overrides_file()])
+
+    def _playlist_path_from(self, config):
+        """``[lightshow] playlist_path`` from a parsed config, with $SYNCHRONIZED_LIGHTS_HOME expanded."""
+        playlist_path = config.get('lightshow', 'playlist_path',
+                                   fallback='$SYNCHRONIZED_LIGHTS_HOME/music/sample/.playlist')
+        playlist_path = (playlist_path or '').replace('$SYNCHRONIZED_LIGHTS_HOME',
+                                                      self.home_dir or '')
+        return playlist_path or "/home/pi/music/.playlist"
+
+    def refresh_playlist_path(self):
+        """Re-read ``[lightshow] playlist_path`` from the config files on disk.
+
+        For long-running readers (the API), so a new playlist in overrides.cfg
+        applies without a restart. Updates ``self.lightshow.playlist_path`` and
+        returns it. If the files can't be read or parsed (say, half-way through
+        an edit), the old value stays and a warning is logged.
+        """
+        fresh = configparser.RawConfigParser(allow_no_value=True)
+        try:
+            with open(self.config_dir + 'defaults.cfg') as defaults:
+                fresh.read_file(defaults)
+            fresh.read([self._overrides_file()])
+            playlist_path = self._playlist_path_from(fresh)
+        except (OSError, configparser.Error) as error:
+            log.warning("Could not re-read playlist_path, keeping %s: %s",
+                        self.lightshow.playlist_path, error)
+            return self.lightshow.playlist_path
+        if playlist_path != self.lightshow.playlist_path:
+            log.info("playlist_path changed: %s -> %s", self.lightshow.playlist_path, playlist_path)
+            self.lightshow.set_value("playlist_path", playlist_path)
+            self.lightshow.config["playlist_path"] = playlist_path
+        return playlist_path
 
     # handle the program state / next 3 methods
     def load_state(self):
@@ -756,13 +788,7 @@ class Configuration(object):
                                                        fallback='ICY-META: StreamTitle=')
         lghtshw["stream_song_exit_count"] = self.config.getint(ls, 'stream_song_exit_count', fallback=0)
 
-        playlist_path = self.config.get(ls, 'playlist_path',
-                                        fallback='$SYNCHRONIZED_LIGHTS_HOME/music/sample/.playlist')
-        playlist_path = playlist_path.replace('$SYNCHRONIZED_LIGHTS_HOME', self.home_dir)
-        if playlist_path:
-            lghtshw["playlist_path"] = playlist_path
-        else:
-            lghtshw["playlist_path"] = "/home/pi/music/.playlist"
+        lghtshw["playlist_path"] = self._playlist_path_from(self.config)
 
         # Per-song variant sequences: <sequences_dir>/<song>/<variant>.csv
         sequences_dir = (self.config.get(ls, 'sequences_dir', fallback='') or '').strip()

@@ -1,8 +1,11 @@
 """
 Config editor router: view and edit the show's config files (admin only).
 
-Changes apply from the next song (each song is a new show process). Settings
-the API itself reads ([api], [buttons], [devices]) need an API restart.
+Changes apply from the next song (each song is a new show process). The API
+re-reads [lightshow] playlist_path whenever it needs it, so a new playlist
+applies from the next show start. The other settings the API itself reads
+([api], [buttons], [devices], [lightshow] sequences_dir and
+allow_sequence_audition) need an API restart.
 """
 
 import configparser
@@ -69,8 +72,9 @@ class ConfigWriteResult(BaseModel):
     sha256: str
     backup: Optional[str] = None
     warnings: List[str] = []
-    note: str = ("Saved. Show settings apply from the next song; "
-                 "API settings ([api], [buttons], [devices]) need an API restart.")
+    note: str = ("Saved. Show settings apply from the next song, and a new playlist_path "
+                 "from the next show start. API settings ([api], [buttons], [devices], "
+                 "[lightshow] sequences_dir and allow_sequence_audition) need an API restart.")
 
 
 class ConfigBackup(BaseModel):

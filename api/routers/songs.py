@@ -21,6 +21,7 @@ import event_log  # py/ is on sys.path (api/core/config.py, pytest pythonpath)
 import matrix_show
 import sequence_select
 from api.core.auth import get_current_user, require_admin
+from api.core.config import refresh_playlist_path
 from api.services.lightshow_manager import LightshowManager, get_lightshow_manager
 from api.services.songs import (MAX_VARIANT_BYTES, SETTINGS_KEYS, SongError, SongLibrary,
                                 expected_channels)
@@ -50,7 +51,8 @@ def get_library(_user: dict = Depends(get_current_user)) -> SongLibrary:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Configuration not loaded")
     cm = _config.cm
-    return SongLibrary(playlist_path=cm.lightshow.playlist_path,
+    # Re-read so a new playlist in overrides.cfg shows without an API restart
+    return SongLibrary(playlist_path=refresh_playlist_path(_config),
                        home_dir=cm.home_dir or '',
                        sequences_dir=cm.lightshow.sequences_dir,
                        gpio_len=expected_channels(cm),

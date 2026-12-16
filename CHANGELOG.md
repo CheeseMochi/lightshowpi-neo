@@ -605,6 +605,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **A new playlist applies without an API restart.** The API read `[lightshow] playlist_path`
+  once at startup, so after a new playlist went into `overrides.cfg` the Songs page, the public
+  page and every show start (and Restart, which reused the running playlist) kept the old one.
+  The API now re-reads `playlist_path` from the config files whenever it needs it; Restart reuses
+  only a playlist that was chosen explicitly. The config editor now says which settings still
+  need an API restart (`[lightshow] sequences_dir` and `allow_sequence_audition` were missing).
 - **sACN clients: postshow lights skip always on/off again.** A pre/postshow
   script that sets lights without overrides (`hc.turn_on_light(n)`, as
   `random_pattern_ci.py` does) lit an `always_off` channel on the server but not

@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
 
 import event_log
 from show_lock import EXIT_SHOW_RUNNING
-from api.core.config import APIConfig
+from api.core.config import APIConfig, refresh_playlist_path
 from api.models.schemas import LightshowState
 from api.services.button_manager import REPEAT_STATE_KEY
 from api.services.show_processes import (default_runner, find_show_pids, show_loop_pid,
@@ -99,6 +99,7 @@ class LightshowManager:
         self.state = LightshowState.IDLE
         self.current_song: Optional[str] = None
         self.current_playlist: Optional[str] = None
+        self.requested_playlist: Optional[str] = None
         self.current_mode: Optional[str] = None
         self.test_mode = None  # TestModeManager, set via set_test_mode_manager()
         self.lock = Lock()
@@ -228,6 +229,9 @@ class LightshowManager:
                 self.current_mode = mode
                 self.current_song = None
                 self.current_playlist = None
+                # Only a playlist the caller named sticks on restart(); without
+                # one, restart() re-reads the configured playlist
+                self.requested_playlist = playlist
 
                 # Build command
                 cmd = [self.python_bin, self.synchronized_lights_script]
@@ -264,7 +268,8 @@ class LightshowManager:
                     # For other modes (audio-in, stream-in), config provides the mode
                     if not mode or mode == "playlist":
                         try:
-                            default_playlist = self.config.lightshow.playlist_path
+                            # Re-read: overrides.cfg may name a new playlist since startup
+                            default_playlist = refresh_playlist_path(self.config)
                             if default_playlist:
                                 # Expand environment variables in path
                                 default_playlist = os.path.expandvars(default_playlist)
@@ -734,7 +739,9 @@ class LightshowManager:
         Returns:
             bool: True if restarted successfully
         """
-        playlist = self.current_playlist
+        # The configured playlist is re-read on start, so a new playlist_path
+        # applies; only one the caller named explicitly is reused
+        playlist = self.requested_playlist
         mode = self.current_mode
 
         if not self.stop(source=source, user=user):

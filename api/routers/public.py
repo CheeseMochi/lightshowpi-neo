@@ -30,7 +30,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict
 
-import api.core.config  # noqa: F401  (puts py/ on sys.path)
+from api.core.config import refresh_playlist_path  # also puts py/ on sys.path
 from api.core.rate_limit import RateLimiter, client_ip
 from api.routers.schedules import get_optional_scheduler
 from api.services import event_analytics, song_tags
@@ -153,7 +153,7 @@ def read_state(api_config) -> Dict[str, str]:
 
 def read_playlist_entries(api_config) -> List[list]:
     """Entries of ``[lightshow] playlist_path``; empty when unset or missing. Never exits."""
-    path = getattr(getattr(api_config, "lightshow", None), "playlist_path", "") or ""
+    path = refresh_playlist_path(api_config)
     if not path or not os.path.isfile(path):
         return []
     return read_playlist(path)

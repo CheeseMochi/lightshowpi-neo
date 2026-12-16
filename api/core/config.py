@@ -266,6 +266,26 @@ class APIConfig:
         self.cm.load_state()
 
 
+def refresh_playlist_path(api_config) -> str:
+    """
+    The configured ``[lightshow] playlist_path``, re-read from the config files.
+
+    The API loads the config once at startup; this makes a new playlist in
+    overrides.cfg apply without an API restart. Stand-in configs (tests) that
+    have no real Configuration just give their ``lightshow.playlist_path``.
+
+    Returns:
+        str: The playlist path, or "" when none is configured
+    """
+    cm = getattr(api_config, "cm", None)
+    if isinstance(cm, Configuration):
+        try:
+            return cm.refresh_playlist_path() or ""
+        except Exception as e:  # never break a request over a config re-read
+            log.warning(f"Could not re-read playlist_path: {e}")
+    return getattr(getattr(api_config, "lightshow", None), "playlist_path", "") or ""
+
+
 def get_api_config() -> APIConfig:
     """
     Get API configuration instance.

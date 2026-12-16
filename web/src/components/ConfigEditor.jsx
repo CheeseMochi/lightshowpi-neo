@@ -247,8 +247,10 @@ export default function ConfigEditor({ onBack, onLogout }) {
       </header>
 
       <div className="warning-banner">
-        Show settings apply from the next song (each song is a new process).
-        API settings ([api], [buttons], [devices]) need an API restart.
+        Show settings apply from the next song (each song is a new process), and a
+        new playlist_path from the next show start or restart. API settings
+        ([api], [buttons], [devices], [lightshow] sequences_dir and
+        allow_sequence_audition) need an API restart.
       </div>
       {error && <div className="error-banner">{error}</div>}
       {notice && <div className="success-banner">{notice}</div>}

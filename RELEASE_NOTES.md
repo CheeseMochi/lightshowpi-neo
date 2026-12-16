@@ -129,6 +129,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### 🐛 Notable Fixes
 
+- Changing `playlist_path` in `overrides.cfg` no longer needs an API restart: the
+  Songs page shows the new playlist right away, and it plays from the next show start
+  or Restart.
 - Multi-Pi shows: a postshow script that turns lights on past `always_off_channels`
   (e.g. `random_pattern_ci.py`) does so on sACN clients again, as it does on the
   server. Update both the server and the clients.
