@@ -245,3 +245,68 @@ def test_a_broken_local_module_names_its_file(tmp_path):
 
 def test_missing_local_folder_loads_nothing(tmp_path):
     assert scenes.load_local(str(tmp_path / "nope")) == []
+
+
+# ---------------------------------------------------------------------------
+# Reindeer
+# ---------------------------------------------------------------------------
+
+def _count(frame, c):
+    return int((frame == np.array(scenes.color(c))).all(axis=2).sum())
+
+
+def test_reindeer_nose_takes_its_colour_and_glow_lights_the_sky():
+    plain = scenes.reindeer(28, 18, flakes=False, poses=["up"])[0]
+    red = scenes.reindeer(28, 18, nose="red", flakes=False, poses=["up"])[0]
+    lit = scenes.reindeer(28, 18, nose="red", glow=True, flakes=False, poses=["up"])[0]
+    assert _count(plain, "red") == 0 and _count(red, "red") == 4          # a 2x2 nose
+    reddish = lambda f: int(((f[..., 0].astype(int) - f[..., 2]) > 40).sum())  # noqa: E731
+    assert reddish(lit) > reddish(red) + 10
+
+
+def test_reindeer_hangs_its_head():
+    up, down = (scenes.reindeer_sprite(p, nose="red") for p in ("up", "down"))
+    nose_row = lambda s: int(np.where((s[..., :3] == scenes.color("red")).all(axis=2))[0].min())  # noqa: E731
+    assert nose_row(down) == nose_row(up) + 4
+    with pytest.raises(ValueError, match="unknown pose"):
+        scenes.reindeer_sprite("sideways")
+
+
+def test_reindeer_face_blinks_on_the_last_frame():
+    frames = scenes.reindeer_face(28, 18)
+    white = [_count(f, "white") for f in frames]
+    assert len(frames) == 4 and white[3] < white[0]
+
+
+def test_reindeer_row_fits_the_grid_and_bans_on_the_second_frame():
+    antler = scenes.REINDEER_COLORS["A"]
+    per_head = sum(row.count("A") for row in scenes.HEAD_FRONT)
+    for width, heads in ((27, 3), (28, 3), (40, 4)):
+        first = scenes.reindeer_row(width, 18)[0]
+        assert _count(first, antler) == heads * per_head       # every head whole on the grid
+    banned = scenes.reindeer_row(28, 18, ban=True)
+    assert _count(banned[1], "red") > _count(banned[0], "red") + 20
+
+
+def test_glow_is_the_nose_colour_and_small_without_rays():
+    big = scenes.glow(28, 18, nose="red")[0]
+    small = scenes.glow(28, 18, nose="red", radius=1, rays=False)[0]
+    assert big.any(axis=2).sum() > small.any(axis=2).sum()
+    assert (big[..., 0] >= big[..., 2]).all()
+
+
+def test_flight_crosses_once_and_loops_in_place():
+    cross = scenes.flight(28, 18, lead="red", cross=True)
+    sleigh_red = scenes.REINDEER_COLORS["R"]
+    assert _count(cross[0], sleigh_red) == 0 and _count(cross[-1], sleigh_red) == 0
+    assert _count(cross[len(cross) // 2], "red") > 0
+    loop = scenes.flight(28, 18)
+    assert len(loop) == 28
+
+
+def test_fog_loops_without_a_jump():
+    frames = scenes.fog(28, 18)
+    again = scenes.fog(28, 18, n=28)
+    assert len(frames) == 28 and np.array_equal(frames[0], again[0])
+    diff = np.abs(frames[-1].astype(int) - frames[0].astype(int)).mean()
+    assert diff < 12                     # the last frame leads smoothly back to the first
