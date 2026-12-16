@@ -11,7 +11,7 @@ import math
 import numpy as np
 
 from .core import (
-    blank, blit, blit_outlined, color, COLORS, finish, hills, no_sign, on_ground, scene, snow,
+    blank, blit, blit_outlined, color, COLORS, finish, hills, no_sign, on_ground, outline, scene, snow,
     sprite, STYLE
 )
 
@@ -69,7 +69,7 @@ BODY = (                          # rows 8-14
     "...DD..DD...DD..DD..",
 )
 
-HEAD_DROP = {"up": 0, "nod": 1, "down": 4}    # rows the head sinks (down: hanging it)
+HEAD_DROP = {"up": 0, "nod": 1, "down": 3}    # rows the head sinks (down: hanging it)
 
 
 def reindeer_sprite(pose: str = "up", nose=DARK_NOSE) -> np.ndarray:
@@ -77,12 +77,19 @@ def reindeer_sprite(pose: str = "up", nose=DARK_NOSE) -> np.ndarray:
     if pose not in HEAD_DROP:
         raise ValueError(f"unknown pose {pose!r} (known: {', '.join(HEAD_DROP)})")
     drop = HEAD_DROP[pose]
-    art = [list("." * REINDEER_W) for _ in range(len(HEAD))] + [list(r) for r in BODY]
-    for y, row in enumerate(HEAD):
-        for x, ch in enumerate(row):
-            if ch != ".":
-                art[y + drop][x] = ch
-    return sprite(["".join(r) for r in art], _palette(nose))
+    pal = _palette(nose)
+    out = sprite(["." * REINDEER_W] * len(HEAD) + list(BODY), pal)
+    head = sprite(HEAD, pal)
+    if drop > 1:                       # hung over the chest: a dark edge keeps it apart
+        head, x, y = outline(head), -1, drop - 1
+    else:
+        x, y = 0, drop
+    sh, sw = head.shape[:2]
+    for dy in range(sh):
+        for dx in range(sw):
+            if head[dy, dx, 3] and 0 <= x + dx < REINDEER_W and 0 <= y + dy < REINDEER_H:
+                out[y + dy, x + dx] = head[dy, dx]
+    return out
 
 
 def _nose_at(pose: str):

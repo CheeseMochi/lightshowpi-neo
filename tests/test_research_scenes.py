@@ -267,7 +267,7 @@ def test_reindeer_nose_takes_its_colour_and_glow_lights_the_sky():
 def test_reindeer_hangs_its_head():
     up, down = (scenes.reindeer_sprite(p, nose="red") for p in ("up", "down"))
     nose_row = lambda s: int(np.where((s[..., :3] == scenes.color("red")).all(axis=2))[0].min())  # noqa: E731
-    assert nose_row(down) == nose_row(up) + 4
+    assert nose_row(down) == nose_row(up) + scenes.HEAD_DROP["down"]
     with pytest.raises(ValueError, match="unknown pose"):
         scenes.reindeer_sprite("sideways")
 
