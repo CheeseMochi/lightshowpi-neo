@@ -1,4 +1,13 @@
 ---
-# Client Pis only receive light data from the server: no API (it would also
-# bring a scheduler that could start a second show on the client).
+# Client Pis only receive light data from the server. The API stays off by
+# default (it would also bring a scheduler that could start a second show on
+# the client); turn it on per host in inventory.yml with lsp_enable_api: true
+# once the API's client mode (no scheduler, no show manager) is deployed.
 lsp_enable_api: false
+
+# cron (default, unchanged boot) or systemd (lightshowpi-client.service).
+# Flip per host in inventory.yml; see deploy/README.md.
+lsp_client_boot: cron
+lsp_client_polkit: true
+lsp_wifi_powersave_off: true
+lsp_hw_watchdog: true

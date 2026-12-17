@@ -25,6 +25,19 @@ class LayoutOutput(BaseModel):
     channels: List[int]
 
 
+class FftSettings(BaseModel):
+    """The FFT show's audio settings ([audio_processing], SD_low/SD_high)."""
+    chunk_size: int
+    min_frequency: float
+    max_frequency: float
+    custom_channel_mapping: Optional[List[int]] = None       # 1-based band per base channel
+    custom_channel_frequencies: Optional[List[float]] = None
+    sd_low: float
+    sd_high: float
+    attenuate_pct: float = 0.0
+    decay_factor: float = 0.0
+
+
 class Layout(BaseModel):
     gpio_len: int
     physical: List[int]
@@ -33,6 +46,10 @@ class Layout(BaseModel):
     virtual_sources: List[int]
     outputs: List[LayoutOutput]
     channel_labels: Dict[str, str]
+    always_off: List[int] = []      # 0-based; [lightshow] always_off_channels (1-based there)
+    always_on: List[int] = []       # 0-based; [lightshow] always_on_channels
+    invert: List[int] = []          # 0-based; [lightshow] invert_channels
+    fft: Optional[FftSettings] = None
     warnings: List[str]
 
 
@@ -55,8 +72,12 @@ def get_layout(config_dir: str = Depends(get_config_dir),
     """
     Show channel ranges as ``[start, end)``: ``physical`` (GPIO), ``led_extend``
     (LED EXTEND/LEDONLY channels) and ``virtual`` (``[hardware]
-    virtual_channels``), each null when empty, plus every output's channels.
-    CSV sequences have ``gpio_len`` columns.
+    virtual_channels``), each null when empty, plus every output's channels
+    the relay overrides the show applies after the lights are computed
+    (``always_off``/``always_on``/``invert``, 0-based), and the
+    FFT show's audio settings (``fft``: chunk size, frequency range, channel
+    mapping and frequencies). CSV
+    sequences have ``gpio_len`` columns.
     """
     try:
         return channel_layout(config_dir, _relay_labels())

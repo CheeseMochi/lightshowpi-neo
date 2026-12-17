@@ -15,6 +15,279 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps: `docs/nanoleaf.md`.
 
 ### Added
+- **Pattern lab: your FFT settings, overrides and light names (research).** `/api/layout`
+  now reports the show's FFT settings (`fft`: `custom_channel_mapping`, min/max frequency,
+  `custom_channel_frequencies`, chunk size, `SD_low`/`SD_high`) and `always_on` channels.
+  The lab takes them from the saved layout instead of assuming `1,2,2,3,4,5,4` and chunk
+  2048; `--fft-mapping`/`--fft-chunk` still override them, and a layout from an older Pi
+  falls back with a warning. The Pi tab's new Lights panel lists each channel's band and relay
+  override and names the relays on the Pi; the preview and the Edit tab show the names and bands.
+- **Pattern lab: FFT benchmark (research).** `research/fft_bench.py` recomputes a song's FFT
+  cache in the lab and compares it with the `.sync` the Pi wrote (levels, mean, std,
+  brightness, relays on/off). A test builds the reference with the show's own decoder,
+  `fft.py`, `save_cache` and `update_lights`, and the lab must match it exactly.
+- **Pattern lab: matrix show storyboards (research).** `python -m lspcompose.storyboard build
+  <storyboard>` turns a TOML storyboard (scenes cued at beat numbers, with repeatable blocks
+  for choruses and verses) into drawn GIFs and the Matrix tab's show file, ready to preview and
+  send to the Pi. `timing <song>` lists the beats, sections and sung phrases (from the Demucs
+  vocals) to write one against. Night and day looks (`style`). A worked example is in
+  `research/storyboards/example.toml`; your own storyboards there are gitignored.
+  More drawings: a green grump's face in poses (with or without a Santa hat, an alarm border),
+  his eyes alone, a dog with one antler, a sled with a sack (looping or crossing once), a
+  steaming mug, a beating or breaking heart, a tree whose lights twinkle or go out, a snowy
+  street (optionally under a "no" sign), a present under a "no" sign, a door being padlocked,
+  a calendar page with a big number, ice glints round a word, a hazard sign and a turning
+  police light. `text` takes
+  `scale = 2` for big numbers. The drawings are now a package, `lspcompose/scenes/` (core,
+  words, effects, holiday, donkey, grump), each registering its scenes with `@scene(...)`; your
+  own drawings in the gitignored `lspcompose/scenes/local/` load automatically, for characters
+  and one-offs that can't be published.
+- **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and
+  Matrix tabs sends to the sACN grid from the Mac. It can mirror the LED preview as it plays
+  (pause and scrub included, with the tried brightness and wiring), run the wiring check, or
+  show the idle screens. Only one sender should drive the grid: stop the Pi's show first if it
+  does too.
+- **`tools/led_matrix_check.py idle`** draws the idle screens (clock, countdown) on the real
+  grid without a show. The check's test pictures moved to `py/matrix_check.py`, shared with the lab.
+- **Idle screens on an LED grid between songs.** While a preshow or postshow runs, a grid with
+  `idle_screens = clock,countdown` in its LED config rotates through a clock (time, AM/PM, date)
+  in a bold 7-row font (2-pixel strokes) and a countdown to `idle_countdown_date` (default Christmas, `12-25`),
+  `idle_dwell` seconds each (default 10), instead of following the relays. `idle_brightness`
+  lets the text run brighter than `max_brightness`. Other LED/Nanoleaf outputs keep their
+  `prepostshow_leds` behaviour, and the grid goes dark when the pre/postshow ends. Off by
+  default (blank `idle_screens`).
+- **Pattern lab: edit a sequence by hand (research).** The new Edit tab shows a song's sequence
+  as a timeline (time across, channels down, with sections, beats and loudness) to paint, erase,
+  select, copy, paste and move, with undo, beat snapping, zoom, playback and looping. Dimmable
+  channels take a level. Relay-limit problems are marked as you go, and a Fix button repairs them
+  on request. Edits are saved as new variants in `research/edits/` and added to the song's bundle,
+  so Compare, ratings and push see them; rebuilds add them back.
+- **Matrix shows: your own animations on an LED grid, per song section.** A song can have
+  `<sequences_dir>/<song>/matrix.json` (made in the pattern lab) with animations cued to its
+  sections, stepping on the beat with an optional beat accent. Turn it on with
+  `matrix_show = True` in the grid's LED config; elsewhere the matrix patterns play as before.
+  The picture follows song time, so throttled or dropped frames can't make it drift.
+  - Admin API: `GET`, `PUT` and `DELETE /api/songs/{index}/matrix-show`.
+  - **Pattern lab Matrix tab (research):** names the song's sections (repeats grouped), lets you
+    move, split and merge them, assigns GIF or PNG animations by section name, previews the grid
+    with the show's own LED code and sends the show to the Pi. Starter animations included.
+- **Pattern lab: LED simulator (research).** The Compare tab draws what the show's LED
+  configs (STRIP, MATRIX, GROUP, Nanoleaf) do with the selected variant, in time with the
+  preview, using the show's own LED code. It reads `deploy/local/<pi>/config` without changing
+  it, lets you try other LED settings next to the show's own, and gives a snippet to copy.
+- **Any wiring for LED grids:** `matrix_start`, `matrix_direction`, `matrix_zigzag`,
+  `matrix_skip_pixels` and `matrix_total_pixels` describe how the pixel string runs through
+  the grid and keep left-over pixels dark. The defaults are the layout used so far.
+  - New 27x18 template `config/contrib/matrix.led.cfg`.
+  - `tools/led_matrix_check.py` works for any grid size and shows corner colours and an
+    upright F to check the wiring.
+- **Pattern lab: band patterns and zoom (research).** Four new patterns aim at three
+  complaints about the composed looks: they're too blinky, they don't separate frequencies
+  as cleanly as the FFT show, and scale sweeps don't show.
+  - `bands_calm` is today's FFT look on the Pi's own bands and `custom_channel_mapping`,
+    with on/off minimums in beats. On Wizards in Winter each light switches 75 times a
+    minute, against the FFT's 191.
+  - `bands_zoom` makes runs travel across the display:
+    - Steve's zoom: when a passage's notes sit in one or two bands (the 92–97 s piano
+      passage in Wizards in Winter), that range is spread over every light and the lights
+      follow the loudest note.
+    - Run sweeps: each fast scale run the note tracker finds lights one band per note,
+      end to end. These cover the short runs between hits.
+  - `onset_pi` and `onset_pi_zoom` are the dynamic hit pattern on the FFT's bands instead
+    of an even mel split, with short gaps bridged. The zoom and sweeps are exempt from the
+    drop cut, which had been erasing `onset_runs`' sweeps. One that starts in a drop stays
+    dark for half a beat first (`zoom_dark_beats`), so the drop still reads.
+  - Zoom and sweeps give every light that is on in the show its own step (in `--order`,
+    else channel order) and skip the Pi's `always_off_channels`.
+  - The `onset_runs` pattern now runs on the FFT's bands too, keeping what sets it apart:
+    sweeps that fill the display (`sweep_style = "fill"`) and a flash of every light on
+    the first hit after a stop (`flash_starts`). The legacy `onset_runs` base keeps its
+    sweeps through the drop cut.
+  - Other existing patterns render byte-for-byte as before unless the layout has
+    `always_off` channels. New options: `bands` (base), `onset_bands` `bands = "pi"`,
+    `bridge_beats`, `zoom*`, `follow_*`, `sweep_runs`, `sweep_style`, `flash_starts`,
+    `quiet_damp` and `repeats`.
+  - Hit patterns can find hits on the whole song (`hits = "song"`): on each, the bands
+    carrying at least `hit_share` (0.3) of it fire together, instead of every band blipping
+    on its own. `onset_pi`, `onset_pi_zoom` and `onset_runs` use it.
+  - Sweeps walk (`sweep_style = "walk"`, the new default): a light up per rising note, down
+    per falling one, carrying on from the last run; `"pitch"` keeps the old mapping.
+  - Band patterns can light fewer bands in quiet passages (`dynamic`, `quiet_damp`, 0.3);
+    `bands_calm` and `bands_zoom` use it.
+  - Hit patterns can need bigger hits in quiet passages (`quiet_damp`); `onset_pi`,
+    `onset_pi_zoom` and `onset_runs` use 0.5.
+  - Steady repetition (a light pulsing every 8th or beat for two bars, like a guitar chug)
+    can chase across the pulsing lights or thin out (`repeats = "chase" | "thin"`,
+    `repeat_beats`); `bands_calm`, `bands_zoom`, `onset_pi`, `onset_pi_zoom` and `onset_runs`
+    chase.
+  - Band and hit patterns can use bands over the song's own range (`band_range = "song"`),
+    zoom where the bass drops out so the lights follow the voices (`zoom_bassless_db`), and
+    hit patterns can ignore silent bands' noise (`flux_floor_db`). New patterns
+    `bands_voices` and `onset_pi_voices` use all three, for a cappella songs and quiet solos.
+    Voices zoom lights one light at a time, held at least a beat (`voice_hold_beats`), at
+    least 4 semitones per light (`voice_semitones`).
+  - Run sweeps keep time with the run: they light from the run's first note even after a
+    drop (`sweep_dark_beats`, 0), each step lasts its note (not half a beat), long runs are
+    paced over the lights left instead of parking on the end light, the last light lets go
+    at the next note, and run notes are snapped onto the audio's onsets.
+- **`/api/layout` reports `always_off`**: the `[lightshow] always_off_channels` as 0-based
+  show channels. The pattern lab keeps them dark in every build (`bundle.py --dead`
+  overrides; `--dead none` for none).
+- **Button manager as its own service** (`bin/install_buttons_service.sh`).
+  The button manager drives the physical buttons and the audio relay, but
+  only cron's `bin/start_music_and_lights` started it, and
+  `bin/stop_music_and_lights` killed it. A show started from the web UI or
+  the schedule ran without it, so the audio button did nothing. The installer
+  sets up `lightshowpi-buttons.service` as the show user (not root) with this
+  Pi's paths; it starts at boot, restarts after a crash, is no longer stopped
+  with the API (`PartOf` removed), and the show stop scripts leave it
+  running. The dashboard warns when it isn't running
+  (`/api/buttons/status` `daemon_running`).
+- **Operators can run the show and every client box from the admin site.**
+  An operator account on the server (e.g. a neighbor, behind Cloudflare
+  Access) now gets the admin dashboard instead of "This account can only
+  manage a client box". It can:
+  - start, stop, skip and restart the show, and use the button actions;
+  - see the schedule, Activity and Insights;
+  - open **Clients** and manage every client box through the proxy.
+
+  Config, devices, schedule and song editing and test mode stay admin-only:
+  the dashboard hides them and the API answers 403 (`OPERATOR_ALLOWED` in
+  `tests/test_auth_hardening.py`). Setup: add the email to `admin_emails`,
+  `make tunnel`, and create the operator on the server. See
+  [docs/howto/client-box.md](docs/howto/client-box.md).
+- **Server keepalive** (`[network] keepalive_interval`, default 1 s, 0 = off).
+  The server sends only when lights change, so during a static stretch (a
+  postshow pattern held for minutes) clients heard nothing and couldn't tell
+  it from a dead server. It now resends its last frame after that many
+  seconds without a send:
+  - on the legacy transport (`server`, `serverjson`), byte for byte;
+  - on sACN, as a full frame, which also keeps E1.31 receivers that drop a
+    silent source after 2.5 s holding.
+
+  The client's packet age now stays low during static patterns. It runs only
+  while the show process does: between songs, after a stop and after a
+  one-shot `--state` nothing is sent. So `[client] silence_blackout_s` stays
+  0 by default; turn it on only above the longest such gap.
+- **Client metrics written every 15 s, not every second**: the client's
+  `lightshow_client.prom` now rewrites at most every `[client] metrics_interval`
+  seconds (default 15, Prometheus's scrape interval). The status JSON in
+  `/dev/shm` still updates every `status_interval`. This cuts the textfile
+  writes from about 86,000 a day to under 6,000.
+- **Client dashboard in the web UI**: on a client Pi (`/api/health` role
+  `client`), every page is a phone-friendly dashboard behind login, for
+  operator and admin accounts. It shows a green/amber/red banner from the
+  lightshow doctor, the checks that need a look (with hints, passing ones
+  folded into "N checks OK"), one tile per light with expected on/off and a
+  warning when the relay readback disagrees, and the buttons **Restart lights
+  program**, **Test the lights** (flash all or one at a time, 10 s) and
+  **Restart the box** (with a confirm dialog). It polls every 5 s while the
+  tab is visible. Technical details sit in a collapsed "Details for Steve"
+  section. On the server, a new **Clients** screen in the admin dashboard
+  lists the client Pis and opens the same dashboard through the
+  `/api/clients/{id}` proxy. Operator accounts on a server see "This account
+  can only manage a client box" instead of the admin dashboard. Devices shows
+  "last heard" for client Pis, and Activity labels `client_action` events.
+  How-to for the neighbor: [docs/howto/client-box.md](docs/howto/client-box.md).
+- **Admin proxy to client Pi APIs** (server/standalone, admin only):
+  `GET /api/clients` lists the client Pis from Devices with their last probe
+  status and whether a key is set (never the key). A fixed allowlist,
+  `/api/clients/{id}/status`, `doctor`, `show/restart|stop|start`, `reboot`
+  and `relay-test`, forwards to the client's `/api/client/*` on port 8000 with
+  `X-LSP-Client-Key`. The host comes only from Devices. Per-client keys come
+  from `LSP_CLIENT_KEYS=name=key,...` in the server's `api.env` (Ansible renders
+  it from `vault_lsp_client_keys`), with `LSP_CLIENT_KEY`/`[client] client_key`
+  as a shared fallback. A client that doesn't answer in 3 s (35 s for a relay
+  test) gives 504; a key the client refuses gives 502. `httpx` is now a runtime
+  dependency.
+- **Client Pi status file and Prometheus metrics** (off by default): with
+  `[client] status_enabled = True`, a network client writes
+  `/dev/shm/lightshowpi/client_status.json` once a second (packet counts and
+  age, expected on/off per channel, overrides, GPIO readback of the relay
+  pins) from its own thread, so it keeps updating when packets stop.
+  `metrics_textfile_dir` also writes `lightshow_client.prom` for
+  node_exporter's textfile collector. Optional `silence_blackout_s` turns the
+  client's channels off after N seconds without frames (0 = off, relays hold
+  their last state as before).
+- **Monitoring with Prometheus and Grafana** (Ansible, optional; the show
+  doesn't depend on it, and `node_exporter_enabled: false` on a host leaves
+  that Pi out):
+  `make monitoring` installs `prometheus-node-exporter` on every Pi, with the
+  `wifi` and `systemd` collectors (`lightshowpi*`, `cloudflared*`, `ssh*`
+  units only) and a textfile directory
+  (`/run/lightshowpi/node-exporter`, in RAM so metrics never write to the SD
+  card, recreated at boot by tmpfiles.d, writable by the show user's group),
+  plus an `rpi-throttled` timer that exports the `vcgencmd get_throttled`
+  bits every 30 s (`rpi_undervoltage_now` etc.). Hosts in a new `metrics`
+  inventory group get Prometheus (30-day retention, targets generated from
+  the inventory) and Grafana with a provisioned "LightShowPi fleet" dashboard
+  (a row per Pi) and alerts for a Pi down, under-voltage, relay mismatch,
+  low disk and a hot CPU, sent to an ntfy topic on your phone. New vault
+  keys `vault_grafana_admin_password` and `vault_grafana_ntfy_topic`. See
+  `docs/monitoring.md`.
+- **Client show under systemd, with a supervisor**: Ansible installs
+  `lightshowpi-client.service` on client Pis. It has `Restart=always` and
+  cleans up the GPIO before and after. Setting `lsp_client_boot: systemd`
+  enables the unit and drops the `@reboot` cron start; the default, `cron`,
+  changes nothing. A polkit rule lets the show user restart only that unit and
+  reboot the Pi, so the API needs no sudo. Client Pis also get Wi-Fi power save
+  off and the hardware watchdog (`RuntimeWatchdogSec=15`). The new
+  `api/services/client_supervisor.py` (not wired in yet) tells whether the show
+  is managed by the unit, adopted from cron, duplicated or stopped. It restarts
+  the show through systemd or the scripts, and its optional watchdog
+  (`[client] supervise`) restarts a stopped or hung show, at most 3 times in
+  10 minutes. It waits 2 minutes after the API starts before starting a
+  stopped show, so the cron `@reboot` start isn't doubled. `LSP_CLIENT_KEY` in `api.env` now takes precedence over
+  `[client] client_key`.
+- `bin/stop_lightshow_client` now stops `lightshowpi-client.service` before
+  killing the show, which systemd would otherwise start again. It also spares
+  the API: its `pgrep -f lightshowpi` sweep used to kill the
+  `bin/start_api.sh` wrapper, and with it the API.
+- **API client mode**: on a client Pi (`[network] networking = client` or
+  `sacn_client`) the API no longer starts the scheduler, show manager, button
+  service, test mode, device monitor or cloud publisher, and never stops the
+  show on shutdown (the client show runs from cron or a systemd unit). It
+  mounts only the config, devices and events routers; show control,
+  schedules, songs, buttons, test mode, layout and the public page return 404.
+  `/api/health` adds `role` (`client`, `server` or `standalone`) and
+  `networking`. Server and standalone Pis are unchanged.
+- **Lightshow doctor and client control routes** (client Pis only): new
+  `/api/client/*` routes for the neighbor's operator account, an admin, or
+  the main show Pi with `X-LSP-Client-Key`. `GET status` shows how the show
+  runs plus its status file. `GET doctor` runs plain-English checks: the show
+  process, a frozen show, signal from the main show (red only while the
+  server says it's playing), reaching the server, relays read back vs
+  expected, Wi-Fi signal/drops/power save, undervoltage and throttling, CPU
+  temperature, disk, clock sync, memory and a recent reboot. The checks read
+  node_exporter on localhost:9100 when it runs, else `/proc`, `/sys`,
+  `vcgencmd`, `iw` and `timedatectl`. `POST show/restart|stop|start`,
+  `POST reboot` (`{"confirm": true}`) and `POST relay-test` (stops the show,
+  runs a test pattern for up to 30 s, always starts the show again). The
+  client supervisor is now wired in: its watchdog runs when `[client]
+  supervise = True`, and every restart, stop, start, reboot and relay test is
+  a `client_action` event. New optional `[client] server_host` /
+  `server_api_port` tell the doctor where the main show Pi's API is.
+- **Repeating group pattern for LED strips and Nanoleaf**: `pattern_type =
+  GROUP` (STRIP, SACN or NANOLEAF) draws a group of `group_size` members,
+  each `group_pixels` LEDs wide in its own colour (`group_colors`, e.g.
+  `red / white / green`; `r,g,b` or colour names), and repeats it along the
+  whole strip, cutting the last group short if needed. `group_mode = FREQ`
+  shares the channels out over the members (group size need not match the
+  channel count); `CHASE` lights one member at a time and steps it on each
+  bass beat, bouncing back and forth along the group, detected live (`group_min_step` caps the step rate).
+  Brightness follows the music in both. sACN strips set their length with
+  `strip_pixels`; Nanoleaf fills every LED on the device (new `tile` fit).
+  `--state on` lights every member. LED files without the new keys load
+  unchanged.
+- **LEDs and Nanoleaf during the pre/postshow**: new `[lightshow]
+  prepostshow_leds` (default `mirror`). Pre/postshow scripts and
+  `channel_control` only switched channels, so LED and Nanoleaf lights sat
+  dark through the postshow. `mirror` sends every channel change to the LED
+  outputs, drawn with each LED config's pattern, so a postshow twinkle shows
+  on them too (MIRROR and EXTEND). `restore` hands Nanoleaf lights back to
+  the scene they had before the show until the next song (sACN LEDs go dark).
+  `off` keeps the old behaviour. Nanoleaf now always reads the current scene
+  when it starts streaming (best effort unless `restore = True`).
 - **Nanoleaf as an LED config**: `led_connection = NANOLEAF` in an LED config
   file, with the device in a new `[nanoleaf]` section (`host`, `token`,
   `token_file`, `port`, `brightness`, `reverse`, `transition`, `restore`,
@@ -248,6 +521,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stronger hit (on the samples with SSRs, the kick light fires 2.3x as often).
 
 ### Changed
+- **Pattern lab: hit patterns follow the channel mapping (research).** `onset_bands`,
+  `onset_dynamic`, `onset_smooth` and `onset_sensitive` now cut the mel spectrogram at the
+  Pi's band edges (5 bands on 7 lights in production) instead of one even slice per light
+  (still available as `bands = "mel_even"`). All hit patterns, the `bands = "pi"` ones
+  included, schedule hits per band and copy them to every light in that band, so lights that
+  share a band always fire together.
+- **Pattern lab: always off/on and invert are relay overrides, as on the Pi (research).**
+  No pattern sees them any more: the lab no longer empties `always_off_channels`, fills
+  `always_on_channels` or skips them in chases and sweeps. The Pi applies them to the relays
+  after the pattern, at show time, while LEDs and Nanoleafs on those channels follow the data.
+  The `fft` variant and every pattern now carry every channel; the preview applies always
+  off/on, then invert (now in `/api/layout` as `invert`), to the relay bulbs only. The lab's FFT also now matches the show's
+  exactly: 2 input channels as `setup_audio` passes, the show's mean/std for silent channels,
+  and `attenuate_pct`/`decay_factor` (now in `/api/layout`). `--dead` only marks channels
+  with no light.
 - **Dependencies**: the web app moves from `react-router-dom` 6 to `react-router` 7.18.7
   (fixes GHSA-wrjc-x8rr-h8h6 and GHSA-337j-9hxr-rhxg; same routes, no behaviour change).
   The Worker tests move from the deprecated `@cloudflare/vitest-pool-workers` to
@@ -271,6 +559,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   second) instead of on every audio chunk.
 
 ### Security
+- **Operator role, default-deny**: users now have a role, `admin` or
+  `operator` (new `users.role` column, added on startup; existing users,
+  including the button manager's `admin`, stay admins). The role is read from
+  the database on every request, so `set-role` and deleting a user take
+  effect on the next request (deleted users get 401). Every existing route is
+  admin-only: operators get 403 everywhere except `GET /api/auth/me` (new:
+  `{username, role}`) and `POST /api/auth/password`. Login responses and
+  tokens include the role. New CLI commands: `python -m api.manage
+  create-user <name> --role operator` (prompts, or `--password-stdin`),
+  `set-role <name> admin|operator` and `list-users`. Routes for operators
+  will use the new `require_operator` dependency.
 - **Cloudflare Turnstile on the admin login** (optional, off by default). With
   `[api] turnstile_site_key` and `turnstile_secret_key` set, logins that come
   through the Cloudflare tunnel (any request carrying Cloudflare's `CF-Connecting-IP` header) must pass
@@ -313,6 +612,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an OSV scan of a fresh `requirements-dev.txt` install both report none.
 
 ### Fixed
+- **sACN clients: postshow lights skip always on/off again.** A pre/postshow
+  script that sets lights without overrides (`hc.turn_on_light(n)`, as
+  `random_pattern_ci.py` does) lit an `always_off` channel on the server but not
+  on `sacn_client` Pis: sACN frames dropped the `use_overrides` flag that legacy
+  `BcastPin` messages carried, so clients applied overrides to every frame. The
+  server now marks such frames with the E1.31 source name
+  `LightShowPi;no-overrides` (in every packet and keepalive), and clients skip
+  their overrides for them. Show frames and preshow/postshow transitions still
+  apply them; ambient mode now matches the server too. Update the server and the
+  clients; an older client simply keeps applying overrides.
+- **No more two shows at once (cron and the web UI).** Both songs played and the
+  relays and LEDs flipped between them every frame. `bin/start_music_and_lights`
+  (cron) first runs `bin/stop_music_and_lights`, which killed a show the web UI
+  had started; the API's playlist loop took that for a song ending and started
+  the next one next to cron's new loop. Killing a show by hand had the same
+  effect, and cron's 22:30 stop never stopped a web UI show. Now:
+  - `bin/stop_music_and_lights` touches `logs/show_stop.request` before killing
+    anything, and the API's playlist loop stops instead of starting the next song
+    when that happened during its song. It also checks for a show started
+    elsewhere before each next song, and a finished run no longer skips the
+    start-time check.
+  - `synchronized_lights.py` takes an exclusive lock (`logs/show.lock`, new
+    `py/show_lock.py`) before touching audio or GPIO. A second show waits up to
+    10 s (a stopped show may still be turning its lights off), then exits with
+    code 75 and says which PID holds it. The API's loop and the bin/ loops stop
+    on that code instead of retrying. `--createcache` doesn't take the lock.
+- **Repeat mode stays in sync between the web UI and the buttons.** The API
+  and the button manager each kept their own repeat flag, so they drifted: a
+  web UI toggle didn't run the button manager's repeat loop, and the max-songs
+  cutoff never reached the UI. Holding the physical repeat button to turn
+  repeat off with the API up turned it back on in the button manager. Both now
+  share `repeat_mode` in `config/state.cfg` (like `audio_on`), and the web UI
+  shows repeat however it was switched on. Stopping the show (web UI or
+  schedule) ends repeat mode, so the repeat loop can't restart it, and the
+  button manager clears it when it starts or stops.
+### Fixed
+- **Web UI audio toggle now switches the relay.** It only flipped a flag in
+  the API. The API and the button manager now share `audio_on` in
+  `config/state.cfg`, so web presses switch the relay (within 0.5 s) and
+  physical presses and the auto-shutoff show up in the web UI, however the
+  show was started.
+- The button manager switches the relay off on SIGTERM (`systemctl stop`) and
+  exits non-zero after a crash, so `Restart=on-failure` brings it back.
+- **The server API sees a show cron started.** It used to report idle, its
+  Stop did nothing, and its Start launched a second show on the same GPIO.
+  The API now adopts a running `synchronized_lights.py` it didn't start (or
+  cron's playlist loop between songs):
+  - status, `/api/health` and the dashboard say playing, with the song the
+    show writes to the state file and "Started by: cron or by hand";
+  - Start (web UI, schedule, buttons) is refused with 409 while it runs;
+  - Stop ends it with `bin/stop_music_and_lights`, which now accepts
+    `LSP_STOP_KEEP_BUTTONS=1` so the button manager keeps running;
+  - an API restart (a deploy) never stops it.
+
+  Show discovery is shared with the client supervisor
+  (`api/services/show_processes.py`).
+- **One Devices entry per client Pi, named by its hostname.** A client Pi
+  added by hand and also listed in `ip_clients`/`sacn_address` showed up
+  twice, and the IP-only entry said "No client key set". The config sync now
+  merges the two (keeping the hand-added name and notes) and takes over a
+  hand-added Pi at a config address instead of adding a second row. Adding or
+  moving a Pi to an address that's already listed is refused. The device
+  monitor resolves the names in `LSP_CLIENT_KEYS` (e.g. `piclient-neo.local`)
+  in its own thread. A Pi listed by IP gets that hostname, which the key
+  lookup uses, and a generated name like "Client 192.168.104.166" becomes
+  `piclient-neo`. Key lookup also matches short hostnames, so
+  `piclient-neo` finds a key listed as `piclient-neo.local`. The deploy
+  fails clearly when per-client keys are set but none matches the client's
+  inventory name, e.g. after renaming the host.
+- The show now runs as the show user (the owner of the repo, in the `gpio`
+  and `audio` groups) on every path, never as root. The `bin/` start and
+  stop scripts no longer use `sudo` (lgpio needs only the `gpio` group), so a
+  manual start no longer stalls at a password prompt partway through the
+  show. Started as root (an old root crontab, `sudo`), a start script first
+  stops the old show, then re-runs itself as that user. Stop scripts warn
+  when a show process survives (e.g. a root-owned one). The Ansible show
+  schedule moves from root's crontab to `lsp_user`'s, removes the old root
+  entries and hands root-owned files in the repo back. Root runs had left
+  root-owned `.sync` caches and logs that crashed shows started from the
+  web UI. This replaces the run-as-root-once change from earlier today.
+- `bin/stop_lightshow_client` now stops a client started by
+  `start_lightshow_client` or the `@reboot` cron job. It matched only
+  command lines that hold `$SYNCHRONIZED_LIGHTS_HOME`, which the relative
+  `py/synchronized_lights.py` lacks, so the old client kept running, held the
+  GPIO lines (`GPIO busy` in the new client) and shared the sACN port.
+- A `.sync` cache file the show can't write no longer ends the show before
+  its postshow. Shows started from the web UI run as the API user, and
+  root runs (cron, bin scripts) had left root-owned `music/.<song>.sync`
+  files, so every song crashed in `save_cache` and the postshow never ran.
+  It now logs a warning (with the `chown` fix) and carries on.
 - Several LED configs with `led_channel_configuration = EXTEND` now work
   together: each gets its own block of show channels, in `led_config`
   order. Before, the second one turned the first one's channels into GPIO

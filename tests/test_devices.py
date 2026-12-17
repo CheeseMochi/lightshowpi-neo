@@ -238,6 +238,113 @@ class TestMonitor:
 
 
 # ---------------------------------------------------------------------------
+# One row per Pi, and hostnames for Pis listed by IP
+# ---------------------------------------------------------------------------
+
+def _raw_insert(store, name, address):
+    """A hand-added row written straight to the DB, as older versions allowed."""
+    with store.db.get_connection() as conn:
+        conn.execute("INSERT INTO devices (name, kind, address, port, role, source) "
+                     "VALUES (?, 'pi', ?, 22, 'client', 'manual')", (name, address))
+
+
+def pis(store):
+    return [d for d in store.list(kind="pi") if d["config_key"] != "self"]
+
+
+@pytest.mark.unit
+class TestOneRowPerPi:
+
+    def test_existing_duplicate_is_merged_keeping_the_hand_added_name(self, store, config_dir):
+        # The state piserver-neo was in: a config row plus the same Pi added by hand
+        store.sync_from_config(config_dir, hostname="piserver")
+        row = by_key(store)["pi:192.168.1.21"]
+        store.update(row["id"], {"notes": "neighbor"})
+        _raw_insert(store, "piclient", "192.168.1.21")
+
+        store.sync_from_config(config_dir, hostname="piserver")
+        at_21 = [d for d in pis(store) if d["address"] == "192.168.1.21"]
+        assert len(at_21) == 1
+        merged = at_21[0]
+        assert merged["name"] == "piclient"
+        assert merged["config_key"] == "pi:192.168.1.21"
+        assert merged["source"] == "config" and merged["in_config"] is True
+        assert merged["role"] == "sacn_client"
+        # Stable from here on
+        assert store.sync_from_config(config_dir, hostname="piserver") == \
+            {"added": 0, "updated": 0, "missing": 0}
+        assert len(pis(store)) == 2
+
+    def test_hand_added_pi_is_adopted_by_the_config(self, store, config_dir):
+        store.create({"name": "piclient", "kind": "pi", "address": "192.168.1.21"})
+        result = store.sync_from_config(config_dir, hostname="piserver")
+        assert result["updated"] == 1
+        names = sorted(d["name"] for d in pis(store))
+        assert names == ["Client 192.168.1.22", "piclient"]
+        assert by_key(store)["pi:192.168.1.21"]["name"] == "piclient"
+
+    def test_second_pi_at_a_listed_address_is_refused(self, store, config_dir):
+        store.sync_from_config(config_dir, hostname="piserver")
+        with pytest.raises(DeviceConflict, match="already listed as 'Client 192.168.1.21'"):
+            store.create({"name": "piclient", "kind": "pi", "address": " 192.168.1.21 "})
+        other = store.create({"name": "spare", "kind": "pi", "address": "192.168.1.99"})
+        with pytest.raises(DeviceConflict):
+            store.update(other["id"], {"address": "192.168.1.22"})
+        # Other kinds may share an address (an LED controller on a Pi, say)
+        store.create({"name": "strip", "kind": "output", "address": "192.168.1.21"})
+        # Editing a Pi without moving it is fine
+        store.update(other["id"], {"notes": "on the bench"})
+
+
+@pytest.mark.unit
+class TestClientHostnames:
+
+    @staticmethod
+    def monitor(store, names, table):
+        return dm.DeviceMonitor(
+            store, tcp=MagicMock(return_value=(True, None)),
+            http=MagicMock(return_value=(True, None)),
+            client_names=lambda: names, resolve=lambda n: table.get(n, []))
+
+    def test_generated_name_becomes_the_hostname(self, store, config_dir):
+        store.sync_from_config(config_dir, hostname="piserver")
+        # What Ansible writes: inventory hostname + ansible_host per client
+        names = ["piclient", "piclient-neo.local", "pibench-client", "pibench-client.local"]
+        table = {"piclient-neo.local": ["192.168.1.21"], "piclient": ["192.168.1.21"]}
+        self.monitor(store, names, table).probe_once()
+        row = by_key(store)["pi:192.168.1.21"]
+        assert row["name"] == "piclient-neo"
+        assert row["info"]["hostname"] == "piclient-neo.local"
+        # A Pi nothing resolves to keeps its generated name
+        assert by_key(store)["pi:192.168.1.22"]["name"] == "Client 192.168.1.22"
+
+    def test_a_name_someone_chose_is_kept(self, store, config_dir):
+        store.sync_from_config(config_dir, hostname="piserver")
+        row = by_key(store)["pi:192.168.1.21"]
+        store.update(row["id"], {"name": "Neighbor"})
+        self.monitor(store, ["piclient-neo.local"],
+                     {"piclient-neo.local": ["192.168.1.21"]}).probe_once()
+        row = store.get(row["id"])
+        assert row["name"] == "Neighbor"
+        assert row["info"]["hostname"] == "piclient-neo.local"
+
+    def test_no_key_names_means_no_lookups(self, store, config_dir):
+        store.sync_from_config(config_dir, hostname="piserver")
+        resolve = MagicMock(return_value=[])
+        dm.DeviceMonitor(store, tcp=MagicMock(return_value=(True, None)),
+                         http=MagicMock(return_value=(True, None)),
+                         client_names=lambda: ["10.0.0.5"], resolve=resolve).probe_once()
+        resolve.assert_not_called()
+
+    def test_resolve_ipv4(self):
+        with patch.object(dm.socket, "getaddrinfo") as gai:
+            gai.return_value = [(2, 1, 6, "", ("192.168.1.21", 0))] * 2
+            assert dm.resolve_ipv4("piclient-neo.local") == ["192.168.1.21"]
+            gai.side_effect = socket.gaierror(8, "nodename nor servname provided")
+            assert dm.resolve_ipv4("nope") == []
+
+
+# ---------------------------------------------------------------------------
 # Router
 # ---------------------------------------------------------------------------
 

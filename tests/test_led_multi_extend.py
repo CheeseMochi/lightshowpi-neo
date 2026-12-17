@@ -90,6 +90,30 @@ class TestLayoutApi:
         assert outputs["led:front.cfg"] == list(range(7, 13))
         assert outputs["led:back.cfg"] == list(range(13, 19))
 
+    def test_layout_reports_the_fft_settings(self, config_dir):
+        from api.services import layout
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0,1,2,3,4,5,6\n"
+            "[audio_processing]\ncustom_channel_mapping = 1,2,2,3,4,5,4  # five bands\n"
+            "min_frequency = 30\n[lightshow]\nSD_low = 0.4\n")
+        with patch.object(layout, "led_module_available", return_value=False):
+            body = layout.channel_layout(str(config_dir))
+        fft = body["fft"]
+        assert fft["custom_channel_mapping"] == [1, 2, 2, 3, 4, 5, 4]
+        assert fft["custom_channel_frequencies"] is None
+        assert (fft["min_frequency"], fft["max_frequency"]) == (30.0, 15000.0)
+        assert (fft["chunk_size"], fft["sd_low"], fft["sd_high"]) == (4096, 0.4, 0.75)
+        assert body["warnings"] == []
+
+    def test_layout_warns_on_a_bad_mapping(self, config_dir):
+        from api.services import layout
+        (config_dir / "overrides.cfg").write_text(
+            "[hardware]\ngpio_pins = 0,1,2\n[audio_processing]\ncustom_channel_mapping = 1,x,2\n")
+        with patch.object(layout, "led_module_available", return_value=False):
+            body = layout.channel_layout(str(config_dir))
+        assert body["fft"]["custom_channel_mapping"] is None
+        assert any("custom_channel_mapping" in w for w in body["warnings"])
+
 
 class TestHardware:
     """Hardware._add_led wiring with the LED driver mocked out."""

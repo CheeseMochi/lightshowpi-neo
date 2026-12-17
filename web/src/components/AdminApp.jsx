@@ -13,6 +13,9 @@ import { auth, AUTH_EXPIRED_EVENT } from '../services/api';
 export default function AdminApp() {
   const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
+  // 'admin' | 'operator' | null (unknown: treated as admin; the API still
+  // enforces roles) | undefined (still asking /api/auth/me)
+  const [role, setRole] = useState(undefined);
 
   useEffect(() => {
     // Check if user is already authenticated
@@ -25,7 +28,20 @@ export default function AdminApp() {
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   }, []);
 
+  // Operators run the show and the client boxes; the dashboard hides the
+  // setup screens (config, devices, schedule and song editing) from them
+  useEffect(() => {
+    if (!authenticated) return undefined;
+    let cancelled = false;
+    setRole(undefined);
+    auth.me()
+      .then((me) => { if (!cancelled) setRole(me?.role || null); })
+      .catch(() => { if (!cancelled) setRole(null); });
+    return () => { cancelled = true; };
+  }, [authenticated]);
+
   const handleLogin = () => {
+    setRole(undefined);
     setAuthenticated(true);
   };
 
@@ -34,7 +50,7 @@ export default function AdminApp() {
     setAuthenticated(false);
   };
 
-  if (loading) {
+  if (loading || (authenticated && role === undefined)) {
     return <div className="app-loading">Loading...</div>;
   }
 
@@ -42,7 +58,7 @@ export default function AdminApp() {
     <div className="app">
       {authenticated ? (
         <Routes>
-          <Route path="*" element={<Dashboard onLogout={handleLogout} />} />
+          <Route path="*" element={<Dashboard onLogout={handleLogout} role={role} />} />
         </Routes>
       ) : (
         <Login onLogin={handleLogin} />

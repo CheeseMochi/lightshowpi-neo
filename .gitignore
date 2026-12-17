@@ -154,8 +154,23 @@ research/patterns.local.toml
 research/ratings.jsonl
 research/layout.json
 research/lab.local.json
+# Matrix tab: your section names and choices, and your own animations
+# (the generated starters are kept)
+research/shows/
+research/edits/
+research/animations/*
+!research/animations/starters/
 # the old pip venv, replaced by the lightshowpi-neo-lab conda env (environment-lab.yml)
 .venv-research/
 
 # research/testbed.py writes this from overrides.cfg on every run
 config/testbed.cfg
+
+# Storyboards: your own songs' storyboards and lyrics stay local (public repo);
+# only the example is checked in
+research/lyrics/
+research/storyboards/*
+!research/storyboards/example.toml
+# your own scene drawings (characters you can't publish, one-offs); see its __init__.py
+research/lspcompose/scenes/local/*
+!research/lspcompose/scenes/local/__init__.py

@@ -33,6 +33,23 @@ import virtual_channels
 
 log = logging.getLogger(__name__)
 
+# Keys of an LED config's [led] section for pattern_type = GROUP.
+# Documented in config/led1.defaults.cfg; read by led_group.
+GROUP_KEYS = ("group_size", "group_pixels", "group_mode", "group_colors",
+              "group_min_step", "strip_pixels")
+
+# [led] keys describing how a MATRIX's pixel string is wired (see
+# led_matrix.Wiring). Blank keys keep the legacy layout.
+MATRIX_WIRING_KEYS = ("matrix_start", "matrix_direction", "matrix_zigzag",
+                      "matrix_skip_pixels", "matrix_total_pixels")
+# LED grid screens between songs (matrix_idle.py)
+MATRIX_IDLE_KEYS = ("idle_screens", "idle_dwell", "idle_brightness",
+                    "idle_countdown_date", "idle_countdown_label")
+
+# [lightshow] prepostshow_leds: what LED/Nanoleaf outputs do while the
+# preshow or postshow drives the relays.
+PREPOSTSHOW_LED_MODES = ("mirror", "restore", "off")
+
 # Keys of an LED config's [nanoleaf] section (led_connection = NANOLEAF).
 # Documented in config/led1.defaults.cfg; read by driver_nanoleaf.
 NANOLEAF_KEYS = ("host", "token", "token_file", "port", "brightness", "reverse",
@@ -104,6 +121,7 @@ class Configuration(object):
         self.lightshow = None
         self.audio_processing = None
         self.network = None
+        self.client = None
         self.terminal = None
         self.led = None
         self.configs = None
@@ -114,6 +132,7 @@ class Configuration(object):
         self.set_lightshow()
         self.set_audio_processing()
         self.set_network()
+        self.set_client()
         self.set_terminal()
         self.set_custom_sequences()
         self.set_outputs()
@@ -571,6 +590,10 @@ class Configuration(object):
         led["pattern_color_map"] = self.led_config.get('led', 'pattern_color_map').upper()
         led["pattern_color"] = list(map(int, self.led_config.get('led', 'pattern_color').split(",")))
         led["pattern_type"] = self.led_config.get('led', 'pattern_type').upper()
+        # pattern_type = GROUP (STRIP only), kept as cleaned strings with
+        # fallbacks so LED files written before GROUP still load; led_group
+        # converts and validates them when the LED starts.
+        led.update(self._led_section_values('led', GROUP_KEYS))
 
         device_id = self.led_config.getint('led', 'device_id')
         if 0 <= device_id <= 255:
@@ -592,6 +615,13 @@ class Configuration(object):
         led["matrix_width"] = self.led_config.getint('led', 'matrix_width')
         led["matrix_height"] = self.led_config.getint('led', 'matrix_height')
         led["matrix_pattern_type"] = self.led_config.get('led', 'matrix_pattern_type').upper().split(",")
+        # Cleaned strings with fallbacks, so older LED files still load;
+        # led_matrix validates them when the LED starts.
+        led.update(self._led_section_values('led', MATRIX_WIRING_KEYS))
+        # Play the song's matrix show file where it has one (matrix_show.py)
+        led.update(self._led_section_values('led', ('matrix_show',)))
+        # Screens between songs (matrix_idle.py); blank idle_screens = off
+        led.update(self._led_section_values('led', MATRIX_IDLE_KEYS))
 
         file_name = self.led_config.get('led', 'image_path').replace('$SYNCHRONIZED_LIGHTS_HOME',
                                                                  self.home_dir)
@@ -627,6 +657,13 @@ class Configuration(object):
         ntwrk["universe_boundary"] = self.config.getint('network', 'universe_boundary', fallback=512)
         ntwrk["enable_multicast"] = self.config.getboolean('network', 'enable_multicast', fallback=False)
         ntwrk["sacn_priority"] = self.config.getint('network', 'sacn_priority', fallback=100)
+        # Server: resend the last frame after this many seconds without a send
+        # (0 = off). Lets clients tell a static pattern from a dead server.
+        try:
+            keepalive = self.config.getfloat('network', 'keepalive_interval', fallback=1.0)
+        except ValueError:
+            keepalive = 1.0
+        ntwrk["keepalive_interval"] = max(0.0, keepalive)
 
         if len(self.config.get('network', 'channels')) == 0:
             channels = [_ for _ in range(self.gpio_len)]
@@ -644,6 +681,44 @@ class Configuration(object):
 
         self.network = Section(ntwrk)
 
+    def _safe_get(self, section, key, getter, default):
+        """Read one value, falling back to ``default`` when the key is
+        missing, empty or malformed (logged), so a bad value never stops the
+        show."""
+        try:
+            raw = self.config.get(section, key, fallback=None)
+        except configparser.Error:
+            return default
+        if raw is None or str(raw).strip() == '':
+            return default
+        try:
+            return getter(section, key)
+        except (ValueError, configparser.Error) as err:
+            log.warning("[%s] %s = %r is invalid (%s); using %r",
+                            section, key, raw, err, default)
+            return default
+
+    def set_client(self):
+        """Client Pi status and silence blackout ([client]); everything off
+        unless set. Older config files without these keys get the defaults."""
+        clnt = dict()
+        clnt["status_enabled"] = self._safe_get(
+            'client', 'status_enabled', self.config.getboolean, False)
+        clnt["status_file"] = self._safe_get(
+            'client', 'status_file', self.config.get,
+            '/dev/shm/lightshowpi/client_status.json').strip()
+        interval = self._safe_get('client', 'status_interval', self.config.getfloat, 1.0)
+        clnt["status_interval"] = interval if interval > 0 else 1.0
+        clnt["metrics_textfile_dir"] = self._safe_get(
+            'client', 'metrics_textfile_dir', self.config.get, '').strip()
+        metrics_interval = self._safe_get(
+            'client', 'metrics_interval', self.config.getfloat, 15.0)
+        clnt["metrics_interval"] = metrics_interval if metrics_interval >= 0 else 15.0
+        blackout = self._safe_get('client', 'silence_blackout_s', self.config.getfloat, 0.0)
+        clnt["silence_blackout_s"] = blackout if blackout > 0 else 0.0
+
+        self.client = Section(clnt)
+
     def set_lightshow(self):
         """
         Retrieve the lightshow configuration loading and parsing it from a file as necessary.
@@ -651,6 +726,15 @@ class Configuration(object):
         lghtshw = dict()
         ls = 'lightshow'
         lghtshw["mode"] = self.config.get(ls, 'mode', fallback='playlist')
+        # What LED/Nanoleaf outputs do during the preshow and postshow
+        # (see PREPOSTSHOW_LED_MODES and config/defaults.cfg)
+        pp_leds = self.config.get(ls, 'prepostshow_leds', fallback='mirror')
+        pp_leds = (pp_leds or '').split('#', 1)[0].strip().lower() or 'mirror'
+        if pp_leds not in PREPOSTSHOW_LED_MODES:
+            log.warning("[lightshow] prepostshow_leds = %r is not one of %s; using mirror",
+                        pp_leds, ", ".join(PREPOSTSHOW_LED_MODES))
+            pp_leds = 'mirror'
+        lghtshw["prepostshow_leds"] = pp_leds
         lghtshw["use_fifo"] = self.config.getboolean(ls, 'use_fifo', fallback=False)
         lghtshw["fifo"] = "/tmp/audio"
         lghtshw["audio_in_card"] = self.config.get(ls, 'audio_in_card', fallback='default')
@@ -882,7 +966,7 @@ def read_playlist(path, on_invalid=None):
     return songs
 
 
-def load_channel_config(config_dir, load_leds=True):
+def load_channel_config(config_dir, load_leds=True, home_dir=None):
     """Resolve show channels from a config dir the way Hardware does, read-only.
 
     Reads defaults.cfg + overrides.cfg, loads every ``[configs] led_config``
@@ -893,16 +977,19 @@ def load_channel_config(config_dir, load_leds=True):
 
     :param config_dir: directory holding defaults.cfg
     :param load_leds: whether the LED configs extend the channels
+    :param home_dir: what ``$SYNCHRONIZED_LIGHTS_HOME`` in LED configs means;
+        default the parent of ``config_dir``
     :return: (Configuration, LED entries, LED config error strings). Each LED
         entry is {name, channel_configuration, physical_gpio_len, gpio_len,
-        channel_start, channel_end}
-        as they stood right after that config loaded (what LedOutput gets).
+        channel_start, channel_end, settings}
+        as they stood right after that config loaded (what LedOutput gets);
+        ``settings`` is the parsed ``led`` section (what ``led_module.Led`` gets).
     """
     c = Configuration.__new__(Configuration)
     c.gpio_len = None
     c.param_config = None
     c.config_dir = os.path.join(config_dir, "")
-    c.home_dir = os.path.dirname(os.path.normpath(config_dir))
+    c.home_dir = home_dir or os.path.dirname(os.path.normpath(config_dir))
     c.config = configparser.RawConfigParser(allow_no_value=True)
     c.load_config()
     c.led = None
@@ -923,7 +1010,8 @@ def load_channel_config(config_dir, load_leds=True):
                          "physical_gpio_len": c.hardware.physical_gpio_len,
                          "gpio_len": c.hardware.gpio_len,
                          "channel_start": c.led.channel_start,
-                         "channel_end": c.led.channel_end})
+                         "channel_end": c.led.channel_end,
+                         "settings": c.led})
     c.add_virtual_channels()
     return c, leds, errors
 

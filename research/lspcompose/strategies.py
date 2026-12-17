@@ -198,6 +198,46 @@ class OnsetOptions:
     drop_window: float = 3.0           # "recent peak" = loudest point in this many seconds (s)
     scheduler: str = "smart"           # "smart": shorten/overflow/strongest-wins; "first": first hit wins
     overflow: int = 1                  # smart: try neighbour lights up to this many places away
+    bands: str = "mel"                 # "mel": the mel bins split at the Pi's band edges and
+                                       # lit through its mapping; "mel_even": 64 mel bins split
+                                       # evenly, one slice per light (the original);
+                                       # "pi": the Pi's own FFT bands and channel mapping
+    bridge_beats: float = 0.0          # fill OFF gaps up to this many beats (calmer: busy
+                                       # bands stay lit instead of blinking on every hit)
+    band_range: str = "pi"             # "pi" bands: "pi" = the Pi's edges; "song" = the same
+                                       # number of bands over this song's own range
+    zoom: bool = False                 # "pi" bands: spread narrow stretches over every light
+    zoom_bands: int = 2                # (see bandshow.BandOptions)
+    zoom_margin: float = 1.0
+    zoom_seconds: float = 2.0
+    zoom_lowest_hz: float = 200.0
+    zoom_bassless_db: float = 0.0
+    follow_db: float = 3.0
+    follow_smooth: float = 0.12
+    voice_semitones: float = 4.0
+    sweep_dark_beats: float = 0.0
+    voice_hold_beats: float = 1.0
+    hits: str = "band"                 # "band": each band finds its own hits (the original);
+                                       # "song": hits are found on the whole song, and the
+                                       # bands carrying a real share of each hit fire
+    hit_share: float = 0.3             # "song": a band fires if it carries at least this
+                                       # share of the hit's strongest band (each band
+                                       # judged against its own big hits)
+    flux_floor_db: float = 0.0         # "pi" bands: ignore spectrum more than this far below
+                                       # the song's loud level, so silent bands don't fire
+                                       # on their noise (0 = off)
+    quiet_damp: float = 0.0            # quiet moments need bigger hits: a hit's size (share
+                                       # of the song's big hits) must reach floor + this much
+                                       # at the song's quietest (0 = off)
+    repeats: str = "off"               # steady pulsing (a chug) after repeat_beats: "chase"
+                                       # moves each pulse along the pulsing lights, "thin"
+                                       # drops off-beats then every other beat (repeats.py)
+    repeat_beats: float = 8.0
+    sweep_runs: bool = False           # "pi" bands: walk scale runs across the lights
+    sweep_style: str = "walk"          # "walk", "fill" or "pitch" (see bandshow.BandOptions)
+    flash_starts: bool = False         # after a drop, flash every light on the first hit back
+    zoom_hold_beats: float = 0.5
+    zoom_dark_beats: float = 0.5
 
 
 RELAY_PRESETS = {
@@ -381,6 +421,81 @@ def cut(levels: np.ndarray, dark: np.ndarray, min_on_rows: int,
     return out
 
 
+def drop_dark_rows(mel_db, mel_times, times, opts: "OnsetOptions", beat_period: float) -> np.ndarray:
+    """Rows the drop cut darkens (near-silence and sudden sustained drops), for onset_bands."""
+    dark = dark_frames(mel_db, mel_times, opts.drop_db, opts.drop_sustain, opts.drop_window,
+                       opts.quiet_db, momentary_s=max(0.3, beat_period))
+    return np.interp(times, mel_times, dark.astype(float)) > 0.5
+
+
+def moment_level(times, energy_times, energy_db, loud_db: float, rank) -> np.ndarray:
+    """
+    0..1 at ``times``: how loud that moment is for the song, half its rank in
+    the song and half how close it is to the song's loud level (within 12 dB),
+    as the dynamic cap judges it. All 1 without loudness.
+    """
+    times = np.asarray(times, dtype=float)
+    if rank is None or np.size(energy_db) == 0:
+        return np.ones(times.size)
+    db_level = np.clip((np.interp(times, energy_times, energy_db) - (loud_db - 12.0)) / 12.0, 0, 1)
+    return 0.5 * np.interp(times, energy_times, rank) + 0.5 * db_level
+
+
+def song_hits(flux: np.ndarray, flux_times: np.ndarray, band_cols: List[List[int]],
+              threshold: float, floor: float, share: float, width: int,
+              min_gap: int, need: Optional[np.ndarray] = None) -> list:
+    """
+    Hits found on the whole song, then shared out to the bands that carry them.
+
+    Each band's flux is scaled by its own big hits (95th percentile), so the
+    bass's power doesn't drown the rest; the sum is the song's flux. Its peaks
+    (``threshold`` MADs over the local median, at least ``floor`` of its 99th
+    percentile, ``min_gap`` frames apart) are the hits. At each, every band
+    with lights carrying at least ``share`` of the strongest band's (scaled)
+    flux fires, so lights fire together on real hits instead of each band
+    blipping on its own. ``need`` (per frame, optional) replaces ``floor``: a
+    hit must reach that share of the song's big hits (quiet_damp). Returns
+    (time, strength, channel) tuples.
+    """
+    used = [b for b, cols in enumerate(band_cols) if cols]
+    if not used or flux.shape[1] < 3:
+        return []
+    norm = flux[used] / (np.percentile(flux[used], 95, axis=1, keepdims=True) + 1e-9)
+    total = norm.sum(axis=0)
+    med = _moving_median(total, width)
+    mad = _moving_median(np.abs(total - med), width) + 1e-6
+    score = (total - med) / mad
+    big = np.percentile(total, 99)
+    big_enough = total >= (floor if need is None else need) * big
+    peaks = np.flatnonzero((score > threshold) & big_enough
+                           & (score >= np.roll(score, 1)) & (score >= np.roll(score, -1)))
+    hits, last = [], -min_gap
+    for t in peaks:
+        if t - last < min_gap:
+            continue
+        last = t
+        top = norm[:, t].max()
+        for k, b in enumerate(used):
+            if norm[k, t] >= share * top:
+                strength = float(score[t] * norm[k, t] / max(top, 1e-9))
+                hits.extend((flux_times[t], strength, c) for c in band_cols[b])
+    return hits
+
+
+def bridge_gaps(levels: np.ndarray, max_gap_rows: int) -> np.ndarray:
+    """Fill OFF gaps of at most ``max_gap_rows`` between two ON runs, per column."""
+    out = np.array(levels, dtype=float)
+    if max_gap_rows <= 0:
+        return out
+    for c in range(out.shape[1]):
+        prev_end = None
+        for start, end in safety.runs(out[:, c] > 0.5):
+            if prev_end is not None and start - prev_end <= max_gap_rows:
+                out[prev_end:start, c] = 1.0
+            prev_end = end
+    return out
+
+
 def _moving_median(x: np.ndarray, width: int) -> np.ndarray:
     width = max(1, width | 1)
     pad = width // 2
@@ -396,14 +511,38 @@ def band_flux(mel_db: np.ndarray, groups: int) -> np.ndarray:
     return np.array([diff[a:b].sum(axis=0) for a, b in zip(edges[:-1], edges[1:])])
 
 
+def group_flux(mel_db: np.ndarray, groups: List[List[int]]) -> np.ndarray:
+    """
+    Positive spectral flux per group of mel bins: [groups, frames]. The Pi's
+    log bands hold very different numbers of mel bins (1 for the bass band, 23
+    for the top ones). Flux summed over n bins grows ~sqrt(n) with noise, so each
+    sum is scaled by sqrt(even share / n): a narrow band isn't drowned by the
+    floor (relative to the strongest band), nor does a one-bin band fire on its
+    noise. On Wizards in Winter (onset_bands) light-ons per band land within
+    ~2x of each other, like the even split.
+    """
+    mel_db = np.asarray(mel_db, dtype=float)
+    diff = np.maximum(0.0, np.diff(mel_db, axis=1, prepend=mel_db[:, :1]))
+    each = mel_db.shape[0] / max(1, len(groups))
+    return np.array([diff[g].sum(axis=0) * np.sqrt(each / len(g)) for g in groups])
+
+
 def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: int,
                 sample_rate: int, layout: Layout, timing_ms: int = 25,
-                opts: Optional[OnsetOptions] = None) -> np.ndarray:
+                opts: Optional[OnsetOptions] = None, flux: Optional[np.ndarray] = None,
+                flux_times: Optional[np.ndarray] = None,
+                band_cols: Optional[List[List[int]]] = None,
+                keep_rows: Optional[np.ndarray] = None) -> np.ndarray:
     """
     Event-based band triggering: the FFT show's "one band per channel" idea,
     but channels fire on hits (spectral flux peaks) instead of sustained level.
     Hits near a beat snap onto it; each pulse holds about half a beat; at most
     half the channels may start in any one beat (the strongest win).
+
+    By default each active channel gets an even share of the mel bins. Pass
+    ``flux`` ([bands, frames] at ``flux_times``) and ``band_cols`` (the lights
+    of each band) to use other bands, e.g. the Pi's (bandshow.onset_flux).
+    ``keep_rows`` (bool per row) are exempt from the drop cut (zoomed runs).
     """
     opts = opts or OnsetOptions()
     times = row_times(rows, sample_rate, timing_ms)
@@ -415,7 +554,11 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
     beats = np.asarray(beat_times, dtype=float)
     beat_period = float(np.median(np.diff(beats))) if beats.size > 1 else 0.5
     hold = float(np.clip(opts.hold_beats * beat_period, opts.min_on, max(opts.min_on, beat_period)))
-    hop = float(np.median(np.diff(mel_times)))
+    if flux is None:
+        flux, flux_times = band_flux(mel_db, len(active)), mel_times
+        band_cols = [[c] for c in active]
+    flux_times = np.asarray(flux_times, dtype=float)
+    hop = float(np.median(np.diff(flux_times)))
     width = int(round(opts.window / hop))
     smart = opts.scheduler == "smart"
     # "first" (the original): one hit per band per hold + gap. "smart": detect
@@ -429,21 +572,32 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
     rank = loudness_rank(energy_db) if energy_db.size else None
 
     hits = []   # (time, strength, channel)
-    flux = band_flux(mel_db, len(active))
     # strongest band's 99th percentile: robust to hits being a tiny share of frames
-    floor = opts.floor * float(np.percentile(flux, 99, axis=1).max()) if flux.size else 0.0
-    for band, channel in enumerate(active):
+    big = float(np.percentile(flux, 99, axis=1).max()) if flux.size else 0.0
+    floor = opts.floor * big
+    # quiet_damp: the floor rises as the moment gets quieter (1 - loudness level)
+    need = opts.floor + opts.quiet_damp * (1.0 - moment_level(flux_times, energy_times, energy_db,
+                                                               loud_db, rank))
+    if opts.hits == "song":
+        hits = song_hits(flux, flux_times, band_cols, opts.threshold, opts.floor,
+                         opts.hit_share, width, min_gap,
+                         need if opts.quiet_damp > 0 else None)
+        band_cols = []                         # skip the per-band search below
+    for band, channels in enumerate(band_cols):
+        if not channels:
+            continue
         f = flux[band]
         med = _moving_median(f, width)
         mad = _moving_median(np.abs(f - med), width) + 1e-6
         score = (f - med) / mad
         last = -min_gap
-        for t in np.flatnonzero((score > opts.threshold) & (f >= floor)
+        big_enough = (f >= floor) if opts.quiet_damp <= 0 else (f >= need * big)
+        for t in np.flatnonzero((score > opts.threshold) & big_enough
                                 & (score >= np.roll(score, 1)) & (score >= np.roll(score, -1))):
             if t - last < min_gap:
                 continue
             last = t
-            hits.append((mel_times[t], float(score[t]), channel))
+            hits.extend((flux_times[t], float(score[t]), channel) for channel in channels)
 
     if beats.size:
         snapped = []
@@ -492,12 +646,21 @@ def onset_bands(mel_times, mel_db, beat_times, energy_times, energy_db, rows: in
             r0 = int(np.searchsorted(times, t - 1e-9))
             out[r0:r0 + hold_rows, channel] = 1.0
     out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
+    if opts.repeats != "off":
+        # before bridging: a chug bridged solid is as static as one blinking
+        from .repeats import vary_repeats
+        out, _ = vary_repeats(out, active, beats / (timing_ms / 1000.0), opts.repeats,
+                              opts.repeat_beats, keep=keep_rows)
+        out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
+    if opts.bridge_beats > 0:
+        out = bridge_gaps(out, seconds_to_rows(opts.bridge_beats * beat_period, sample_rate,
+                                               timing_ms))
     if opts.drop_db is None:
         return out
     # Track drops immediately: near-silence and sudden sustained drops go dark
-    dark = dark_frames(mel_db, mel_times, opts.drop_db, opts.drop_sustain, opts.drop_window,
-                       opts.quiet_db, momentary_s=max(0.3, beat_period))
-    dark_rows = np.interp(times, mel_times, dark.astype(float)) > 0.5
+    dark_rows = drop_dark_rows(mel_db, mel_times, times, opts, beat_period)
+    if keep_rows is not None:
+        dark_rows &= ~np.asarray(keep_rows, dtype=bool)
     return cut(out, dark_rows, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
                seconds_to_rows(opts.min_off, sample_rate, timing_ms))
 
@@ -682,19 +845,43 @@ def onset_runs(feats, rows: int, sample_rate: int, layout: Layout, timing_ms: in
 
     dark = dark_frames(feats.mel_db, feats.mel_times, drop_db, opts.drop_sustain, opts.drop_window,
                        opts.quiet_db, momentary_s=max(0.3, beat_period))
-    onsets = np.asarray(feats.onset_times, dtype=float)
-    flash = max(opts.min_on, 0.5 * beat_period)
-    for start, end in safety.runs(dark):
-        if end >= dark.size:
-            continue
-        back = feats.mel_times[end]
-        after = onsets[(onsets >= back - 0.1) & (onsets <= back + 0.4)]
-        if after.size:
-            t0 = float(after[0])
-            out[np.ix_((times >= t0 - 1e-9) & (times < t0 + flash), layout.active)] = 1.0
+    out[start_flashes(dark, feats.mel_times, feats.onset_times, times,
+                      max(opts.min_on, 0.5 * beat_period))[:, None]
+        & np.isin(np.arange(out.shape[1]), layout.active)[None, :]] = 1.0
 
     out = relay_safe(out, sample_rate, timing_ms, opts.min_on, opts.min_off)
     dark_rows = np.interp(times, feats.mel_times, dark.astype(float)) > 0.5
-    out = cut(out, dark_rows, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
+    # Sweeps show through the cut (a run often follows a hit's drop), after
+    # half a beat of dark so the drop still reads
+    swept = np.zeros(rows, dtype=bool)
+    for run in runs_found:
+        swept |= (times >= run.start - 1e-9) & (times < run.end + hold)
+    delay = seconds_to_rows(opts.zoom_dark_beats * beat_period, sample_rate, timing_ms)
+    for start, end in safety.runs(swept):
+        if dark_rows[start] or (start > 0 and dark_rows[start - 1]):
+            swept[start:min(end, start + delay)] = False
+    out = cut(out, dark_rows & ~swept, seconds_to_rows(opts.min_on, sample_rate, timing_ms),
               seconds_to_rows(opts.min_off, sample_rate, timing_ms))
     return out, len(runs_found)
+
+
+def start_flashes(dark: np.ndarray, mel_times, onset_times, times: np.ndarray,
+                  flash: float) -> np.ndarray:
+    """
+    Rows to flash every light: the first hit as the music comes back after each
+    drop cut (``dark``, per mel frame), for ``flash`` seconds. Starts as dramatic
+    as the stops.
+    """
+    rows = np.zeros(times.size, dtype=bool)
+    if onset_times is None:
+        return rows
+    onsets = np.asarray(onset_times, dtype=float)
+    for start, end in safety.runs(np.asarray(dark, dtype=bool)):
+        if end >= len(dark):
+            continue
+        back = mel_times[end]
+        after = onsets[(onsets >= back - 0.1) & (onsets <= back + 0.4)]
+        if after.size:
+            t0 = float(after[0])
+            rows |= (times >= t0 - 1e-9) & (times < t0 + flash)
+    return rows

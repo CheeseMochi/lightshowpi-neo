@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lspcompose import audio as audio_mod  # noqa: E402
 from lspcompose import baseline, csvio, metrics, preview, strategies  # noqa: E402
+from lspcompose import layout as layout_mod  # noqa: E402
 from lspcompose.timing import row_count  # noqa: E402
 
 STRATEGIES = ("beat_chase", "alternate")
@@ -62,10 +63,13 @@ def build_parser():
     p.add_argument("--beats-per-bar", type=int, default=0,
                    help="enable full flashes on loud downbeats (e.g. 4; 3 for waltzes)")
     p.add_argument("--no-bounce", action="store_true", help="wrap the chase instead of bouncing")
-    p.add_argument("--fft-chunk", type=int, default=2048,
-                   help="baseline: the Pi's [audio_processing] chunk_size (production 2048)")
-    p.add_argument("--fft-mapping", default="1,2,2,3,4,5,4",
-                   help="baseline: custom_channel_mapping ('' for none; production 1,2,2,3,4,5,4)")
+    p.add_argument("--fft-chunk", type=int, default=None,
+                   help="baseline: override the Pi's chunk_size (default: from --layout, else 2048)")
+    p.add_argument("--fft-mapping", default=None,
+                   help="baseline: override the Pi's custom_channel_mapping ('' for none; "
+                        "default: from --layout)")
+    p.add_argument("--layout", default=None,
+                   help="baseline: the Pi's /api/layout saved as JSON, for its FFT settings")
     p.add_argument("--no-baseline", action="store_true", help="skip the FFT-show comparison")
     p.add_argument("--out-dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
     return p
@@ -109,11 +113,17 @@ def compose_one(song: str, args) -> dict:
     stats = metrics.summarize(levels, audio.sample_rate, beats, energy_t, energy_db,
                               args.timing_ms, args.min_on, args.min_off)
     if not args.no_baseline and beats.size:
-        mapping = [int(x) for x in args.fft_mapping.split(",") if x.strip()] or None
-        if mapping and len(mapping) != args.channels:
-            mapping = None
-        fft_levels, _ = baseline.fft_levels(song, args.channels, args.fft_chunk, mapping)
-        fft_on = baseline.on_csv_grid(fft_levels, audio.sample_rate, args.fft_chunk, rows,
+        pi_layout = layout_mod.PiLayout.simple(args.channels)
+        if args.layout:
+            pi_layout.fft = layout_mod.load(args.layout).fft
+        fft, warnings = layout_mod.resolve_fft(pi_layout, args.fft_mapping, args.fft_chunk)
+        for warning in warnings:
+            print(f"  ! {warning}")
+        fft_levels, _ = baseline.fft_levels(song, args.channels, fft.chunk_size, fft.mapping,
+                                            fft.min_frequency, fft.max_frequency, fft.sd_low,
+                                            fft.sd_high, fft.frequencies, fft.attenuate_pct,
+                                            fft.decay_factor)
+        fft_on = baseline.on_csv_grid(fft_levels, audio.sample_rate, fft.chunk_size, rows,
                                       args.timing_ms, layout.dead)
         fft_stats = metrics.summarize(fft_on, audio.sample_rate, beats, energy_t, energy_db,
                                       args.timing_ms, args.min_on, args.min_off)

@@ -8,6 +8,7 @@ This backend is OPTIONAL - LightShowPi can run without it using the
 traditional CLI/cron/button control methods.
 """
 
+import asyncio
 import os
 import sys
 import time
@@ -25,8 +26,8 @@ from api.core.database import init_database
 from api.core.config import APIConfig, get_api_config
 from api.core.frontend import add_frontend_routes, index_response, resolve_dist_dir
 from api.core.auth import (
-    AuthManager, configure_secret_key, dev_mode, ensure_admin_user, get_current_user,
-    password_problem, record_api_action,
+    AuthManager, configure_secret_key, dev_mode, ensure_admin_user, get_authenticated_user,
+    password_problem, record_api_action, set_user_db_provider,
 )
 import event_log
 from fastapi.concurrency import run_in_threadpool
@@ -34,10 +35,12 @@ from fastapi.concurrency import run_in_threadpool
 from api.core import turnstile
 from api.core.rate_limit import RateLimiter, client_ip, is_tunnel_request
 from api.models.schemas import (
-    UserLogin, AuthConfig, PasswordChange, Token, SystemHealth, LightshowState
+    UserLogin, AuthConfig, CurrentUser, PasswordChange, Token, SystemHealth, LightshowState
 )
 from api.routers import lightshow, schedules, buttons, test_mode, public, events
-from api.routers import config_files, devices, layout, songs
+from api.routers import clients, config_files, devices, layout, songs
+from api.routers import client as client_router
+from api.services.client_supervisor import ClientSupervisor
 from api.services.device_monitor import DeviceMonitor
 from api.services.devices import DeviceStore
 from api.services.lightshow_manager import LightshowManager
@@ -63,6 +66,8 @@ button_manager = None
 test_mode_manager = None
 device_monitor = None
 cloud_publisher = None
+client_supervisor = None
+client_supervisor_task = None
 
 # API version
 API_VERSION = "0.9.1"
@@ -82,8 +87,7 @@ async def lifespan(app: FastAPI):
 
     Handles startup and shutdown tasks.
     """
-    global db, auth_manager, api_config, lightshow_manager, scheduler_service, button_manager
-    global test_mode_manager, device_monitor, cloud_publisher
+    global db, auth_manager, api_config
 
     # Startup
     log.info("Starting LightShowPi Neo API...")
@@ -111,6 +115,77 @@ async def lifespan(app: FastAPI):
     # First run: create admin from $ADMIN_PASSWORD (there is no default password)
     ensure_admin_user(auth_manager, db)
 
+    client_mode = api_config.is_client()
+    if client_mode:
+        # The show runs outside the API on a client (cron or a systemd unit),
+        # so nothing here may start, schedule or stop it
+        log.info("API running in client mode: scheduler/show manager disabled "
+                 f"(networking={api_config.networking_mode()})")
+        config_files.set_config_dir(api_config.cm.config_dir)
+        devices.set_store(DeviceStore(db))
+        _start_client_services()
+    else:
+        _start_server_services(app)
+
+    log.info(f"LightShowPi Neo API {API_VERSION} started successfully")
+
+    yield
+
+    # Shutdown
+    log.info("Shutting down LightShowPi Neo API...")
+    if client_mode:
+        await _stop_client_services()
+    else:
+        _stop_server_services()
+
+
+def record_client_action(entry: dict) -> None:
+    """Supervisor hook: every restart/stop/start/reboot/give-up becomes a ``client_action`` event."""
+    reason = str(entry.get("reason") or "")
+    event_log.record("client_action",
+                     source="watchdog" if reason.startswith("watchdog") else "api",
+                     action=entry.get("action"), ok=entry.get("ok"),
+                     reason=reason, detail=entry.get("detail"))
+
+
+def _start_client_services() -> None:
+    """
+    Client Pi: the show supervisor (and its watchdog when ``[client] supervise``)
+    and the /api/client routes. Never starts the show itself.
+    """
+    global client_supervisor, client_supervisor_task
+    client_supervisor = ClientSupervisor(supervise=api_config.client_supervise,
+                                         on_action=record_client_action)
+    client_router.configure(api_config, client_supervisor)
+    if api_config.client_supervise:
+        client_supervisor_task = asyncio.create_task(
+            client_supervisor.run(status_file=api_config.client_status_file))
+        log.info("Client show watchdog started")
+
+
+async def _stop_client_services() -> None:
+    """Stop the watchdog (the show keeps running) and unset the client routes."""
+    global client_supervisor, client_supervisor_task
+    task, client_supervisor_task = client_supervisor_task, None
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+    client_router.configure(None, None)
+    client_supervisor = None
+
+
+def _start_server_services(app: FastAPI) -> None:
+    """
+    Start what only a server or standalone Pi runs: the show manager, the
+    button service, test mode, the scheduler, the device monitor and the
+    cloud publisher.
+    """
+    global lightshow_manager, scheduler_service, button_manager
+    global test_mode_manager, device_monitor, cloud_publisher
+
     # Initialize lightshow manager
     lightshow_manager = LightshowManager(api_config)
     lightshow.set_manager(lightshow_manager)
@@ -127,7 +202,9 @@ async def lifespan(app: FastAPI):
             'cooldown': api_config._get_int('buttons', 'button_cooldown', 5)
         }
     }
-    button_manager = ButtonManagerService(button_config, lightshow_manager)
+    button_manager = ButtonManagerService(button_config, lightshow_manager,
+                                          state=api_config,
+                                          state_lock=public._state_lock)
     buttons.set_button_manager(button_manager)
     log.info("Button manager service initialized "
              f"(enabled={button_config['button_manager']['enabled']})")
@@ -164,18 +241,19 @@ async def lifespan(app: FastAPI):
         enabled=api_config.devices_enabled,
         version=API_VERSION,
         start_time=app.state.start_time,
+        client_names=lambda: api_config.client_keys().keys(),
     )
     devices.set_monitor(device_monitor)
     device_monitor.start()
+    # Admin proxy to the client Pis' APIs (keys from LSP_CLIENT_KEYS / LSP_CLIENT_KEY)
+    clients.set_config(api_config)
     # Push the public show data to the cloud page ([api] cloud_url; blank = off)
     cloud_publisher = start_cloud_publisher(api_config, lambda: scheduler_service)
 
-    log.info(f"LightShowPi Neo API {API_VERSION} started successfully")
 
-    yield
-
-    # Shutdown
-    log.info("Shutting down LightShowPi Neo API...")
+def _stop_server_services() -> None:
+    """Stop what _start_server_services started, the show last (never on a client)."""
+    global cloud_publisher
 
     if device_monitor:
         device_monitor.stop()
@@ -193,9 +271,9 @@ async def lifespan(app: FastAPI):
         test_mode_manager.shutdown()
         set_test_mode_manager(None)
 
-    # Stop lightshow if running
+    # Stop the show this API started; one cron started keeps running
     if lightshow_manager:
-        lightshow_manager.stop(graceful=True)
+        lightshow_manager.stop(graceful=True, include_adopted=False)
 
 
 # Create FastAPI app
@@ -237,17 +315,38 @@ if cors_origins:
         allow_headers=["Authorization", "Content-Type"],
     )
 
-# Include routers
-app.include_router(lightshow.router)
-app.include_router(schedules.router)
-app.include_router(buttons.router)
-app.include_router(test_mode.router)
-app.include_router(public.router)
-app.include_router(songs.router)
-app.include_router(config_files.router)
-app.include_router(devices.router)
-app.include_router(layout.router)
-app.include_router(events.router)
+# Routers mounted on a server or standalone Pi, in include order
+SERVER_ROUTERS = [lightshow, schedules, buttons, test_mode, public, songs,
+                  config_files, devices, layout, events, clients]
+# A client Pi plays another Pi's show (started by cron or a systemd unit), so it
+# gets no show control, schedules, songs, buttons, test mode, layout or public
+# page: a smaller surface. Client-only routers go at the end of this list.
+CLIENT_ROUTERS = [config_files, devices, events, client_router]
+
+
+def routers_for(client: bool) -> list:
+    """The router modules mounted on a client (True) or a server/standalone Pi."""
+    return list(CLIENT_ROUTERS if client else SERVER_ROUTERS)
+
+
+def mount_routers(target: FastAPI, client: bool) -> None:
+    """Include the routers for this role (before the frontend catch-all)."""
+    for module in routers_for(client):
+        target.include_router(module.router)
+
+
+def load_client_mode() -> bool:
+    """``[network] networking`` is a client mode (read at import, like CORS)."""
+    try:
+        return APIConfig().is_client()
+    except Exception as e:
+        log.warning(f"Could not read [network] networking, assuming server: {e}")
+        return False
+
+
+# Mounted at import for the same reason as CORS; the lifespan re-reads the mode
+CLIENT_MODE = load_client_mode()
+mount_routers(app, CLIENT_MODE)
 
 
 # Dependency to get database
@@ -260,6 +359,11 @@ def get_db():
             detail="Database not initialized"
         )
     return db
+
+
+# The auth dependencies load the user's role from this module's db, read per
+# request so that tests swapping main.db are honoured.
+set_user_db_provider(lambda: db)
 
 
 # Dependency to get auth manager
@@ -351,12 +455,19 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Create access token
+    # Create access token. The role claim is informational: requests re-read
+    # the role from the database, so a demotion applies straight away.
     access_token = auth_mgr.create_access_token(
-        data={"sub": user['username'], "user_id": user['id']}
+        data={"sub": user['username'], "user_id": user['id'], "role": user['role']}
     )
 
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {"access_token": access_token, "token_type": "bearer", "role": user['role']}
+
+
+@app.get("/api/auth/me", response_model=CurrentUser, tags=["Authentication"])
+async def me(current_user: dict = Depends(get_authenticated_user)):
+    """The logged-in user's name and role (``admin`` or ``operator``)."""
+    return {"username": current_user["username"], "role": current_user["role"]}
 
 
 @app.post("/api/auth/password", status_code=status.HTTP_204_NO_CONTENT,
@@ -364,11 +475,11 @@ async def login(
 async def change_password(
     body: PasswordChange,
     request: Request,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(get_authenticated_user),
     auth_mgr: AuthManager = Depends(get_auth_manager)
 ):
     """
-    Change the logged-in user's password.
+    Change the logged-in user's password (any role).
 
     Requires the current password. Existing tokens stay valid until they expire
     (24 hours). If the button manager logs in with this account, update
@@ -436,8 +547,22 @@ async def health_check():
         "uptime": time.time() - start_time,
         "lightshow_state": lightshow_state,
         "database_ok": db is not None,
-        "clients_online": count_clients_online(db)
+        "clients_online": count_clients_online(db),
+        **network_role(),
     }
+
+
+def network_role() -> dict:
+    """``role`` (client/server/standalone) and ``networking`` mode for /api/health."""
+    cfg = api_config
+    try:
+        if cfg is None:  # lifespan not run (tests): read the config files
+            cfg = APIConfig()
+        return {"role": cfg.role(), "networking": cfg.networking_mode()}
+    except Exception as e:
+        log.warning(f"Could not read [network] networking: {e}")
+        return {"role": "client" if CLIENT_MODE else "standalone",
+                "networking": "unknown"}
 
 
 # ============================================================================

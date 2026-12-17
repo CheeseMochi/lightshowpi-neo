@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.core.auth import get_current_user, require_admin
+from api.core.auth import get_current_user, require_admin, require_operator
 from api.core.database import Database
 from api.models.schemas import LightshowState
 from api.routers import lightshow
@@ -41,6 +41,7 @@ def manager():
     mgr.start.return_value = True
     mgr.stop.return_value = True
     mgr.error_message = None
+    mgr.adopted_show.return_value = None
     mgr.get_status.return_value = _status()
     return mgr
 
@@ -74,6 +75,7 @@ def app(manager, scheduler, database):
     app.dependency_overrides[lightshow.get_optional_database] = lambda: database
     app.dependency_overrides[require_admin] = lambda: {"username": "tester", "id": 1}
     app.dependency_overrides[get_current_user] = lambda: {"username": "tester", "id": 1}
+    app.dependency_overrides[require_operator] = lambda: {"username": "tester", "id": 1}
     return app
 
 
@@ -100,6 +102,14 @@ class TestStopStartSchedule:
         response = client.post("/api/lightshow/start", json={"resume_schedule": True})
         assert response.status_code == 200
         scheduler.resume.assert_called_once_with(by="tester")
+
+    def test_start_says_409_while_a_cron_show_runs(self, client, manager, scheduler):
+        manager.adopted_show.return_value = {"pids": [702], "loop_pid": 700}
+        response = client.post("/api/lightshow/start", json={"resume_schedule": True})
+        assert response.status_code == 409
+        assert "already running" in response.json()["detail"]
+        manager.start.assert_not_called()
+        scheduler.resume.assert_not_called()
 
     def test_start_without_resume_schedule(self, client, scheduler):
         response = client.post("/api/lightshow/start", json={"resume_schedule": False})

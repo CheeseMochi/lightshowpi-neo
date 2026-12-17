@@ -5,11 +5,15 @@ import Songs from './Songs';
 import ChangePassword from './ChangePassword';
 import ConfigEditor from './ConfigEditor';
 import Devices from './Devices';
+import Clients from './Clients';
 import Activity from './Activity';
 import Insights from './Insights';
 import '../styles/Dashboard.css';
 
-export default function Dashboard({ onLogout }) {
+export default function Dashboard({ onLogout, role }) {
+  // Operators run the show and the client boxes; setup screens are admin-only
+  // (the API answers an operator 403 there anyway)
+  const isAdmin = role !== 'operator';
   const [status, setStatus] = useState(null);
   const [upcomingEvents, setUpcomingEvents] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -19,6 +23,7 @@ export default function Dashboard({ onLogout }) {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
   const [showDevices, setShowDevices] = useState(false);
+  const [showClients, setShowClients] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [showInsights, setShowInsights] = useState(false);
   const [buttonStatus, setButtonStatus] = useState(null);
@@ -162,6 +167,10 @@ export default function Dashboard({ onLogout }) {
     return <Devices onBack={() => setShowDevices(false)} onLogout={onLogout} />;
   }
 
+  if (showClients) {
+    return <Clients onBack={() => setShowClients(false)} />;
+  }
+
   if (showActivity) {
     return <Activity onBack={() => setShowActivity(false)} />;
   }
@@ -210,6 +219,13 @@ export default function Dashboard({ onLogout }) {
                 {status?.state || 'Unknown'}
               </span>
             </div>
+
+            {status?.started_outside_api && (
+              <div className="status-item">
+                <span className="label">Started by:</span>
+                <span className="value">cron or by hand (Stop works; Start waits until it's stopped)</span>
+              </div>
+            )}
 
             {status?.current_song && (
               <div className="status-item">
@@ -301,33 +317,48 @@ export default function Dashboard({ onLogout }) {
               ⏭ Skip
             </button>
 
-            <button
-              onClick={() => setShowSchedules(true)}
-              className="btn btn-secondary btn-large"
-            >
-              📅 Schedules
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowSchedules(true)}
+                className="btn btn-secondary btn-large"
+              >
+                📅 Schedules
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                onClick={() => setShowSongs(true)}
+                className="btn btn-secondary btn-large"
+              >
+                🎵 Songs
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                onClick={() => setShowDevices(true)}
+                className="btn btn-secondary btn-large"
+              >
+                Devices
+              </button>
+            )}
 
             <button
-              onClick={() => setShowSongs(true)}
+              onClick={() => setShowClients(true)}
               className="btn btn-secondary btn-large"
             >
-              🎵 Songs
+              Clients
             </button>
 
-            <button
-              onClick={() => setShowDevices(true)}
-              className="btn btn-secondary btn-large"
-            >
-              Devices
-            </button>
-
-            <button
-              onClick={() => setShowConfig(true)}
-              className="btn btn-secondary btn-large"
-            >
-              Config
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setShowConfig(true)}
+                className="btn btn-secondary btn-large"
+              >
+                Config
+              </button>
+            )}
 
             <button
               onClick={() => setShowActivity(true)}
@@ -349,6 +380,13 @@ export default function Dashboard({ onLogout }) {
         {buttonStatus && buttonStatus.enabled && (
           <div className="card button-controls-card">
             <h2>Button Controls</h2>
+            {buttonStatus.daemon_running === false && (
+              <div className="warning-banner">
+                ⚠ The button manager isn't running, so the physical buttons and the
+                audio relay won't respond. On the Pi, run bin/install_buttons_service.sh once
+                (or sudo systemctl start lightshowpi-buttons if it's installed).
+              </div>
+            )}
             <div className="button-status-grid">
               <div className="button-status-item">
                 <span className="label">Repeat Mode:</span>

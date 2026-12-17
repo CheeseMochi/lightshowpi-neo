@@ -74,6 +74,12 @@ def _truthy(value: Optional[str], default: bool = True) -> bool:
     return str(value).split("#", 1)[0].strip().lower() not in ("0", "false", "no", "off")
 
 
+def _same_address(a: Optional[str], b: Optional[str]) -> bool:
+    """True when two non-empty addresses name the same host (case-insensitive)."""
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    return bool(a) and a == b
+
+
 def _clean(value: Optional[str]) -> str:
     """Strip an inline ``# comment`` (the config loader keeps it in the value)."""
     return (value or "").split(" #", 1)[0].split("\t#", 1)[0].strip()
@@ -192,6 +198,8 @@ class DeviceStore:
             raise DeviceError("name is required")
         fields["name"] = fields["name"].strip()
         fields["enabled"] = 1 if fields.get("enabled", True) else 0
+        if source == "manual" and conn is None:
+            self._refuse_duplicate_pi(fields.get("kind"), fields.get("address"))
         fields.update(source=source, config_key=config_key, in_config=1,
                       created_at=now_iso(), updated_at=now_iso())
         cols = ", ".join(fields)
@@ -232,6 +240,10 @@ class DeviceStore:
             fields["name"] = fields["name"].strip()
         if "enabled" in fields:
             fields["enabled"] = 1 if fields["enabled"] else 0
+        if "address" in fields or "kind" in fields:
+            self._refuse_duplicate_pi(fields.get("kind", current["kind"]),
+                                      fields.get("address", current["address"]),
+                                      except_id=device_id)
         fields["updated_at"] = now_iso()
         sets = ", ".join(f"{k} = ?" for k in fields)
         try:
@@ -243,6 +255,16 @@ class DeviceStore:
                 raise DeviceConflict(f"A device named {fields.get('name')!r} already exists")
             raise
         return self.get(device_id)
+
+    def _refuse_duplicate_pi(self, kind: Optional[str], address: Optional[str],
+                             except_id: Optional[int] = None) -> None:
+        """One row per Pi: refuse a second ``pi`` row at an address already listed."""
+        if kind != "pi" or not (address or "").strip():
+            return
+        for other in self.list(kind="pi"):
+            if other["id"] != except_id and _same_address(other["address"], address):
+                raise DeviceConflict(
+                    f"{address.strip()} is already listed as {other['name']!r}")
 
     def delete(self, device_id: int) -> None:
         current = self.get(device_id)
@@ -299,12 +321,32 @@ class DeviceStore:
             existing = {r["config_key"]: dict(r) for r in conn.execute(
                 "SELECT * FROM devices WHERE config_key IS NOT NULL").fetchall()}
             names = {r[0] for r in conn.execute("SELECT name FROM devices").fetchall()}
+            manual_pis = [dict(r) for r in conn.execute(
+                "SELECT * FROM devices WHERE config_key IS NULL AND kind = 'pi'").fetchall()]
             for item in items:
                 key = item["config_key"]
                 values = {k: item.get(k) for k in CONFIG_OWNED}
                 if "enabled" in item:
                     values["enabled"] = 1 if item["enabled"] else 0
                 row = existing.get(key)
+                manual = next((m for m in manual_pis if key.startswith("pi:")
+                               and _same_address(m["address"], item["address"])), None)
+                if manual is not None:
+                    # The same Pi was also added by hand: keep that row (its name,
+                    # notes and status) as the config row, so there is one entry
+                    manual_pis.remove(manual)
+                    if row is not None:
+                        conn.execute("DELETE FROM devices WHERE id = ?", (row["id"],))
+                        names.discard(row["name"])
+                        log.info("Merged config device %r into %r", row["name"], manual["name"])
+                    sets = ", ".join(f"{k} = ?" for k in values)
+                    conn.execute(
+                        f"UPDATE devices SET {sets}, config_key = ?, source = 'config', "
+                        "in_config = 1, updated_at = ? WHERE id = ?",
+                        (*values.values(), key, now_iso(), manual["id"]))
+                    existing[key] = dict(manual, config_key=key)
+                    updated += 1
+                    continue
                 if row is None:
                     name = _unique(item["name"], names)
                     names.add(name)

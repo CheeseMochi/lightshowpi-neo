@@ -6,6 +6,7 @@
 #   server - network-mode server Pi (sends light data to clients)
 #   client - network-mode client Pis (receive light data)
 #   bench  - test-bench Pi running a self-hosted GitHub Actions runner
+#   metrics - Pi running Prometheus + Grafana for the others (docs/monitoring.md)
 all:
   vars:
     ansible_user: pi
@@ -31,6 +32,9 @@ all:
       hosts:
         lsp-client1:
           ansible_host: client1-pi.local     # placeholder
+          # Optional (see deploy/README.md, "Client Pis"):
+          # lsp_client_boot: systemd   # start via lightshowpi-client.service; drops the @reboot entry below
+          # lsp_enable_api: true       # client API (needs the API's client mode)
           # Clients listen from boot (the sleep lets Wi-Fi come up first)
           show_schedule_entries:
             - {name: client at boot, special_time: reboot, job: "sleep 30; bin/start_lightshow_client"}
@@ -38,3 +42,10 @@ all:
       hosts:
         lsp-bench:
           ansible_host: bench-pi.local       # placeholder
+    # Runs Prometheus + Grafana (roles/metrics_server). Every Pi above gets
+    # node_exporter. Optional: leave the group out to skip the metrics stack.
+    # If the metrics host can't resolve a .local name, set
+    # `metrics_scrape_address: <ip>` on that host.
+    metrics:
+      hosts:
+        lsp-bench: {}

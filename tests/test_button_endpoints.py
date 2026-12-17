@@ -11,7 +11,7 @@ import time
 
 from api.routers import buttons
 from api.services.button_manager import ButtonManagerService, ButtonAction
-from api.core.auth import get_current_user
+from api.core.auth import get_current_user, require_operator
 
 
 @pytest.fixture
@@ -81,6 +81,7 @@ def auth_headers(test_app, mock_current_user):
         return mock_current_user
 
     test_app.dependency_overrides[get_current_user] = override_get_current_user
+    test_app.dependency_overrides[require_operator] = override_get_current_user
 
     # Return empty dict since auth is mocked
     return {}
@@ -323,6 +324,7 @@ class TestButtonManagerNotInitialized:
         async def override_get_current_user():
             return mock_current_user
         app.dependency_overrides[get_current_user] = override_get_current_user
+        app.dependency_overrides[require_operator] = override_get_current_user
 
         client = TestClient(app)
 

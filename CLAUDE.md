@@ -41,7 +41,7 @@ The workflow from AGENTS.md applies:
 - **The API controls the show from outside.** `LightshowManager` launches `synchronized_lights.py` as a subprocess and reads its output. Show and API state are shared through `config/state.cfg`. Earlier commits fixed lost updates on that file, so keep writes to it atomic.
 - **Imports:** pytest sets `pythonpath = py`, and `api/core/config.py` adds `py/` to `sys.path`. Import `py/` modules by bare name, never as `py.module`.
 - **Config:** to add a setting, document the key in `config/defaults.cfg` and read it with an `APIConfig._get_*` getter that has a sane fallback. Never require users to edit `defaults.cfg`.
-- **Auth:** the API refuses to start without `JWT_SECRET_KEY` (32+ chars) unless `LSP_DEV=1`. The first start creates `admin` from `$ADMIN_PASSWORD` only (no default; `admin123` is rejected); `python -m api.manage set-password <user>` resets one. Every route except health, login, docs and `/api/public/*` needs a token (`tests/test_auth_hardening.py` audits this, so new routes must depend on `get_current_user`/`require_admin`). The button manager reads its API credentials from `/etc/lightshowpi/buttons.env`.
+- **Auth:** the API refuses to start without `JWT_SECRET_KEY` (32+ chars) unless `LSP_DEV=1`. The first start creates `admin` from `$ADMIN_PASSWORD` only (no default; `admin123` is rejected); `python -m api.manage set-password <user>` resets one. Every route except health, login, docs and `/api/public/*` needs a token (`tests/test_auth_hardening.py` audits this, so new routes must depend on `get_current_user`/`require_admin`). Users have a role (`admin` or `operator`, read from the DB per request): `get_current_user`/`require_admin` are admin-only, `require_operator` admits both, and an operator token must get 403 on everything outside `OPERATOR_ALLOWED` in that test. The button manager reads its API credentials from `/etc/lightshowpi/buttons.env`.
 - **Frontend serving:** `web/` currently runs only through the Vite dev server (`bin/start_frontend.sh`). FastAPI imports `StaticFiles` but does not mount a built `web/dist`.
 - **Pins:** configs use BCM numbering. Legacy WiringPi numbers are translated in `wiring_pi.py`.
 
@@ -79,9 +79,10 @@ make lab-test                              # composer + lab tests in the lab env
 
 black py/ api/ && flake8 py/ api/          # formatting and lint (in requirements-dev)
 
-# On the Pi (conda env "lightshowpi-neo", needs sudo for GPIO)
-sudo $(which python) py/synchronized_lights.py
-sudo $(which python) py/hardware_controller.py --state flash
+# On the Pi (conda env "lightshowpi-neo"). No sudo: the show user's gpio and
+# audio groups give it the hardware, and root runs leave root-owned files
+python py/synchronized_lights.py
+python py/hardware_controller.py --state flash
 ./bin/start_api.sh
 ```
 

@@ -4,6 +4,7 @@ Everything runs on a temp playlist, music folder and sequences folder.
 """
 
 import configparser
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -610,3 +611,78 @@ def test_routes_require_auth():
                          ("put", "/api/songs/0/variants/x"),
                          ("delete", "/api/songs/0/variants/x")]:
         assert getattr(c, method)(path).status_code in (401, 403), (method, path)
+
+
+def matrix_bytes(width=4, height=2, **cue):
+    import numpy as np
+    import matrix_show
+    values = dict(start=0.0, end=10.0, section="verse", animation="a", step="beat",
+                  beats_per_frame=1, fps=8, accent=0)
+    values.update(cue)
+    data = matrix_show.build(width, height, [0.5, 1.0],
+                             {"a": [np.zeros((height, width, 3), dtype=np.uint8)]}, [values])
+    return json.dumps(data).encode()
+
+
+def upload_matrix(client, index, data):
+    return client.put(f"/api/songs/{index}/matrix-show",
+                      files={"file": ("matrix.json", data, "application/json")})
+
+
+class TestMatrixShow:
+
+    def test_none_yet(self, client):
+        body = client.get("/api/songs/0/matrix-show").json()
+        assert body["exists"] is False and body["folder"] == "sequences/a"
+
+    def test_upload_then_info(self, client, home):
+        res = upload_matrix(client, 0, matrix_bytes())
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["replaced"] is False and body["width"] == 4 and body["height"] == 2
+        assert body["cues"] == 1 and body["sections"] == ["verse"] and body["problem"] is None
+        path = home / "sequences" / "a" / "matrix.json"
+        assert path.read_bytes() == matrix_bytes()
+        assert [p.name for p in path.parent.iterdir()] == ["matrix.json"]   # no temp left
+        assert upload_matrix(client, 0, matrix_bytes(section="chorus")).json()["replaced"] is True
+        assert client.get("/api/songs/0/matrix-show").json()["sections"] == ["chorus"]
+
+    def test_not_a_variant(self, client, home):
+        upload_matrix(client, 1, matrix_bytes())
+        names = [v["name"] for v in client.get("/api/songs/1/variants").json()["variants"]]
+        assert names == ["onset_bands", "stems"]
+
+    @pytest.mark.parametrize("data, message", [
+        (b"{nope", "JSON"),
+        (b'{"version": 9}', "version"),
+        (matrix_bytes(end=-1), "end"),
+    ])
+    def test_bad_file_is_422_and_keeps_the_old_one(self, client, home, data, message):
+        upload_matrix(client, 0, matrix_bytes())
+        res = upload_matrix(client, 0, data)
+        assert res.status_code == 422 and message in res.json()["detail"]
+        path = home / "sequences" / "a" / "matrix.json"
+        assert path.read_bytes() == matrix_bytes()
+        assert [p.name for p in path.parent.iterdir()] == ["matrix.json"]
+
+    def test_too_big_is_422(self, client, monkeypatch):
+        import matrix_show
+        monkeypatch.setattr(matrix_show, "MAX_BYTES", 100)
+        res = upload_matrix(client, 0, matrix_bytes())
+        assert res.status_code == 422 and "larger" in res.json()["detail"]
+
+    def test_info_flags_a_broken_file(self, client, home):
+        folder = home / "sequences" / "a"
+        folder.mkdir(parents=True)
+        (folder / "matrix.json").write_text("{")
+        body = client.get("/api/songs/0/matrix-show").json()
+        assert body["exists"] is True and "JSON" in body["problem"]
+
+    def test_delete(self, client, home):
+        assert client.delete("/api/songs/0/matrix-show").status_code == 404
+        upload_matrix(client, 0, matrix_bytes())
+        assert client.delete("/api/songs/0/matrix-show").status_code == 200
+        assert not (home / "sequences" / "a" / "matrix.json").exists()
+
+    def test_bad_index_is_404(self, client):
+        assert client.get("/api/songs/9/matrix-show").status_code == 404

@@ -25,6 +25,10 @@ Output matches the BiblioPixel version pixel for pixel
 
 Differences: levels are clipped to 0-1, and inputs that crashed the legacy
 code (more channels than images, colours or rows) are skipped instead.
+
+Patterns always draw for the legacy wiring: first pixel top left, along the
+row, zigzag. ``Wiring`` moves the finished frame to where the pixels really
+are (``matrix_start`` and friends) just before it is sent.
 """
 
 import logging
@@ -33,7 +37,9 @@ import numpy
 
 import led_colors as colors
 import led_font
-from led_module import PixelStrip, color_map, describe_sender, make_sender, scale
+import matrix_idle
+from led_module import (PixelStrip, color_map, describe_sender, make_sender,
+                        release_sender, scale)
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +69,102 @@ def make_matrix_coord_map(dx, dy, serpentine=True, rotation=0, y_flip=False):
         else:
             result.append([dx * (y + 1) - 1 - x for x in range(dx)])
     return rotate_and_flip(result, rotation, y_flip)
+
+
+START_CORNERS = ("top_left", "top_right", "bottom_left", "bottom_right")
+DIRECTIONS = ("rows", "columns")
+_BOOLEANS = {"1": True, "true": True, "yes": True, "on": True,
+             "0": False, "false": False, "no": False, "off": False}
+
+
+class Wiring(object):
+    """Where each grid position sits on the pixel string, seen from the front.
+
+    :param width: pixels across
+    :param height: pixels down
+    :param start: corner of the first grid pixel (``START_CORNERS``)
+    :param direction: the string runs along ``rows`` or ``columns``
+    :param zigzag: every second line runs back the other way
+    :param skip: unused pixels on the string before the grid
+    :param total: pixels on the whole string; None = up to the grid's last one.
+        Pixels outside the grid are sent black.
+    :raises ValueError: on settings that can't describe a string
+    """
+
+    def __init__(self, width, height, start="top_left", direction="rows", zigzag=True,
+                 skip=0, total=None):
+        if width < 1 or height < 1:
+            raise ValueError("matrix_width and matrix_height must be at least 1")
+        if start not in START_CORNERS:
+            raise ValueError("matrix_start must be one of %s" % ", ".join(START_CORNERS))
+        if direction not in DIRECTIONS:
+            raise ValueError("matrix_direction must be one of %s" % ", ".join(DIRECTIONS))
+        if skip < 0:
+            raise ValueError("matrix_skip_pixels must be at least 0")
+        needed = skip + width * height
+        if total is None:
+            total = needed
+        if total < needed:
+            raise ValueError("matrix_total_pixels = %d, but the %dx%d grid needs %d"
+                             % (total, width, height, needed))
+        self.width, self.height, self.total = width, height, total
+
+        #: positions[row, column] -> index on the string
+        self.positions = skip + self._lines(start, direction, zigzag)
+        #: drawn[row, column] -> index in the buffer the patterns draw into
+        self.drawn = self._lines("top_left", "rows", True)
+        # Where each drawn pixel goes on the string
+        self._target = numpy.empty(width * height, dtype=numpy.int64)
+        self._target[self.drawn.ravel()] = self.positions.ravel()
+        self.identity = (total == width * height
+                         and bool((self._target == numpy.arange(total)).all()))
+
+    def _lines(self, start, direction, zigzag):
+        row, column = numpy.mgrid[0:self.height, 0:self.width]
+        if start.startswith("bottom"):
+            row = self.height - 1 - row
+        if start.endswith("right"):
+            column = self.width - 1 - column
+        line, along, length = ((row, column, self.width) if direction == "rows"
+                               else (column, row, self.height))
+        if zigzag:
+            along = numpy.where(line % 2 == 1, length - 1 - along, along)
+        return line * length + along
+
+    @classmethod
+    def from_config(cls, led_config):
+        """Build from the ``[led]`` values ``set_led`` collected; blank = legacy."""
+        def text(key):
+            return str(getattr(led_config, key, "") or "").strip()
+
+        def whole(key, default):
+            raw = text(key)
+            try:
+                return int(raw) if raw else default
+            except ValueError:
+                raise ValueError("%s = %r is not a whole number" % (key, raw)) from None
+
+        zigzag = text("matrix_zigzag").lower()
+        if zigzag and zigzag not in _BOOLEANS:
+            raise ValueError("matrix_zigzag = %r is not True or False" % zigzag)
+        return cls(led_config.matrix_width, led_config.matrix_height,
+                   start=text("matrix_start").lower() or "top_left",
+                   direction=text("matrix_direction").lower() or "rows",
+                   zigzag=_BOOLEANS.get(zigzag, True),
+                   skip=whole("matrix_skip_pixels", 0),
+                   total=whole("matrix_total_pixels", None))
+
+    def to_string(self, frame):
+        """A drawn frame (RGB bytes) -> the bytes for the whole string."""
+        if self.identity:
+            return frame
+        out = numpy.zeros((self.total, 3), dtype=numpy.uint8)
+        out[self._target] = numpy.frombuffer(frame, dtype=numpy.uint8).reshape(-1, 3)
+        return out.tobytes()
+
+    def to_grid(self, data):
+        """Bytes sent to the string -> (height, width, 3), as seen from the front."""
+        return numpy.frombuffer(data, dtype=numpy.uint8).reshape(-1, 3)[self.positions]
 
 
 class PixelMatrix(object):
@@ -199,7 +301,7 @@ class PixelMatrix(object):
 class SacnMatrixLed(object):
     """A pixel matrix on an sACN receiver, driven by show channel levels."""
 
-    def __init__(self, led_config):
+    def __init__(self, led_config, sender=None):
         self.led_config = led_config
         self.write_all = self.write_matrix
         self.all_set_on = False
@@ -221,8 +323,26 @@ class SacnMatrixLed(object):
 
         # Matrices map 1:1 onto a Nanoleaf strip: stretching would put pixels
         # in the wrong rows.
-        self.sender = make_sender(self.led_config, fit="exact")
-        self.led = PixelMatrix(self.w, self.h, self.sender.send)
+        self.fit = "exact"
+        self.wiring = Wiring.from_config(self.led_config)
+        self.sender = sender if sender is not None else make_sender(self.led_config, fit=self.fit)
+        self.led = PixelMatrix(self.w, self.h, self._send)
+
+        # Matrix show files (matrix_show.py): with matrix_show on, frames that
+        # carry a song position draw the song's animation where it has one.
+        self.wants_position = _BOOLEANS.get(
+            str(getattr(self.led_config, "matrix_show", "") or "").strip().lower(), False)
+        self._show = None       # the last MatrixShow checked
+        self._show_ok = False   # whether its grid size matches this one
+
+        # Screens between songs (matrix_idle.py): with idle_screens set, the
+        # pre/postshow draws them here (write_idle) instead of the relays.
+        # Its own flag: idle screens must not turn song matrix shows on.
+        self.idle_show = matrix_idle.from_config(self.led_config, self.w, self.h)
+        self.wants_idle = self.idle_show is not None
+        # Idle text lights few pixels, so it may run brighter than the
+        # patterns (idle_brightness); None = max_brightness
+        self.idle_level = matrix_idle.brightness_from_config(self.led_config)
 
         # pattern state (legacy matrix_setup)
         self.p_num = 0
@@ -248,7 +368,12 @@ class SacnMatrixLed(object):
         self.led.set_brightness(int(self.max_brightness * 255))
         log.info(f"LED matrix: {self.w}x{self.h} ({self.led_count} pixels) "
                  f"{describe_sender(self.led_config, self.sender)}, "
-                 f"patterns {','.join(self.patterns)}")
+                 f"patterns {','.join(self.patterns)}"
+                 + (f", idle screens {','.join(s.name for s in self.idle_show.screens)}"
+                    if self.idle_show else ""))
+
+    def _send(self, frame):
+        self.sender.send(self.wiring.to_string(frame))
 
     @staticmethod
     def _centre(n):
@@ -289,6 +414,10 @@ class SacnMatrixLed(object):
         """Close the transport (sACN socket, Nanoleaf stream). Safe to repeat."""
         self.sender.close()
 
+    def release(self):
+        """Pre/postshow ``restore``: see ``led_module.release_sender``."""
+        release_sender(self)
+
     def all_leds_off(self):
         self.leds = numpy.zeros(self.led_config.led_count)
         self.led.all_off()
@@ -304,10 +433,40 @@ class SacnMatrixLed(object):
         self.update_skip = 0
         self.write_all(self.leds)
 
+
+    def write_now(self, pin_list):
+        """Draw a frame now, ignoring ``update_throttle`` (see led_module)."""
+        self.update_skip = 0
+        self.write_all(pin_list)
     def write(self, pin, color):
         """Set strip pixel ``pin`` to hue ``color`` (0-255) and send."""
         self.led.strip.set(pin, scale(self.color_map[color], color))
         self.led.push_to_driver()
+
+    def draw_grid(self, grid):
+        """Show a (matrix_height, matrix_width, 3) RGB picture, upright."""
+        self.led.strip.colors[self.wiring.drawn] = grid
+        self.led.push_to_driver()
+
+    def write_idle(self, now):
+        """Draw the idle screen for wall-clock time ``now`` (epoch seconds).
+
+        Ignores ``update_throttle``: the pre/postshow ticks at its own rate.
+        Drawn at ``idle_brightness`` when set; the grid is back at
+        ``max_brightness`` as soon as the frame is sent.
+        """
+        if self.idle_show is None:
+            return
+        frame = self.idle_show.frame_at(now)
+        if self.idle_level is None:
+            self.draw_grid(frame)
+            return
+        normal = self.led.strip.brightness
+        self.led.set_brightness(self.idle_level)
+        try:
+            self.draw_grid(frame)
+        finally:
+            self.led.set_brightness(normal)
 
     def _select_pattern(self, pin_list):
         """Pick this frame's pattern; several patterns rotate on bass "beats"."""
@@ -331,12 +490,39 @@ class SacnMatrixLed(object):
         else:
             self.led.set_rotation(ROTATION, True)
 
-    def write_matrix(self, pin_list):
-        """Draw one frame of channel levels (0-1) and send it."""
+    def _show_frame(self, position):
+        """The matrix show's picture for ``position``, or None for the pattern."""
+        if position is None or not self.wants_position:
+            return None
+        show = getattr(position, "show", None)
+        if show is None:
+            return None
+        if show is not self._show:
+            self._show = show
+            self._show_ok = (show.width, show.height) == (self.w, self.h)
+            if not self._show_ok:
+                log.warning(f"Matrix show is {show.width}x{show.height} but this grid is "
+                            f"{self.w}x{self.h}: playing the normal patterns instead")
+        if not self._show_ok:
+            return None
+        return show.frame_at(position.seconds)
+
+    def write_matrix(self, pin_list, position=None):
+        """Draw one frame of channel levels (0-1) and send it.
+
+        :param position: optional ``matrix_show.SongPosition``; while its show
+            has a cue, the show's picture is drawn instead of the pattern
+        """
         if self.update_skip != 0:
             self.update_skip -= 1
             if self.update_skip >= 0:
                 return
+
+        grid = self._show_frame(position)
+        if grid is not None:
+            self.draw_grid(grid)
+            self.update_skip = self.skip
+            return
 
         pin_list = numpy.clip(numpy.asarray(pin_list, dtype=float), 0.0, 1.0)
         self.p_type = self._select_pattern(pin_list)

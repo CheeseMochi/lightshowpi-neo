@@ -3,7 +3,7 @@
 The show loop must never wait on a network device. ThreadedOutput gives the
 wrapped output its own worker thread and a single-slot mailbox:
 
-* ``write_frame``/``all_on``/``all_off`` only drop a command in the slot and
+* ``write_frame``/``all_on``/``all_off``/``release`` only drop a command in the slot and
   return immediately; a newer command replaces an unsent one (newest wins).
 * The worker sends at most ``max_fps`` commands per second.
 * If the wrapped output raises, the error is logged (rate-limited), the output
@@ -22,6 +22,9 @@ log = logging.getLogger(__name__)
 _FRAME = "frame"
 _ON = "on"
 _OFF = "off"
+_RELEASE = "release"
+_FRAME_NOW = "frame_now"
+_IDLE = "idle"
 
 
 class ThreadedOutput(Output):
@@ -41,6 +44,8 @@ class ThreadedOutput(Output):
         self.name = "threaded:%s" % getattr(inner, "name", "output")
         self.max_fps = max_fps if max_fps is not None else getattr(inner, "max_fps", None)
         self.latency_s = getattr(inner, "latency_s", 0.0)
+        self.wants_position = getattr(inner, "wants_position", False) is True
+        self.wants_idle = getattr(inner, "wants_idle", False) is True
         self.initial_backoff_s = initial_backoff_s
         self.max_backoff_s = max_backoff_s
         self.log_interval_s = log_interval_s
@@ -72,16 +77,28 @@ class ThreadedOutput(Output):
         self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
         self._thread.start()
 
-    def write_frame(self, levels):
-        # Copy: the worker reads the frame later, after the caller may reuse it
+    def write_frame(self, levels, position=None):
+        # Copy: the worker reads the frame later, after the caller may reuse it.
+        # The position travels in the same command, so newest-wins can never
+        # pair one frame's levels with another frame's position.
         copy = getattr(levels, 'copy', None)
-        self._post((_FRAME, copy() if copy else list(levels)))
+        self._post((_FRAME, copy() if copy else list(levels), position))
+
+    def write_frame_now(self, levels):
+        copy = getattr(levels, 'copy', None)
+        self._post((_FRAME_NOW, copy() if copy else list(levels)))
+
+    def write_idle(self, now):
+        self._post((_IDLE, now))
 
     def all_on(self):
         self._post((_ON, None))
 
     def all_off(self):
         self._post((_OFF, None))
+
+    def release(self):
+        self._post((_RELEASE, None))
 
     def close(self, timeout=2.0):
         """Send any pending command, stop the worker and close the inner output."""
@@ -184,12 +201,22 @@ class ThreadedOutput(Output):
             last_sent = self._clock()
 
     def _send(self, command):
-        kind, levels = command
+        kind, levels = command[0], command[1]
+        position = command[2] if len(command) > 2 else None
         try:
             if kind == _FRAME:
-                self.inner.write_frame(levels)
+                if position is not None and self.wants_position:
+                    self.inner.write_frame(levels, position)
+                else:
+                    self.inner.write_frame(levels)
             elif kind == _ON:
                 self.inner.all_on()
+            elif kind == _FRAME_NOW:
+                self.inner.write_frame_now(levels)
+            elif kind == _IDLE:
+                self.inner.write_idle(levels)       # levels holds the time here
+            elif kind == _RELEASE:
+                self.inner.release()
             else:
                 self.inner.all_off()
         except Exception as err:

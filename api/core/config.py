@@ -5,10 +5,12 @@ Extends the existing configuration_manager to add API-specific
 settings while maintaining backward compatibility.
 """
 
+import ipaddress
 import os
+import re
 import sys
 import logging
-from typing import Optional
+from typing import Dict, Optional
 
 # Add parent directory to path to import existing modules
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
@@ -16,6 +18,32 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../..', 'py'))
 from configuration_manager import Configuration
 
 log = logging.getLogger(__name__)
+
+# [network] networking modes in which this Pi is a client of another Pi's show
+CLIENT_MODES = ("client", "sacn_client")
+
+
+def _short_host(name: Optional[str]) -> str:
+    """
+    A client name reduced to its short hostname for key matching: lower-cased,
+    without scheme, path, port or trailing dot, cut at the first label
+    (``http://PiClient-Neo.local:8000/`` -> ``piclient-neo``). IP addresses
+    are kept whole; empty for blank or multi-word names.
+    """
+    host = (name or "").strip().lower()
+    host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", host).split("/")[0]
+    if host.startswith("["):
+        return host
+    if host.count(":") == 1:
+        host = host.split(":")[0]
+    host = host.rstrip(".")
+    if not host or " " in host:
+        return ""
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        return host.split(".")[0]
 
 
 class APIConfig:
@@ -67,9 +95,19 @@ class APIConfig:
 
         # Load client settings (for client Pis)
         self.client_id = self._get_str('client', 'client_id', '')
-        self.client_key = self._get_str('client', 'client_key', '')
+        # LSP_CLIENT_KEY (from /etc/lightshowpi/api.env, set by Ansible) wins
+        # over the config file, so the key needn't sit in overrides.cfg
+        self.client_key = (os.environ.get('LSP_CLIENT_KEY', '').strip()
+                           or self._get_str('client', 'client_key', '').strip())
         self.server_host = self._get_str('client', 'server_host', '')
         self.server_port = self._get_int('client', 'server_port', 8001)
+        # Client show watchdog (api/services/client_supervisor.py): off by default
+        self.client_supervise = self._get_bool('client', 'supervise', False)
+        self.client_status_file = (self._get_str('client', 'status_file', '').strip()
+                                   or '/dev/shm/lightshowpi/client_status.json')
+        self.client_status_enabled = self._get_bool('client', 'status_enabled', False)
+        # The doctor asks the main show Pi's /api/health whether it is playing
+        self.server_api_port = self._get_int('client', 'server_api_port', self.port)
 
         # Expose underlying configuration manager
         self.config = self.cm.config
@@ -78,6 +116,16 @@ class APIConfig:
         self.audio_processing = self.cm.audio_processing
 
         log.info(f"API configuration loaded (enabled={self.enabled}, port={self.port})")
+
+    def server_health_url(self) -> str:
+        """The main show Pi's ``/api/health`` URL for the doctor ('' if no host).
+
+        ``[client] server_host``, else ``[network] server``; port
+        ``[client] server_api_port`` (default: this Pi's ``[api] port``).
+        """
+        from api.services.doctor import server_health_url
+        host = (self.server_host or self._get_str('network', 'server', '')).strip()
+        return server_health_url(host, self.server_api_port) or ''
 
     def _get_bool(self, section: str, key: str, default: bool) -> bool:
         """Get boolean config value with fallback."""
@@ -123,9 +171,72 @@ class APIConfig:
         Returns:
             bool: True if client mode
         """
-        # [network] networking: off, server, serverjson, client, sacn_server, sacn_client
-        mode = str(getattr(self.cm.network, "networking", "off") or "off").strip().lower()
-        return mode in ("client", "sacn_client")
+        return self.networking_mode() in CLIENT_MODES
+
+    def client_keys(self) -> Dict[str, str]:
+        """
+        Keys this server uses to call each client Pi's API (X-LSP-Client-Key).
+
+        Read from the ``LSP_CLIENT_KEYS`` environment variable (never from a
+        config file), formatted ``name=key,name2=key2``. A name is a device's
+        name, address or short hostname in the devices registry, matched
+        case-insensitively, so names are lower-cased here. Each entry splits on
+        its first ``=``; entries without a name or key are skipped. Clients with
+        no entry fall back to ``client_key`` (one shared key), see
+        :meth:`client_key_for`.
+
+        Returns:
+            dict: lower-cased name -> key (empty when unset)
+        """
+        keys: Dict[str, str] = {}
+        for entry in os.environ.get('LSP_CLIENT_KEYS', '').split(','):
+            name, sep, key = entry.partition('=')
+            name, key = name.strip().lower(), key.strip()
+            if sep and name and key:
+                keys[name] = key
+        return keys
+
+    def client_key_for(self, *names: Optional[str]) -> str:
+        """
+        The key for a client known by any of ``names`` (name, address, ...):
+        the first match in :meth:`client_keys`, else the shared ``client_key``
+        (empty when neither is set).
+        """
+        keys = self.client_keys()
+        for name in names:
+            if name and name.strip().lower() in keys:
+                return keys[name.strip().lower()]
+        # No exact match: compare short hostnames on both sides, so a key listed
+        # as piclient-neo.local also matches a device named piclient-neo or at
+        # http://piclient-neo.local:8000 (and the other way round)
+        by_host: Dict[str, str] = {}
+        for listed, key in keys.items():
+            by_host.setdefault(_short_host(listed), key)
+        for name in names:
+            host = _short_host(name)
+            if host and host in by_host:
+                return by_host[host]
+        return self.client_key
+
+    def networking_mode(self) -> str:
+        """
+        The ``[network] networking`` mode, lower-cased (``off`` when unset).
+
+        One of off, server, serverjson, client, sacn_server, sacn_client.
+        """
+        return str(getattr(self.cm.network, "networking", "off") or "off").strip().lower()
+
+    def role(self) -> str:
+        """
+        This Pi's role in a networked show: ``client``, ``server`` or
+        ``standalone`` (networking off).
+        """
+        mode = self.networking_mode()
+        if mode in CLIENT_MODES:
+            return "client"
+        if mode == "off":
+            return "standalone"
+        return "server"
 
     def update_state(self, key: str, value: str):
         """

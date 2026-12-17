@@ -18,7 +18,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from . import strategies
+from . import bandshow, spectrum, strategies
+from . import repeats as repeats_mod
+from .bandshow import BandOptions
 from .strategies import ChaseOptions, Layout, OnsetOptions
 
 try:                                    # Python 3.11+
@@ -50,6 +52,12 @@ class Context:
     labels: Dict[str, List[str]] = field(default_factory=dict)  # variant -> label per channel
     order: Optional[List[int]] = None   # 0-based channels from one end of the display to the other
     extra: Dict[str, dict] = field(default_factory=dict)        # variant -> extra metrics
+    spectrum: Optional[object] = None   # spectrum.Spectrum (semitone spectrogram) for band patterns
+    pi_bands: Optional[List[Tuple[float, float]]] = None   # the Pi's FFT bands (Hz), low to high
+    band_of: Optional[List[Optional[int]]] = None   # per column: which Pi band it shows (None: none)
+    steps: Optional[List[List[int]]] = None   # sweep steps, one end of the display to the other:
+                                              # a base column + the virtual columns mirroring it
+    cache: Dict[object, object] = field(default_factory=dict)   # per-song work shared by variants
 
 
 @dataclass
@@ -101,11 +109,167 @@ def _b_fft_safe(ctx, opts, name):
                                off_below=float(opts.get("off_below", 0.4)))
 
 
+def _need_bands(ctx, name):
+    if ctx.spectrum is None or not ctx.pi_bands or ctx.band_of is None:
+        raise PatternError(f"{name}: needs the band spectrum (bundle.py computes it)")
+
+
+BAND_RANGES = ("pi", "song")
+
+
+def _bands(ctx, o, name) -> List[Tuple[float, float]]:
+    """The bands a band/hit pattern uses: the Pi's, or as many over the song's own range."""
+    if o.band_range not in BAND_RANGES:
+        raise PatternError(f"{name}: band_range must be one of {', '.join(BAND_RANGES)}")
+    if o.band_range == "pi":
+        return ctx.pi_bands
+    key = ("song_bands", len(ctx.pi_bands))
+    if key not in ctx.cache:
+        ctx.cache[key] = spectrum.song_bands(ctx.spectrum, len(ctx.pi_bands))
+    bands = ctx.cache[key]
+    ctx.extra.setdefault(name, {})["band_edges_hz"] = [round(bands[0][0])] + [round(b[1]) for b in bands]
+    return bands
+
+
+def _steps(ctx) -> List[List[int]]:
+    """The lights a zoom or sweep crosses, in order: on (active) lights only."""
+    active = set(ctx.layout.active)
+    steps = ctx.steps or [[c] for c in (ctx.order or ctx.layout.active)]
+    return [s for s in ([c for c in step if c in active] for step in steps) if s]
+
+
+def _notes(f):
+    """Note onsets (snapped onto the audio's own onsets) and pitches, for run sweeps."""
+    return (bandshow.snap_notes(getattr(f, "note_times", None), getattr(f, "onset_times", None)),
+            getattr(f, "note_pitch", None))
+
+
 def _b_onset(ctx, opts, name):
     f = ctx.feats
-    return strategies.onset_bands(f.mel_times, f.mel_db, f.beat_times, f.energy_times,
-                                  f.energy_db, ctx.rows, ctx.sample_rate, ctx.layout,
-                                  ctx.timing_ms, _onset_options(ctx, opts))
+    o = _onset_options(ctx, opts)
+    if o.bands not in BAND_MODES:
+        raise PatternError(f"{name}: bands must be one of {', '.join(BAND_MODES)}")
+    if (o.zoom or o.sweep_runs) and o.bands != "pi":
+        raise PatternError(f"{name}: zoom and sweep_runs need bands = \"pi\"")
+    if o.sweep_style not in bandshow.SWEEP_STYLES:
+        raise PatternError(f"{name}: sweep_style must be one of {', '.join(bandshow.SWEEP_STYLES)}")
+    if o.hits not in ("band", "song"):
+        raise PatternError(f"{name}: hits must be \"band\" or \"song\"")
+    if o.repeats not in repeats_mod.STYLES:
+        raise PatternError(f"{name}: repeats must be one of {', '.join(repeats_mod.STYLES)}")
+    levels = _onset_levels(ctx, o, name)
+    if o.flash_starts and o.drop_db is not None:
+        bp = bandshow.beat_period_of(f.beat_times)
+        dark = strategies.dark_frames(f.mel_db, f.mel_times, o.drop_db, o.drop_sustain,
+                                      o.drop_window, o.quiet_db, momentary_s=max(0.3, bp))
+        times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
+        flash = strategies.start_flashes(dark, f.mel_times, getattr(f, "onset_times", None),
+                                         times, max(o.min_on, 0.5 * bp))
+        levels = levels.copy()
+        lit = sorted(set(ctx.layout.active) | set(_band_cols(ctx) if ctx.band_of else []))
+        levels[np.ix_(flash, lit)] = 1.0
+        levels = strategies.relay_safe(levels, ctx.sample_rate, ctx.timing_ms, o.min_on, o.min_off)
+    return levels
+
+
+# "mel": the mel features split at the Pi's band edges, lit through its channel mapping
+# (one even mel slice per light without the Pi's bands); "mel_even": one even mel slice
+# per light whatever the mapping (the look before 2026-12-14); "pi": the semitone spectrum
+BAND_MODES = ("mel", "mel_even", "pi")
+
+
+def _band_cols(ctx) -> List[int]:
+    """
+    Columns that show their FFT band: every column with one, the Pi's
+    always-off relays included (overrides act on the relays at show time, and
+    LEDs on those channels still show the data). Only --dead columns have none.
+    """
+    return [c for c in range(ctx.layout.channels)
+            if c < len(ctx.band_of) and ctx.band_of[c] is not None]
+
+
+def _onset_per_band(ctx, o, flux, flux_times, n_bands, keep_rows=None):
+    """
+    Hits per band, scheduled with one column per band, then copied to every
+    light showing that band: lights that share a band (custom_channel_mapping)
+    always fire together, as on the Pi. Bands without a lit light drop out, so
+    "at most half fire per beat" counts the bands in play. Lights here are every
+    column with a band (_band_cols), always-off relays included.
+    """
+    f = ctx.feats
+    cols = bandshow.band_lights(ctx.band_of, _band_cols(ctx), n_bands)
+    live = [b for b in range(n_bands) if cols[b]]
+    out = np.zeros((ctx.rows, ctx.layout.channels))
+    if not live:
+        return out
+    per_band = strategies.onset_bands(
+        f.mel_times, f.mel_db, f.beat_times, f.energy_times, f.energy_db, ctx.rows,
+        ctx.sample_rate, strategies.Layout(len(live)), ctx.timing_ms, o,
+        flux=np.asarray(flux)[live], flux_times=flux_times,
+        band_cols=[[i] for i in range(len(live))], keep_rows=keep_rows)
+    for i, b in enumerate(live):
+        out[:, cols[b]] = per_band[:, [i]]
+    return out
+
+
+def _onset_levels(ctx, o, name):
+    f = ctx.feats
+    if o.bands == "mel" and ctx.pi_bands and ctx.band_of is not None:
+        groups = spectrum.mel_groups(f.mel_db.shape[0], ctx.sample_rate, ctx.pi_bands)
+        return _onset_per_band(ctx, o, strategies.group_flux(f.mel_db, groups), f.mel_times,
+                               len(groups))
+    if o.bands in ("mel", "mel_even"):
+        return strategies.onset_bands(f.mel_times, f.mel_db, f.beat_times, f.energy_times,
+                                      f.energy_db, ctx.rows, ctx.sample_rate, ctx.layout,
+                                      ctx.timing_ms, o)
+    _need_bands(ctx, name)
+    active = ctx.layout.active
+    dark = None
+    if o.drop_db is not None and (o.zoom or o.sweep_runs):
+        bp = bandshow.beat_period_of(f.beat_times)
+        times = strategies.row_times(ctx.rows, ctx.sample_rate, ctx.timing_ms)
+        dark = strategies.drop_dark_rows(f.mel_db, f.mel_times, times, o, bp)
+    bands = _bands(ctx, o, name)
+    overlay = bandshow.zoom_overlay(ctx.spectrum, bands, _steps(ctx), f.beat_times,
+                                    *_notes(f), ctx.rows, ctx.sample_rate, ctx.layout.channels,
+                                    ctx.timing_ms, o, dark_rows=dark)
+    ctx.extra[name] = {**ctx.extra.get(name, {}), **overlay.extra()}
+    levels = _onset_per_band(ctx, o, bandshow.onset_flux(ctx.spectrum, bands, o.flux_floor_db),
+                             ctx.spectrum.times, len(bands), keep_rows=overlay.window)
+    if not overlay.window.any():
+        return levels
+    return strategies.relay_safe(overlay.apply(levels, active), ctx.sample_rate, ctx.timing_ms,
+                                 o.min_on, o.min_off)
+
+
+def _band_options(ctx, opts) -> BandOptions:
+    on, off = _with_relays(ctx, opts)
+    kw = {k: v for k, v in opts.items() if k not in RELAY_KEYS}
+    return BandOptions(min_on=on, min_off=off, **kw)
+
+
+def _b_bands(ctx, opts, name):
+    _need_bands(ctx, name)
+    o = _band_options(ctx, opts)
+    if o.sweep_style not in bandshow.SWEEP_STYLES:
+        raise PatternError(f"{name}: sweep_style must be one of {', '.join(bandshow.SWEEP_STYLES)}")
+    if o.repeats not in repeats_mod.STYLES:
+        raise PatternError(f"{name}: repeats must be one of {', '.join(repeats_mod.STYLES)}")
+    f = ctx.feats
+    dark = None
+    if o.drop_db is not None:
+        bp = bandshow.beat_period_of(f.beat_times)
+        dark_mel = strategies.dark_frames(f.mel_db, f.mel_times, o.drop_db, quiet_db=o.quiet_db,
+                                          momentary_s=max(0.3, bp))
+        dark = np.interp(ctx.spectrum.times, f.mel_times, dark_mel.astype(float)) > 0.5
+    levels, overlay = bandshow.band_levels(ctx.spectrum, _bands(ctx, o, name), ctx.band_of,
+                                           ctx.layout.active, f.beat_times, ctx.rows,
+                                           ctx.sample_rate, ctx.layout.channels, ctx.timing_ms, o,
+                                           dark_frames=dark, note_times=_notes(f)[0],
+                                           note_pitch=_notes(f)[1], steps=_steps(ctx),
+                                           band_cols=_band_cols(ctx))
+    ctx.extra[name] = {**ctx.extra.get(name, {}), **overlay.extra()}
+    return levels
 
 
 def _b_runs(ctx, opts, name):
@@ -155,10 +319,12 @@ def _b_alternate(ctx, opts, name):
 _RELAY_FIELDS = {k: float for k in RELAY_KEYS}
 _ONSET = {k: f.type for k, f in _fields(OnsetOptions, *RELAY_KEYS).items()}
 _CHASE = {k: f.type for k, f in _fields(ChaseOptions, *RELAY_KEYS).items()}
+_BANDS = {k: f.type for k, f in _fields(BandOptions, *RELAY_KEYS).items()}
 
 # base -> (renderer, {option: type}, defaults object for the GUI, needs stems)
 BASES: Dict[str, tuple] = {
     "fft": (_b_fft, {}, None, False),
+    "bands": (_b_bands, {**_BANDS, **_RELAY_FIELDS}, BandOptions(), False),
     "fft_safe": (_b_fft_safe, {"on_above": float, "off_below": float, **_RELAY_FIELDS},
                  {"on_above": 0.6, "off_below": 0.4}, False),
     "onset_bands": (_b_onset, {**_ONSET, **_RELAY_FIELDS}, OnsetOptions(), False),
@@ -283,6 +449,46 @@ def _read_toml(path: str) -> dict:
             return tomllib.load(f)
         except tomllib.TOMLDecodeError as e:
             raise PatternError(f"{path}: {e}") from e
+
+
+_KIND_BASE = {"fft": "FFT", "fft_safe": "FFT, hysteresis", "bands": "FFT bands, calm",
+              "onset_bands": "hits", "onset_runs": "hits", "stems": "stems",
+              "beat_chase": "chase", "sections": "sections", "alternate": "test"}
+
+
+def kind_label(spec: dict) -> str:
+    """
+    A short label for what a pattern does, for the lab's chips: the base's kind
+    plus the options that change the look (several patterns share a base).
+    """
+    base = spec.get("base", "")
+    parts = [_KIND_BASE.get(base, base)]
+    if base in ("onset_bands", "onset_runs"):
+        parts.append({"pi": "FFT bands", "mel_even": "even mel split"}.get(spec.get("bands"),
+                                                                           "mel bands"))
+        if spec.get("dynamic") or base == "onset_runs":
+            parts.append("dynamic")
+        if spec.get("hits") == "song":
+            parts.append("song hits")
+    if (base == "bands" and spec.get("dynamic")) or spec.get("quiet_damp"):
+        parts.append("quiet limit")
+    if base == "beat_chase" and spec.get("pattern", "chase") != "chase":
+        parts[0] = {"vu": "VU meter", "ab": "A/B", "all": "all-pulse",
+                    "sparse": "sparse"}.get(spec["pattern"], spec["pattern"])
+    if spec.get("band_range") == "song":
+        parts.append("song bands")
+    if spec.get("zoom"):
+        parts.append("zoom")
+    if spec.get("zoom") and spec.get("zoom_bassless_db"):
+        parts.append("voices")
+    if spec.get("sweep_runs") or base == "onset_runs":
+        style = "fill" if base == "onset_runs" else spec.get("sweep_style", "walk")
+        parts.append({"fill": "fill sweeps", "pitch": "pitch sweeps"}.get(style, "sweeps"))
+    if spec.get("flash_starts") or base == "onset_runs":
+        parts.append("start flash")
+    if spec.get("repeats", "off") != "off":
+        parts.append(f"{spec['repeats']} repeats")
+    return " · ".join(parts)
 
 
 def load_library(builtin: str = BUILTIN_FILE, local: Optional[str] = LOCAL_FILE) -> Library:

@@ -6,7 +6,8 @@ Run everything from your laptop, in the repo root.
 
 ```
 deploy/
-  ansible/              site.yml + roles: base, conda_env, lightshowpi, cloudflared, gh_runner
+  ansible/              site.yml + roles: base, conda_env, lightshowpi, cloudflared, gh_runner,
+                        node_exporter, metrics_server
   terraform/cloudflare/ tunnel, ingress rules, DNS records, Access app + policy
 cloud/worker/           Cloudflare Worker: public Home page + cloud copy of /api/public
 Makefile                make provision | deploy | runner | tunnel | tunnel-token | test | lint-deploy | cloud
@@ -60,6 +61,68 @@ What runs where:
 | show   | base, conda_env, lightshowpi, cloudflared |
 | server, client | base, conda_env, lightshowpi |
 | bench  | base, gh_runner (its runner labels are `self-hosted, Linux, ARM64, pi-bench`; lightshow crontab entries are commented out) |
+| all of the above | node_exporter (metrics on :9100, `rpi-throttled` timer) |
+| metrics | metrics_server: Prometheus (:9090) and Grafana (:3000). `make monitoring`; see [docs/monitoring.md](../docs/monitoring.md) |
+
+## Client Pis
+
+Hosts in the `client` group get the following (toggles in `group_vars/client/main.yml`):
+
+- `lightshowpi-client.service`, which runs the client show in the foreground with `Restart=always`
+  and turns the lights off and releases the GPIO before and after.
+- A polkit rule, `/etc/polkit-1/rules.d/50-lightshowpi.rules` (`lsp_client_polkit`). It lets
+  `lsp_user`, the API's user, start, stop and restart that one unit and reboot the Pi, with no sudo.
+- Wi-Fi power save turned off with a NetworkManager drop-in (`lsp_wifi_powersave_off`).
+- The hardware watchdog (`lsp_hw_watchdog`): `dtparam=watchdog=on` and systemd
+  `RuntimeWatchdogSec=15`. **Reboot once** after the first run to turn it on.
+
+**Boot path.** `lsp_client_boot: cron` is the default and changes nothing: the `@reboot` cron entry
+starts the show, and the unit is installed but disabled. To move a client to systemd, set the
+variable on the host in `inventory.yml` and deploy:
+
+```yaml
+        piclient-neo:
+          lsp_client_boot: systemd
+```
+
+```bash
+make deploy HOST=piclient-neo        # lightshowpi role + show schedule; removes the @reboot start entry
+```
+
+The run stops the cron-started show and then starts the unit. To go back, set `cron` and deploy
+again; the unit then stays disabled and the cron entry returns, both from the next boot.
+
+**Client API.** `lsp_enable_api` stays `false` on clients. Turn it on per host
+(`lsp_enable_api: true`) only once the API's client mode is deployed; without it, the API's
+scheduler could start a second show. The server reaches a client's API with a key from the vault
+(`vault_lsp_client_keys` or `vault_lsp_client_key`, see `secrets.example.yml`). It is written to
+`/etc/lightshowpi/api.env` as `LSP_CLIENT_KEY`.
+
+On `server` and `show` hosts, the same vault vars are written to `api.env` for the admin proxy
+(`/api/clients`, admin only), which calls each client's API on port 8000:
+
+- `LSP_CLIENT_KEYS=name=key,...`: every `vault_lsp_client_keys` entry, listed under its inventory
+  hostname and, when set, its `ansible_host`. The API matches a name, case-insensitively, against
+  the client device's name, address (the `ip_clients` entry) or short hostname in Devices. If
+  `ip_clients` holds an address that matches neither, rename the device in Devices to the
+  inventory hostname (a config sync keeps the new name).
+- `LSP_CLIENT_KEY`: `vault_lsp_client_key`, used for clients with no entry.
+
+Keys must not contain spaces, quotes, backslashes, commas or `=`; the role checks this.
+Without Ansible, put the same lines in the server's `/etc/lightshowpi/api.env` and restart
+`lightshowpi-api`. `GET /api/clients` shows `has_key` for each client and never the key.
+
+**Check on the Pi:**
+
+```bash
+pkaction --version                         # 0.106+ (bookworm: 122); older polkit ignores .rules files
+systemctl status lightshowpi-client.service
+sudo -u <lsp_user> systemctl --no-ask-password restart lightshowpi-client.service   # no prompt, exit 0
+sudo -u <lsp_user> systemctl --no-ask-password restart ssh.service                  # must be refused
+crontab -l -u <lsp_user> | grep start_lightshow_client    # present for cron, gone for systemd
+iw dev wlan0 get power_save                # Power save: off
+cat /sys/class/watchdog/watchdog0/timeout  # 15 after a reboot
+```
 
 ## Cloud public page (optional)
 

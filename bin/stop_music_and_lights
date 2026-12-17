@@ -1,7 +1,9 @@
 #!/bin/bash
 #
 # Ensure that all the music and lights are off
-# Stops: synchronized_lights.py + buttonmanager.py (but not API/web)
+# Stops: synchronized_lights.py + buttonmanager.py (but not API/web, nor the
+# button manager run by lightshowpi-buttons.service;
+# LSP_STOP_KEEP_BUTTONS=1 spares every buttonmanager.py)
 #
 # Author: Todd Giles (todd.giles@gmail.com)
 # Modifications: Chris Usey (chris.usey@gmail.com), Sean Millar (sean.millar@gmail.com)
@@ -14,6 +16,9 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi
 
+# lsp_kill / lsp_show_cmd: no sudo prompts, see show_user.sh
+. "$DIR/show_user.sh"
+
 id=$1
 
 if [ -z "$id" ]; then
@@ -22,15 +27,24 @@ fi
 
 echo "Stopping lightshow and button manager..."
 
+# Tell the API's playlist loop this stop came from outside it (cron, a start
+# script taking over, by hand), before its song is killed: otherwise it takes
+# the kill for a song ending and starts the next one (two shows at once, or a
+# show that outlives the cron stop). See api/services/show_processes.py.
+mkdir -p "$SYNCHRONIZED_LIGHTS_HOME/logs" 2>/dev/null
+# rm first: a root-run stop may have left a root-owned marker that touch can't
+# update (removing it only needs write access to logs/)
+rm -f "$SYNCHRONIZED_LIGHTS_HOME/logs/show_stop.request" 2>/dev/null
+touch "$SYNCHRONIZED_LIGHTS_HOME/logs/show_stop.request" 2>/dev/null || true
+
 # Stop the playlist loop first so it can't start another song
 LOOP_PID_FILE="$SYNCHRONIZED_LIGHTS_HOME/logs/show_loop.pid"
 if [ -f "$LOOP_PID_FILE" ]; then
     loop_pid=$(cat "$LOOP_PID_FILE")
-    # sudo: a loop started by root's cron can't be signalled by a normal
-    # user, so a plain kill -0 fails and the loop would be skipped
-    if [ -n "$loop_pid" ] && [ "$loop_pid" != "$id" ] && sudo kill -0 "$loop_pid" 2>/dev/null; then
+    # lsp_kill also reaches a loop left running by an old root crontab
+    if [ -n "$loop_pid" ] && [ "$loop_pid" != "$id" ] && ! lsp_protected "$loop_pid" && lsp_kill -0 "$loop_pid"; then
         echo "Stopping playlist loop (PID ${loop_pid})"
-        sudo kill "$loop_pid"
+        lsp_kill "$loop_pid"
     fi
     rm -f "$LOOP_PID_FILE"
 fi
@@ -38,39 +52,44 @@ fi
 # Any other playlist loop (pid file missing or stale, or started by
 # start_playlist_loop/once): kill the loop before its song, or it starts the next
 for OUTPUT in $(pgrep -f "bash .*bin/start_(music_and_lights|playlist_loop|playlist_once)"); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         echo "Stopping playlist loop (PID ${OUTPUT})"
-        sudo kill ${OUTPUT} 2>/dev/null
+        lsp_kill ${OUTPUT}
     fi
 done
 
 # Show and button processes by script name: catches relative paths and the
-# conda python, which the path match below misses
-for pattern in "synchronized_lights.py" "buttonmanager.py"; do
+# conda python, which the path match below misses. LSP_STOP_KEEP_BUTTONS=1
+# (the API stopping a cron-started show) leaves the button manager running.
+patterns="synchronized_lights.py buttonmanager.py"
+[ "${LSP_STOP_KEEP_BUTTONS:-0}" = "1" ] && patterns="synchronized_lights.py"
+for pattern in $patterns; do
     for OUTPUT in $(pgrep -f "$pattern"); do
-        if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+        lsp_is_button_service ${OUTPUT} && continue
+        if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
             echo "Killing ${pattern} (PID ${OUTPUT})"
-            sudo kill ${OUTPUT} 2>/dev/null
+            lsp_kill ${OUTPUT}
         fi
     done
 done
 
 # Kill synchronized_lights.py and buttonmanager.py processes
 for OUTPUT in $(pgrep -f lightshowpi); do
-    if [ ${OUTPUT} != ${id} ] && [ ${OUTPUT} != $$ ]; then
+    lsp_is_button_service ${OUTPUT} && continue
+    if [ ${OUTPUT} != ${id} ] && ! lsp_protected ${OUTPUT}; then
         out=`ps -p ${OUTPUT} -o args=`
 
         # Kill lightshowpi processes except web/API
         if [[ ${out} == *"${SYNCHRONIZED_LIGHTS_HOME}"* ]] && [[ ${out} != *"web"* ]] && [[ ${out} != *"api"* ]]; then
             echo "Killing: ${out}"
-            sudo kill ${OUTPUT}
+            lsp_kill ${OUTPUT}
         fi
     fi
 done
 
 # Turn off lights and set back to inputs
 echo "Cleaning up GPIO..."
-sudo -E $(which python) $SYNCHRONIZED_LIGHTS_HOME/py/hardware_controller.py --state=cleanup
+lsp_show_cmd "$(which python)" "$SYNCHRONIZED_LIGHTS_HOME/py/hardware_controller.py" --state=cleanup
 
 # Event log (data/events.db), only when run on its own: start_music_and_lights
 # calls this script with its PID first, and that's not a show stop. Never
@@ -80,4 +99,5 @@ if [ -z "$1" ]; then
         --source "${LSP_EVENT_SOURCE:-cron}" >/dev/null 2>&1 || true
 fi
 
+lsp_report_survivors "$id"
 echo "✓ Lightshow stopped"

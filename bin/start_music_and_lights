@@ -22,6 +22,15 @@ if [ -z ${SYNCHRONIZED_LIGHTS_HOME} ]; then
     exit 1
 fi
 
+# Run as the show user (the owner of $SYNCHRONIZED_LIGHTS_HOME), never as
+# root: re-runs this script as that user when started by root's cron or sudo.
+# No sudo below, so a manual start never stops at a password prompt.
+. "$DIR/show_user.sh"
+# Started as root: stop the old show first, while a root-owned one can
+# still be reached, then re-run as the show user
+lsp_started_as_root && "$SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights" $$
+lsp_run_as_show_user "$@"
+
 # Stop any existing instances
 $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights $$
 
@@ -38,18 +47,25 @@ MIN_RUN=${LSP_MIN_RUN_SECONDS:-5}
 "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/event_log.py" show_start \
     --source "${LSP_EVENT_SOURCE:-cron}" >/dev/null 2>&1 || true
 
-# -E preserves environment variables (SYNCHRONIZED_LIGHTS_HOME, conda env, etc.)
+# No sudo: the gpio and audio groups give the show user the hardware
 case " $* " in
     *" --file="*|*" --file "*)
         echo "Starting synchronized_lights.py (single file)..."
-        sudo -E "$PY" "$SHOW" "$@" &
+        "$PY" "$SHOW" "$@" &
         ;;
     *)
         echo "Starting synchronized_lights.py (playlist loop)..."
         show_loop() {
             while true; do
                 started=$SECONDS
-                sudo -E "$PY" "$SHOW" "$@"
+                "$PY" "$SHOW" "$@"
+                # 75: another show (e.g. one the web UI started) holds the
+                # show lock; never play next to it, and don't keep retrying
+                if [ $? -eq 75 ]; then
+                    echo "Another show is running: playlist loop stopped" >&2
+                    rm -f "$LOOP_PID_FILE"
+                    break
+                fi
                 # A run that ends within MIN_RUN seconds is an error (bad
                 # config, missing playlist): pause so it can't spin
                 if [ $((SECONDS - started)) -lt "$MIN_RUN" ]; then
@@ -66,9 +82,12 @@ esac
 # Check if buttons are enabled before starting
 BUTTONS_ENABLED=$("$PY" -c "import sys; sys.path.insert(0, 'py'); import configuration_manager; cm = configuration_manager.Configuration(); print(cm.config.getboolean('buttons', 'enabled'))" 2>/dev/null)
 
-if [ "$BUTTONS_ENABLED" = "True" ]; then
+if [ "$BUTTONS_ENABLED" = "True" ] && pgrep -f "py/buttonmanager.py" >/dev/null; then
+    # lightshowpi-buttons.service (left running by the stop above) owns it
+    echo "✓ Lightshow started (button manager already running)"
+elif [ "$BUTTONS_ENABLED" = "True" ]; then
     echo "Starting button manager..."
-    sudo -E "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/buttonmanager.py" --mode auto &
+    "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/buttonmanager.py" --mode auto &
     sleep 1
     echo "✓ Lightshow and button manager started"
 else

@@ -12,10 +12,17 @@ small thread pool, so the API never waits on the network:
 - this host (``self``): always ok, with API version and uptimes
 - relays and devices without an address: not probed
 
+A client Pi listed by IP alone (``[network] ip_clients``) gets its hostname
+from the names the server holds client keys for (``LSP_CLIENT_KEYS``): each
+round resolves those names and stores the one that points at the Pi's IP as
+``info.hostname``. The key lookup uses it, and a row still carrying its
+generated name (``Client <ip>``) is renamed to the short hostname.
+
 Timeouts are capped at 2 s. Only stdlib (socket, urllib) is used, so tests can
 mock the network.
 """
 
+import ipaddress
 import logging
 import os
 import socket
@@ -24,7 +31,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +40,23 @@ MIN_INTERVAL_S = 10.0
 MAX_WORKERS = 8
 
 ProbeResult = Tuple[bool, Optional[str]]
+
+
+def resolve_ipv4(name: str) -> List[str]:
+    """The IPv4 addresses ``name`` resolves to (DNS or mDNS), or [] if none."""
+    try:
+        infos = socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return []
+    return sorted({info[4][0] for info in infos})
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
 
 
 def probe_tcp(host: str, port: int, timeout: float) -> ProbeResult:
@@ -77,7 +101,9 @@ class DeviceMonitor:
 
     def __init__(self, store, interval_s: float = 60.0, timeout_s: float = 2.0,
                  enabled: bool = True, version: str = "", start_time: Optional[float] = None,
-                 tcp: Callable = probe_tcp, http: Callable = probe_http):
+                 tcp: Callable = probe_tcp, http: Callable = probe_http,
+                 client_names: Callable[[], Iterable[str]] = tuple,
+                 resolve: Callable[[str], List[str]] = resolve_ipv4):
         self.store = store
         self.interval_s = max(MIN_INTERVAL_S, float(interval_s or 60.0))
         self.timeout_s = min(MAX_TIMEOUT_S, max(0.1, float(timeout_s or MAX_TIMEOUT_S)))
@@ -86,6 +112,8 @@ class DeviceMonitor:
         self.start_time = start_time or time.time()
         self._tcp = tcp
         self._http = http
+        self._client_names = client_names
+        self._resolve = resolve
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
@@ -121,6 +149,39 @@ class DeviceMonitor:
             return None
         return ok, err, None
 
+    # -- client hostnames --------------------------------------------------------
+
+    def hostnames_by_ip(self) -> Dict[str, str]:
+        """
+        IP -> hostname for the client names the server holds keys for. When
+        several names point at one IP, a dotted one (piclient-neo.local) wins.
+        """
+        try:
+            names = [n for n in self._client_names() if n and not _is_ip(n)]
+        except Exception as e:
+            log.warning("Could not read client key names: %s", e)
+            return {}
+        if not names:
+            return {}
+        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(names))) as pool:
+            resolved = list(pool.map(self._resolve, names))
+        found: Dict[str, str] = {}
+        for name, ips in sorted(zip(names, resolved), key=lambda p: ("." not in p[0], p[0])):
+            for ip in ips:
+                found.setdefault(ip, name)
+        return found
+
+    def _name_from_hostname(self, device: dict, hostname: str) -> None:
+        """Rename a config row still called ``Client <ip>`` to its short hostname."""
+        if not device.get("config_key") or device["name"] != f"Client {device['address']}":
+            return
+        short = hostname.split(".")[0]
+        try:
+            self.store.update(device["id"], {"name": short})
+            log.info("Named client %s %r from its hostname", device["address"], short)
+        except Exception as e:  # name taken: keep the generated one
+            log.info("Kept %r: %s", device["name"], e)
+
     # -- all devices -----------------------------------------------------------
 
     def probe_once(self) -> List[dict]:
@@ -135,6 +196,11 @@ class DeviceMonitor:
                     log.warning("Probe of %s failed: %s", device["name"], e)
                     return device, (False, "probe error", None)
 
+            hosts = {}
+            if any(d["kind"] == "pi" and _is_ip((d.get("address") or "").strip())
+                   for d in devices):
+                hosts = self.hostnames_by_ip()
+
             results = []
             if devices:
                 with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(devices))) as pool:
@@ -143,7 +209,12 @@ class DeviceMonitor:
                     if outcome is None:
                         continue
                     ok, err, info = outcome
+                    hostname = hosts.get((device.get("address") or "").strip())
+                    if hostname and device["kind"] == "pi" and device.get("config_key") != "self":
+                        info = dict(info or {}, hostname=hostname)
                     self.store.record_status(device["id"], ok, err, info)
+                    if hostname and device["kind"] == "pi":
+                        self._name_from_hostname(device, hostname)
                     results.append({"id": device["id"], "name": device["name"],
                                     "ok": ok, "error": err})
             self.last_run = time.time()

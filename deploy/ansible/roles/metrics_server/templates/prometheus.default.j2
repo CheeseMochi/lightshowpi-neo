@@ -1,0 +1,5 @@
+# {{ ansible_managed }} (roles/metrics_server)
+# Extra flags for Debian's prometheus.service (systemd splits ARGS on
+# whitespace without a shell: --flag=value, no quotes inside).
+# Debian's defaults stay: /etc/prometheus/prometheus.yml, data in /var/lib/prometheus.
+ARGS="--storage.tsdb.retention.time={{ prometheus_retention_time }}"

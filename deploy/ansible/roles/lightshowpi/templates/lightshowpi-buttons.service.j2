@@ -5,7 +5,8 @@ Description=LightShowPi Neo Button Manager
 Documentation=https://github.com/CheeseMochi/lightshowpi-neo
 After=network-online.target lightshowpi-api.service
 Wants=network-online.target
-PartOf=lightshowpi-api.service
+# Not PartOf the API: an API stop or restart must not take the physical
+# buttons and the audio relay down. The show stop scripts leave it running.
 
 [Service]
 Type=simple
@@ -19,7 +20,7 @@ Environment="PATH={{ conda_env_prefix }}/bin:/usr/local/sbin:/usr/local/bin:/usr
 WorkingDirectory={{ lsp_repo_dir }}
 
 ExecStart={{ conda_env_prefix }}/bin/python py/buttonmanager.py --mode auto --log-level INFO
-ExecStop={{ conda_env_prefix }}/bin/python py/buttonmanager.py --cleanup
+# Stop: SIGTERM; the button manager switches the relay off and frees the GPIO
 
 Restart=on-failure
 RestartSec=10s

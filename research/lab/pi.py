@@ -121,6 +121,33 @@ class PiClient:
     def layout(self) -> dict:
         return self._call("GET", "/api/layout")
 
+    def relays(self) -> List[dict]:
+        """The Pi's relay devices ({id, name, channel, ...}), synced from its config first
+        if it has none yet."""
+        relays = self._call("GET", "/api/devices", query={"kind": "relay"}) or []
+        if not relays:
+            self._call("POST", "/api/devices/sync")
+            relays = self._call("GET", "/api/devices", query={"kind": "relay"}) or []
+        return relays
+
+    def name_lights(self, names: dict) -> List[int]:
+        """
+        Rename the Pi's relays: ``names`` maps a 0-based channel to its new name
+        (the light it drives). Returns the channels renamed. Channels without a
+        relay device (LED and virtual channels) raise PiError(422).
+        """
+        by_channel = {r.get("channel"): r for r in self.relays()}
+        missing = sorted(int(c) for c in names if int(c) not in by_channel)
+        if missing:
+            raise PiError(422, "no relay on channel(s) " + ", ".join(str(c + 1) for c in missing)
+                          + ": only relays can be named")
+        done = []
+        for c, name in sorted((int(c), str(n).strip()) for c, n in names.items()):
+            if name and name != by_channel[c].get("name"):
+                self._call("PATCH", f"/api/devices/{by_channel[c]['id']}", {"name": name})
+                done.append(c)
+        return done
+
     def songs(self) -> List[dict]:
         return self._call("GET", "/api/songs").get("songs", [])
 
@@ -146,6 +173,15 @@ class PiClient:
         return self._call("PUT", f"/api/songs/{index}/variants/{parse.quote(name)}", raw=body,
                           content_type=f"multipart/form-data; boundary={boundary}",
                           query={"replace": "true"} if replace else None)
+
+    def upload_matrix_show(self, index: int, data: bytes) -> dict:
+        """Upload a song's matrix show (it replaces the old one)."""
+        boundary = uuid.uuid4().hex
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+                f"filename=\"matrix.json\"\r\nContent-Type: application/json\r\n\r\n").encode() \
+            + data + f"\r\n--{boundary}--\r\n".encode()
+        return self._call("PUT", f"/api/songs/{index}/matrix-show", raw=body,
+                          content_type=f"multipart/form-data; boundary={boundary}")
 
     def delete_variant(self, index: int, name: str) -> dict:
         return self._call("DELETE", f"/api/songs/{index}/variants/{parse.quote(name)}")

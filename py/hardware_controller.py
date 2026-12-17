@@ -49,6 +49,9 @@ from outputs.nanoleaf import NanoleafOutput
 NANOLEAF_MIGRATION = ("Use an LED config with led_connection = NANOLEAF instead "
                       "(config/contrib/nanoleaf.led.cfg; migration steps in docs/nanoleaf.md).")
 
+#: Idle screen frames per second (re-sent even when unchanged: sACN keep-alive)
+IDLE_FPS = 10
+
 # LED module is optional (only needed for RGB LED strips/matrices)
 try:
     import led_module
@@ -103,6 +106,10 @@ class LEDManager(BaseManager):
     pass
 
 class Hardware(object):
+    # Client status counters and the silence blackout (client_status.py).
+    # None = off, the default: receive_and_process then runs as before.
+    client_stats = None
+    silence_blackout = None
 
     def __init__(self, param_config=None):
         self.cm = configuration_manager.Configuration(param_config=param_config)
@@ -211,6 +218,13 @@ class Hardware(object):
         except Exception as e:
             logging.error("LED config %s disabled: %s", config_file, e)
             return
+        if multiprocess and str(getattr(self.cm.led, 'matrix_show', '')).strip().lower() \
+                in ('1', 'true', 'yes', 'on'):
+            logging.warning("LED config %s: matrix_show needs led_multiprocess = False; "
+                            "playing the normal patterns", config_file)
+        if multiprocess and str(getattr(self.cm.led, 'idle_screens', '') or '').strip():
+            logging.warning("LED config %s: idle_screens needs led_multiprocess = False; "
+                            "using prepostshow_leds between songs", config_file)
         self.led.append(led)
         self._add_led_output(led, config_file)
 
@@ -235,18 +249,30 @@ class Hardware(object):
                 self.__dict__.setdefault('_led_nanoleaf_hosts', set()).add(host)
         self.outputs.append(output)
 
-    def write_outputs(self, levels):
+    def write_outputs(self, levels, position=None):
         """Send one frame of channel levels to every output.
 
         :param levels: per-channel levels 0..1; lists are converted, since
             led_module scales with ``levels * 255``
+        :param position: optional ``matrix_show.SongPosition``, passed only to
+            outputs with ``wants_position`` (matrix shows); the rest get the
+            same one-argument call as before
         """
         outputs = getattr(self, 'outputs', ())
         if not outputs:
             return
         levels = np.asarray(levels, dtype='float32')
-        for output in outputs:
-            output.write_frame(levels)
+        for output in self._shown_outputs(outputs):
+            if position is not None and getattr(output, 'wants_position', False) is True:
+                output.write_frame(levels, position)
+            else:
+                output.write_frame(levels)
+
+    @property
+    def wants_position(self):
+        """True when an output plays matrix shows, so the show should load them."""
+        return any(getattr(o, 'wants_position', False) is True
+                   for o in getattr(self, 'outputs', ()))
 
     # Methods
     @staticmethod
@@ -389,7 +415,9 @@ class Hardware(object):
             self.set_light(pin, use_always_onoff, 1.0)
 
         self._test_frame(fill=1.0)
-        for output in getattr(self, 'outputs', ()):
+        if self._outputs_held():
+            return
+        for output in self._shown_outputs():
             output.all_on()
 
     def turn_off_lights(self, use_always_onoff=False):
@@ -404,7 +432,9 @@ class Hardware(object):
             self.set_light(pin, use_always_onoff, 0)
 
         self._test_frame(fill=0.0)
-        for output in getattr(self, 'outputs', ()):
+        if self._outputs_held():
+            return
+        for output in self._shown_outputs():
             output.all_off()
 
     # turn_off_light and turn_on_light are left in for compatibility
@@ -464,6 +494,126 @@ class Hardware(object):
 
         self.channels[pin].set_action(use_overrides, brightness)
 
+        if self.__dict__.get('_prepostshow_leds') == 'mirror':
+            self._mirror_light(pin, brightness)
+
+    def _mirror_light(self, pin, brightness):
+        """Pre/postshow ``mirror``: send the channel's new level to the outputs."""
+        if not getattr(self, 'outputs', None):
+            return
+        frame = self._test_frame()
+        if 0 <= pin < len(frame):
+            frame[pin] = brightness
+        # a copy: inline outputs may keep the frame; the buffer changes next call
+        frame = frame.copy()
+        for output in self._shown_outputs():
+            output.write_frame_now(frame)
+
+    def set_prepostshow_leds(self, mode):
+        """Set what LED/Nanoleaf outputs do while a pre/postshow runs.
+
+        :param mode: ``mirror`` (outputs follow every set_light, so a
+            pre/postshow script's relay pattern shows on the LEDs too),
+            ``restore`` (hand the lights back to their own scene; Nanoleaf
+            only, other LEDs go dark; turn_on/off_lights then leave the
+            outputs alone), ``off`` (outputs only see turn_on/off_lights, as
+            before) or None (back to the show: outputs get whole frames)
+        """
+        self._prepostshow_leds = mode
+        if mode == 'restore':
+            for output in self._shown_outputs():
+                try:
+                    output.release()
+                except Exception:
+                    logging.exception("could not release output %s", output)
+
+    # --- idle screens (LED grids between songs, matrix_idle.py) -------------
+
+    def start_idle(self, clock=time.time, fps=IDLE_FPS):
+        """Start drawing idle screens on outputs with ``wants_idle``.
+
+        Called by the pre/postshow. Until :meth:`stop_idle`, those outputs
+        get only idle frames: the mirror, turn_on/off_lights and restore
+        leave them alone, so the relays' pattern can't fight the screens.
+        Frames are re-sent every tick, so sACN receivers never time out.
+
+        :returns: True when an idle ticker started
+        """
+        self.stop_idle()
+        outputs = [o for o in getattr(self, 'outputs', ())
+                   if getattr(o, 'wants_idle', False) is True]
+        if not outputs:
+            return False
+        stop = threading.Event()
+        thread = threading.Thread(target=self._idle_loop, args=(outputs, stop, clock, fps),
+                                  name="matrix-idle", daemon=True)
+        self._idle_outputs = outputs
+        self._idle_stop = stop
+        self._idle_thread = thread
+        thread.start()
+        logging.info("idle screens on %s", ", ".join(str(o) for o in outputs))
+        return True
+
+    def stop_idle(self, timeout=2.0):
+        """Stop the idle ticker, turn its outputs off and give them back.
+        Safe to repeat.
+
+        Waits for the ticker, so no idle frame can land after the lights-off
+        (clean_up must leave the grid dark).
+        """
+        stop = self.__dict__.get('_idle_stop')
+        thread = self.__dict__.get('_idle_thread')
+        if stop is not None:
+            stop.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+            if thread.is_alive():
+                logging.warning("idle screen ticker did not stop within %.1fs", timeout)
+        # Blank the grids: with restore, turn_off_lights leaves outputs alone,
+        # and the last clock frame would stay lit all night
+        for output in self.__dict__.get('_idle_outputs') or ():
+            try:
+                output.all_off()
+                # Threaded outputs only queue it: make sure it goes out, since
+                # prepostshow.py run on its own exits right after
+                flush = getattr(output, 'flush', None)
+                if callable(flush):
+                    flush(timeout)
+            except Exception:
+                logging.exception("could not turn off idle output %s", output)
+        self._idle_outputs = []
+        self._idle_stop = None
+        self._idle_thread = None
+
+    @staticmethod
+    def _idle_loop(outputs, stop, clock, fps):
+        interval = 1.0 / fps
+        failed = set()
+        while not stop.is_set():
+            now = clock()
+            for output in outputs:
+                try:
+                    output.write_idle(now)
+                except Exception:
+                    if output not in failed:        # log once per output
+                        failed.add(output)
+                        logging.exception("idle screen failed on %s", output)
+            stop.wait(interval)
+
+    def _shown_outputs(self, outputs=None):
+        """Outputs that take show, mirror and on/off frames: all but those
+        drawing idle screens."""
+        if outputs is None:
+            outputs = getattr(self, 'outputs', ())
+        idle = self.__dict__.get('_idle_outputs')
+        if not idle:
+            return outputs
+        return [o for o in outputs if not any(o is i for i in idle)]
+
+    def _outputs_held(self):
+        """True while outputs are handed back to their own scene (``restore``)."""
+        return self.__dict__.get('_prepostshow_leds') == 'restore'
+
     def set_test_light(self, pin, use_overrides=False, brightness=1.0):
         """Set one channel for a test pattern or the web test mode.
 
@@ -473,8 +623,9 @@ class Hardware(object):
         never writes outputs (they send whole frames with write_outputs).
         """
         self.set_light(pin, use_overrides, brightness)
-        if not getattr(self, 'outputs', None):
-            return
+        if not getattr(self, 'outputs', None) or \
+                self.__dict__.get('_prepostshow_leds') in ('mirror', 'restore'):
+            return      # mirror: set_light already sent it; restore: hands off
         frame = self._test_frame()
         if 0 <= pin < len(frame):
             frame[pin] = brightness
@@ -491,7 +642,7 @@ class Hardware(object):
             frame[:] = fill
         return frame
 
-    def set_array(self, brightnesses, use_overrides=False):
+    def set_array(self, brightnesses, use_overrides=False, position=None):
         """Set the brightness of all lights based on an array
 
         Taking into account various overrides if specified.
@@ -505,6 +656,8 @@ class Hardware(object):
 
         :param brightness: float, a float representing the brightness of the lights
         :type brightness: float
+
+        :param position: optional ``matrix_show.SongPosition`` for matrix shows
         """
 
         #if not self.network.playing and self.server:
@@ -514,7 +667,10 @@ class Hardware(object):
 
         # LEDs and other outputs follow the same frame, so ambient mode and
         # scripts that use set_array light them too
-        self.write_outputs(brightnesses)
+        if position is None:
+            self.write_outputs(brightnesses)
+        else:
+            self.write_outputs(brightnesses, position)
 
         if len(brightnesses) not in (cm.hardware.physical_gpio_len, cm.hardware.gpio_len):
             logging.warning("brightnesses length %s not equal to physical_gpio_length %s", len(brightnesses), cm.hardware.physical_gpio_len)
@@ -566,6 +722,8 @@ class Hardware(object):
         if hasattr(self.network, 'receive_control_message'):
             ctrl_msg = self.network.receive_control_message()
             if ctrl_msg:
+                if self.client_stats is not None:
+                    self.client_stats.record_control(ctrl_msg.get('type'))
                 # Handle different control message types
                 if ctrl_msg.get('type') == 'overrides':
                     # Apply override configuration
@@ -579,8 +737,15 @@ class Hardware(object):
         # Receive data (sACN or legacy)
         data = self.network.receive()
         if not data:
-            # sACN: invalid, out-of-order or someone else's packet
+            # sACN: invalid, out-of-order or someone else's packet; or a
+            # receive timeout (only set when [client] silence_blackout_s > 0)
+            if self.client_stats is not None or self.silence_blackout is not None:
+                self._no_frame()
             return
+        if self.client_stats is not None:
+            self.client_stats.record_packet()
+        if self.silence_blackout is not None:
+            self.silence_blackout.frame()
         temp_override = True
 
         if isinstance(data[0], (int, np.integer)):
@@ -632,6 +797,49 @@ class Hardware(object):
             self.set_light(pin, temp_override, level)
 
 
+    def _no_frame(self):
+        """receive() gave no frame: count it and apply the silence blackout."""
+        if getattr(self.network, 'rx_timed_out', False):
+            self.network.rx_timed_out = False
+        elif self.client_stats is not None:
+            self.client_stats.record_bad()
+        if self.silence_blackout is not None and self.silence_blackout.check():
+            logging.warning("no frames from the server for %.1f s: turning all channels off",
+                            self.silence_blackout.timeout_s)
+            self.turn_off_lights()
+            if self.client_stats is not None:
+                self.client_stats.record_blackout()
+
+    def read_relay_levels(self):
+        """Read back the GPIO level of each channel's output line.
+
+        Returns a list (0-based pin index) of 0/1, or None for channels that
+        can't be read (PWM, PiGlow, expander pins >= 65). Returns None when
+        GPIO isn't the real lgpio backend (the mock always reads 0) or isn't
+        initialized. Called from the client status writer thread.
+
+        TODO(Pi): verify that lgpio.gpio_read on a line claimed as output
+        returns the driven level, and that it is safe next to the show's
+        writes from the main thread.
+        """
+        if getattr(wiringpi, '__name__', '') != 'gpio_adapter':
+            return None
+        lgpio = getattr(wiringpi, 'lgpio', None)
+        handle = getattr(wiringpi, '_chip_handle', None)
+        if lgpio is None or handle is None:
+            return None
+        levels = []
+        for channel in self.channels:
+            pin = channel.pin_number
+            if channel.pwm or getattr(channel, 'piglow', False) or pin >= 65:
+                levels.append(None)
+                continue
+            try:
+                levels.append(int(lgpio.gpio_read(handle, wiringpi._translate_pin(pin))))
+            except Exception:
+                levels.append(None)
+        return levels
+
     def clean_up(self):
         """
         Clean up and end the lightshow
@@ -639,6 +847,7 @@ class Hardware(object):
         Turn off all lights and set the pins as inputs
         """
         self.network.unset_playing()
+        self.stop_idle()
         self.turn_off_lights()
         self.close_outputs()
         self.network.close_connection()
@@ -700,6 +909,10 @@ class Channel(object):
         self.pwm_off = pwm_max * int(active_low_mode)
 
         self.inout = 'Not set'
+        self.piglow = piglow
+        # Value last passed to the pin (after active_low and overrides);
+        # read by the client status writer
+        self.last_output = None
         self.always_on = False
         self.always_off = False
         self.inverted = False
@@ -776,6 +989,7 @@ class Channel(object):
             if self.inverted:
                 brightness = 1 - brightness
 
+        self.last_output = brightness
         self.action(brightness)
 
 

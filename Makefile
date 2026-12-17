@@ -29,7 +29,7 @@ VAULT_FLAGS := $(if $(ASK_VAULT),--ask-vault-pass,)
 PLAYBOOK    := ansible-playbook site.yml $(VAULT_FLAGS)
 
 .DEFAULT_GOAL := help
-.PHONY: help deploy-deps provision deploy media runner tunnel tunnel-token test lint-deploy \
+.PHONY: help deploy-deps provision deploy media monitoring runner tunnel tunnel-token test lint-deploy \
         cloud cloud-test dev-env lab-env lab lab-test _require-host _require-inventory
 
 help: ## Show this help
@@ -43,6 +43,7 @@ help: ## Show this help
 	@echo "  make deploy HOST=show"
 	@echo "  make media HOST=piserver-neo SRC=~/backups/piserver OLD_PREFIX=/home/scroce/test/lightshowpi"
 	@echo "  make runner HOST=lsp-bench TOKEN=<github-runner-registration-token>"
+	@echo "  make monitoring"
 	@echo "  make cloud PUBLIC_HOST=lightshow.example.com ADMIN_HOST=lights.example.com"
 	@echo "  ASK_VAULT=1 make provision HOST=all"
 
@@ -58,6 +59,9 @@ deploy: _require-host _require-inventory ## Update code/config/services only (li
 media: _require-host _require-inventory ## Copy music/ and config/*.cfg from a local backup (SRC=dir, optional OLD_PREFIX=old install path)
 	@test -n "$(SRC)" || { echo "ERROR: SRC=<local backup dir> is required"; exit 1; }
 	cd $(ANSIBLE_DIR) && ansible-playbook media.yml $(VAULT_FLAGS) --limit '$(HOST)' -e src='$(abspath $(patsubst ~%,$(HOME)%,$(SRC)))' -e old_prefix='$(OLD_PREFIX)' $(ARGS)
+
+monitoring: _require-inventory ## node_exporter on every Pi + Prometheus/Grafana on the metrics group (optional HOST=... to limit)
+	cd $(ANSIBLE_DIR) && $(PLAYBOOK) --tags monitoring $(if $(HOST),--limit '$(HOST)',) $(ARGS)
 
 runner: _require-host _require-inventory ## Install/register the GitHub Actions runner on bench HOST (TOKEN=... for first registration)
 	@cd $(ANSIBLE_DIR) && GH_RUNNER_TOKEN='$(TOKEN)' $(PLAYBOOK) --limit '$(HOST)' --tags base,gh_runner $(ARGS)
@@ -101,7 +105,10 @@ lab: ## Start the pattern lab GUI on http://127.0.0.1:8765 (MUSIC=~/Music/Christ
 
 lab-test: ## Run the composer and lab tests in the lab env
 	SYNCHRONIZED_LIGHTS_HOME=$(CURDIR) conda run -n $(CONDA_LAB_ENV) pytest -q -p no:cacheprovider \
-		tests/test_research_composer.py tests/test_research_lab.py
+		tests/test_research_composer.py tests/test_research_bands.py tests/test_research_lab.py \
+		tests/test_research_ledsim.py tests/test_research_matrixshow.py \
+		tests/test_research_edits.py tests/test_research_editcore.py tests/test_research_grid.py \
+		tests/test_research_storyboard.py
 
 test: ## Run the Python test suite locally (conda env lightshowpi-neo-dev; override CONDA_DEV_ENV=...)
 	SYNCHRONIZED_LIGHTS_HOME=$(CURDIR) conda run -n $(CONDA_DEV_ENV) pytest -q

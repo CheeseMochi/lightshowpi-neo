@@ -20,6 +20,8 @@ OUT_DIR = os.path.join(RESEARCH_DIR, "out")
 RATINGS_FILE = os.path.join(RESEARCH_DIR, "ratings.jsonl")
 LAYOUT_FILE = os.path.join(RESEARCH_DIR, "layout.json")
 SETTINGS_FILE = os.path.join(RESEARCH_DIR, "lab.local.json")
+REPO_CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(RESEARCH_DIR)), "config")
+DEPLOY_DIR = os.path.join(os.path.dirname(os.path.abspath(RESEARCH_DIR)), "deploy", "local")
 AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".flac", ".ogg", ".aac", ".mp4")
 MAX_SONGS = 3000          # a whole ~/Music library would make the song list unusable
 MAX_RECENT = 8
@@ -122,6 +124,52 @@ def initial_music_dir(explicit: Optional[str], default: str,
             except ValueError:
                 continue
     return os.path.abspath(default)
+
+
+# ---------------------------------------------------------------------------
+# The show's config folder (read only): deploy/local/<pi>/config
+# ---------------------------------------------------------------------------
+
+def config_dirs(deploy_dir: str = DEPLOY_DIR) -> List[str]:
+    """Each Pi's config folder under ``deploy_dir``, then the repo's own config/."""
+    found = []
+    if os.path.isdir(deploy_dir):
+        for pi in sorted(os.listdir(deploy_dir)):
+            folder = os.path.join(deploy_dir, pi, "config")
+            if os.path.isfile(os.path.join(folder, "overrides.cfg")):
+                found.append(os.path.abspath(folder))
+    return found + [REPO_CONFIG_DIR]
+
+
+def resolve_config_dir(path: str) -> str:
+    """Absolute config folder; ValueError unless it holds .cfg files."""
+    resolved = resolve_music_dir(path)
+    if not any(name.endswith(".cfg") for name in os.listdir(resolved)):
+        raise ValueError(f"no .cfg files in {resolved}")
+    return resolved
+
+
+def initial_config_dir(settings_path: str = SETTINGS_FILE, deploy_dir: str = DEPLOY_DIR) -> str:
+    """The folder last used in the lab, else the first Pi that has LEDs, else the first one."""
+    from lspcompose import ledsim
+    saved = load_settings(settings_path).get("config_dir")
+    if saved:
+        try:
+            return resolve_config_dir(saved)
+        except ValueError:
+            pass
+    folders = config_dirs(deploy_dir)
+    for folder in folders:
+        try:
+            if ledsim.active_files(folder):
+                return folder
+        except ledsim.LedSimError:
+            continue
+    return folders[0]
+
+
+def remember_config_dir(path: str, settings_path: str = SETTINGS_FILE) -> None:
+    save_settings(dict(load_settings(settings_path), config_dir=path), settings_path)
 
 
 def song_stem(path: str) -> str:

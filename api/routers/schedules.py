@@ -9,7 +9,7 @@ import logging
 from typing import List
 from fastapi import APIRouter, HTTPException, Depends, status
 
-from api.core.auth import require_admin, get_current_user
+from api.core.auth import require_admin, require_operator
 from api.models.schemas import (
     ScheduleResponse,
     ScheduleCreate,
@@ -53,7 +53,7 @@ def get_optional_scheduler():
 @router.get("", response_model=List[ScheduleResponse])
 async def list_schedules(
     enabled_only: bool = False,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """
     List all schedules.
@@ -72,7 +72,7 @@ async def list_schedules(
 @router.get("/{schedule_id}", response_model=ScheduleResponse)
 async def get_schedule(
     schedule_id: int,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Get a specific schedule by ID.
@@ -218,7 +218,7 @@ async def delete_schedule(
 @router.get("/upcoming/events", response_model=List[ScheduledEventResponse])
 async def get_upcoming_events(
     limit: int = 10,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Get upcoming scheduled events (next start/stop times).

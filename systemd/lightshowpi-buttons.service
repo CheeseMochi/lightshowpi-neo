@@ -3,13 +3,21 @@ Description=LightShowPi Neo Button Manager
 Documentation=https://github.com/CheeseMochi/lightshowpi-neo/blob/main/systemd/README.md
 After=network-online.target lightshowpi-api.service
 Wants=network-online.target
-# Start after API if it's enabled, but don't require it (can run in direct mode)
-PartOf=lightshowpi-api.service
+# Start after the API if it's enabled, but don't require it (direct mode works
+# without it). Not PartOf the API: stopping or restarting the API must not
+# take the physical buttons and the audio relay down with it.
+#
+# Install with bin/install_buttons_service.sh, which fills in the user, the
+# repo path and the conda python below. It runs for every show, however it
+# was started (web UI, schedule, cron, by hand); the show stop scripts leave
+# it running.
 
 [Service]
 Type=simple
-User=root
-Group=gpio
+# The show user (owner of the repo), never root: root leaves root-owned
+# files such as config/state.cfg behind. The gpio group gives it the pins.
+User=pi
+SupplementaryGroups=gpio
 
 # Environment
 Environment="SYNCHRONIZED_LIGHTS_HOME=/home/pi/lightshowpi"
@@ -30,8 +38,8 @@ WorkingDirectory=/home/pi/lightshowpi
 # Log Level: INFO (change to DEBUG for troubleshooting)
 ExecStart=/home/pi/miniconda3/envs/lightshowpi-neo/bin/python py/buttonmanager.py --mode auto --log-level INFO
 
-# Stop command (cleanup GPIO resources)
-ExecStop=/home/pi/miniconda3/envs/lightshowpi-neo/bin/python py/buttonmanager.py --cleanup
+# Stop: systemd sends SIGTERM, and the button manager switches the relay
+# off and releases the GPIO itself.
 
 # Restart policy
 Restart=on-failure
@@ -43,7 +51,6 @@ StandardError=journal
 SyslogIdentifier=lightshowpi-buttons
 
 # Security settings
-# Note: Runs as root for GPIO access, consider using gpio group permissions instead
 NoNewPrivileges=true
 PrivateTmp=true
 

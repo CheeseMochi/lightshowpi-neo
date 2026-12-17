@@ -10,7 +10,7 @@ import secrets
 import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Optional, List
+from typing import Callable, List, Optional
 import json
 
 import bcrypt
@@ -30,6 +30,12 @@ MIN_SECRET_LENGTH = 32
 MIN_PASSWORD_LENGTH = 8
 # Passwords that were published as defaults and must never be accepted
 FORBIDDEN_PASSWORDS = {"admin123"}
+
+# Roles. Every existing route is admin-only (get_current_user/require_admin);
+# routes that operators may use depend on require_operator instead.
+ROLE_ADMIN = "admin"
+ROLE_OPERATOR = "operator"
+VALID_ROLES = (ROLE_ADMIN, ROLE_OPERATOR)
 
 # auto_error=False so a missing token is a 401 (not FastAPI's version-dependent
 # 403); the frontend and the button manager both treat 401 as "log in again".
@@ -123,7 +129,8 @@ class AuthManager:
             hashed_password.encode('utf-8')
         )
 
-    def create_user(self, username: str, password: str, allowed_ips: Optional[List[str]] = None) -> int:
+    def create_user(self, username: str, password: str, allowed_ips: Optional[List[str]] = None,
+                    role: str = ROLE_ADMIN) -> int:
         """
         Create a new user.
 
@@ -131,13 +138,15 @@ class AuthManager:
             username: Unique username
             password: Plain text password (will be hashed)
             allowed_ips: Optional list of allowed IP addresses
+            role: ``admin`` (default) or ``operator``
 
         Returns:
             int: User ID
 
         Raises:
-            ValueError: If username already exists
+            ValueError: If username already exists or the role is unknown
         """
+        check_role(role)
         password_hash = self.hash_password(password)
         allowed_ips_json = json.dumps(allowed_ips) if allowed_ips else None
 
@@ -145,11 +154,11 @@ class AuthManager:
             cursor = conn.cursor()
             try:
                 cursor.execute("""
-                    INSERT INTO users (username, password_hash, allowed_ips)
-                    VALUES (?, ?, ?)
-                """, (username, password_hash, allowed_ips_json))
+                    INSERT INTO users (username, password_hash, allowed_ips, role)
+                    VALUES (?, ?, ?, ?)
+                """, (username, password_hash, allowed_ips_json, role))
                 user_id = cursor.lastrowid
-                log.info(f"Created user: {username} (ID: {user_id})")
+                log.info(f"Created user: {username} (ID: {user_id}, role: {role})")
                 return user_id
             except sqlite3.IntegrityError:
                 raise ValueError(f"Username '{username}' already exists")
@@ -180,6 +189,42 @@ class AuthManager:
             log.info(f"Password changed for user: {username}")
         return updated
 
+    def set_role(self, username: str, role: str) -> bool:
+        """
+        Change a user's role. Takes effect on the user's next request.
+
+        Returns:
+            bool: True if the user existed and was updated
+
+        Raises:
+            ValueError: If the role is unknown
+        """
+        check_role(role)
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
+            updated = cursor.rowcount > 0
+        if updated:
+            log.info(f"Role set to {role} for user: {username}")
+        return updated
+
+    def get_user(self, username: str) -> Optional[dict]:
+        """Return ``{id, username, role}`` for ``username``, or None if there is no such user."""
+        with self.db.get_connection() as conn:
+            row = conn.execute("SELECT id, username, role FROM users WHERE username = ?",
+                               (username,)).fetchone()
+        if row is None:
+            return None
+        return {"id": row["id"], "username": row["username"], "role": row["role"]}
+
+    def list_users(self) -> List[dict]:
+        """Every user as ``{id, username, role, created_at}``, by username."""
+        with self.db.get_connection() as conn:
+            rows = conn.execute("SELECT id, username, role, created_at FROM users "
+                                "ORDER BY username").fetchall()
+        return [{"id": r["id"], "username": r["username"], "role": r["role"],
+                 "created_at": r["created_at"]} for r in rows]
+
     def authenticate_user(self, username: str, password: str, client_ip: Optional[str] = None) -> Optional[dict]:
         """
         Authenticate a user.
@@ -195,7 +240,7 @@ class AuthManager:
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                SELECT id, username, password_hash, allowed_ips
+                SELECT id, username, password_hash, allowed_ips, role
                 FROM users
                 WHERE username = ?
             """, (username,))
@@ -220,6 +265,7 @@ class AuthManager:
         return {
             'id': user['id'],
             'username': user['username'],
+            'role': user['role'],
             'allowed_ips': json.loads(user['allowed_ips']) if user['allowed_ips'] else None
         }
 
@@ -293,6 +339,13 @@ class AuthManager:
         return secrets.token_urlsafe(32)
 
 
+def check_role(role: str) -> str:
+    """Return ``role`` if it is valid, else raise ValueError."""
+    if role not in VALID_ROLES:
+        raise ValueError(f"Unknown role '{role}' (choose from: {', '.join(VALID_ROLES)})")
+    return role
+
+
 def ensure_admin_user(auth_manager: "AuthManager", db) -> Optional[str]:
     """
     Create the first user (``admin``) on a fresh database.
@@ -319,45 +372,100 @@ def ensure_admin_user(auth_manager: "AuthManager", db) -> Optional[str]:
                   "`python -m api.manage set-password admin`.", problem)
         return "missing"
 
-    auth_manager.create_user("admin", password)
+    auth_manager.create_user("admin", password, role=ROLE_ADMIN)
     log.warning("Created the admin user from ADMIN_PASSWORD "
                 "(it is only read when the database has no users)")
     return "created"
 
 
-async def get_current_user(
+# Where the request dependencies find the users table. api/main.py registers
+# a callable returning its current Database (read per request, so tests that
+# swap main.db are honoured).
+_user_db_provider: Optional[Callable[[], object]] = None
+
+
+def set_user_db_provider(provider: Optional[Callable[[], object]]) -> None:
+    """Register the callable that returns the Database holding the users table."""
+    global _user_db_provider
+    _user_db_provider = provider
+
+
+def _unauthorized(detail: str = "Could not validate credentials") -> HTTPException:
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail,
+                         headers={"WWW-Authenticate": "Bearer"})
+
+
+def _forbidden() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                         detail="Your account's role doesn't allow this")
+
+
+def get_authenticated_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(security)
 ) -> dict:
     """
-    Dependency for getting the current authenticated user.
+    Dependency: a valid token for a user that still exists, any role.
 
-    Args:
-        credentials: HTTP Bearer credentials
+    The role is read from the database on every request (not from the token),
+    so a demotion or deletion takes effect on the user's next request. Use it
+    directly only for routes every role may use (own password, /me); other
+    routes want get_current_user/require_admin (admin only) or require_operator.
 
     Returns:
-        dict: Current user data
+        dict: ``{"username", "id", "role"}``
 
     Raises:
-        HTTPException: If authentication fails
+        HTTPException: 401 if the token is missing, invalid or expired, or the
+            user no longer exists; 503 if the database isn't available
     """
     if credentials is None or not credentials.credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    token = credentials.credentials
-    payload = AuthManager.decode_token(token)  # Use static method
+        raise _unauthorized("Not authenticated")
+    payload = AuthManager.decode_token(credentials.credentials)
     username = payload.get("sub")
-
     if username is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _unauthorized()
 
-    return {"username": username, "id": payload.get("user_id")}
+    database = _user_db_provider() if _user_db_provider else None
+    if database is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail="Database not initialized")
+    user = AuthManager(database).get_user(username)
+    if user is None:
+        log.warning(f"Token for a user that no longer exists: {username}")
+        raise _unauthorized()
+    return user
+
+
+def get_current_user(user: dict = Depends(get_authenticated_user)) -> dict:
+    """
+    Dependency: the current user, who must be an admin (403 otherwise).
+
+    Every route that uses this (or require_admin) is admin-only, so any new
+    role is denied by default. Routes operators may use depend on
+    require_operator instead.
+
+    Returns:
+        dict: ``{"username", "id", "role"}``
+    """
+    if user.get("role") != ROLE_ADMIN:
+        raise _forbidden()
+    return user
+
+
+def require_operator(request: Request, user: dict = Depends(get_authenticated_user)) -> dict:
+    """
+    Dependency: the current user, who must be an admin or an operator (403 otherwise).
+
+    Like require_admin, changes (POST/PUT/PATCH/DELETE) are recorded in the
+    event log as ``api_action``.
+
+    Returns:
+        dict: ``{"username", "id", "role"}``
+    """
+    if user.get("role") not in (ROLE_ADMIN, ROLE_OPERATOR):
+        raise _forbidden()
+    record_api_action(request, user)
+    return user
 
 
 AUDITED_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -389,10 +497,8 @@ def record_api_action(request: Optional[Request], user: Optional[dict]) -> None:
 
 def require_admin(request: Request, current_user: dict = Depends(get_current_user)) -> dict:
     """
-    Dependency for requiring admin access.
-
-    For now, all authenticated users are admins (as per requirements).
-    This can be extended in the future for role-based access.
+    Dependency for requiring admin access (403 for other roles). The role
+    check is in get_current_user, so tests that override it still work.
 
     Admin changes (POST/PUT/PATCH/DELETE) are recorded in the event log as
     ``api_action`` (user, method, route).
@@ -405,7 +511,6 @@ def require_admin(request: Request, current_user: dict = Depends(get_current_use
         dict: Current user data
     """
     record_api_action(request, current_user)
-    # All users are admins for now
     return current_user
 
 

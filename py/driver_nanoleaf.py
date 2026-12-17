@@ -27,6 +27,8 @@ Fitting the pixel buffer onto the device's LEDs (``fit``):
 * ``exact`` (matrices): pixel i goes to LED i, because resampling a folded
   matrix would put pixels in the wrong rows. LEDs past the buffer stay dark;
   buffer pixels past the device are dropped (logged once).
+* ``tile`` (``pattern_type = GROUP``): the buffer is one group, repeated
+  end to end over all the device's LEDs; the last copy may be cut short.
 
 Protocol details and sources: py/nanoleaf_protocol.py.
 """
@@ -40,7 +42,7 @@ import nanoleaf_protocol as nl
 log = logging.getLogger(__name__)
 
 COLOR_ORDERS = ("RGB", "RBG", "GRB", "GBR", "BRG", "BGR")
-FITS = ("stretch", "exact")
+FITS = ("stretch", "exact", "tile")
 
 
 def parse_bool(value, default=False):
@@ -55,7 +57,7 @@ def fit_pixels(pixels, n_leds, fit):
 
     :param pixels: uint8 array of shape (N, 3)
     :param n_leds: LEDs on the device
-    :param fit: ``stretch`` or ``exact`` (see the module docstring)
+    :param fit: ``stretch``, ``exact`` or ``tile`` (see the module docstring)
     :return: uint8 array of shape (n_leds, 3)
     """
     n = len(pixels)
@@ -65,6 +67,8 @@ def fit_pixels(pixels, n_leds, fit):
         return numpy.zeros((n_leds, 3), dtype=numpy.uint8)
     if fit == "stretch":
         return pixels[numpy.arange(n_leds) * n // n_leds]
+    if fit == "tile":
+        return pixels[numpy.arange(n_leds) % n]
     out = numpy.zeros((n_leds, 3), dtype=numpy.uint8)
     keep = min(n, n_leds)
     out[:keep] = pixels[:keep]
@@ -164,6 +168,31 @@ class NanoleafSender(object):
         pixels = pixels[:len(pixels) // 3 * 3].reshape(-1, 3)
         self._send_pixels(pixels)
 
+    def release(self):
+        """Hand the lights back: stop streaming and put back the scene that was
+        showing before the show (pre/postshow with ``prepostshow_leds =
+        restore``). Without a saved scene the strip is blacked out instead.
+
+        The next ``send`` takes the lights over again. Never raises.
+        """
+        if self._streaming_since is None:
+            return
+        try:
+            if self._snapshot is not None:
+                self._check_all(nl.restore_state(self._client, self._snapshot),
+                                "restore scene")
+                log.info("%s: handed back to the previous scene", self.name)
+            else:
+                self._send_pixels(numpy.zeros((self.leds, 3), dtype=numpy.uint8))
+        except Exception as err:
+            log.warning("%s: release failed: %s", self.name, err)
+        self._streaming_since = None
+
+    @classmethod
+    def _check_all(cls, responses, what):
+        for response in responses:
+            cls._check(response, what)
+
     def close(self):
         """Black out, optionally restore the previous scene, close the socket.
 
@@ -198,8 +227,15 @@ class NanoleafSender(object):
             return
         first = self._streaming_since is None
         if first:
-            if self.restore and self._snapshot is None:
-                self._snapshot = nl.capture_state(self._client)
+            if self._snapshot is None:
+                # Kept for restore and for release() (prepostshow_leds =
+                # restore). Only a configured restore makes a failure fatal.
+                try:
+                    self._snapshot = nl.capture_state(self._client)
+                except Exception as err:
+                    if self.restore:
+                        raise
+                    log.warning("%s: could not read the current scene: %s", self.name, err)
             if self.leds is None:
                 self.leds = self._client.length()
                 if not self.leds:
@@ -223,6 +259,9 @@ class NanoleafSender(object):
             if self.fit == "stretch":
                 log.info("%s: stretching %d pixels onto %d LEDs", self.name, len(pixels),
                          self.leds)
+            elif self.fit == "tile":
+                log.info("%s: repeating a %d-pixel group over %d LEDs", self.name,
+                         len(pixels), self.leds)
             elif len(pixels) > self.leds:
                 log.warning("%s: %d pixels but the device has %d LEDs; the rest are dropped",
                             self.name, len(pixels), self.leds)

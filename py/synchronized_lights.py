@@ -88,7 +88,9 @@ from numpy import where, clip, round, nan_to_num
 
 import Platform
 import audio_timing
+import client_status
 import fft
+import matrix_show
 import networking
 from prepostshow import PrePostShow
 import RunningStats
@@ -240,6 +242,7 @@ cache_group.add_argument('--createcache', action="store_true",
 # Module-level imports
 import event_log
 import hardware_controller
+import show_lock
 import show_logging
 
 # These will be initialized in main when running as script
@@ -267,6 +270,7 @@ class Lightshow(object):
         self.terminal = None
         self.sequence_filename = None
         self.sequence_type = 'auto'
+        self.matrix_show = None  # the song's matrix_show.MatrixShow, if any
 
         self.output = lambda raw_data: None
 
@@ -353,7 +357,7 @@ class Lightshow(object):
         os.system("/bin/echo \"\" >" + cm.home_dir + "/logs/now_playing.txt")
 
 
-    def update_lights(self, matrix):
+    def update_lights(self, matrix, position=None):
         """Update the state of all the lights
 
         Update the state of all the lights based upon the current
@@ -361,6 +365,9 @@ class Lightshow(object):
 
         :param matrix: row of data from cache matrix
         :type matrix: list
+
+        :param position: optional ``matrix_show.SongPosition`` for LED grids
+            that play the song's matrix show
         """
         if self.sequence_type == 'auto':
             brightness = matrix - self.mean + (self.std * self.sd_low)
@@ -409,7 +416,32 @@ class Lightshow(object):
             brightness = virtual_channels.append_mirrored(brightness, self.virtual_sources)
 
         # GPIO channels, network clients and every output (LEDs, ...)
-        hc.set_array(brightness,True)
+        if position is None:
+            hc.set_array(brightness,True)
+        else:
+            hc.set_array(brightness, True, position=position)
+
+    def load_matrix_show(self):
+        """The current song's matrix show, or None (no LED grid wants one,
+        no file, or a bad file). Never stops the song."""
+        if getattr(hc, 'wants_position', False) is not True:
+            return None
+        try:
+            return matrix_show.load_for_song(cm.lightshow.sequences_dir, self.song_filename)
+        except Exception as err:
+            log.warning("Matrix show not loaded: %s", err)
+            return None
+
+    def song_position(self, row):
+        """The SongPosition for the lights shown at playback ``row``, or None.
+
+        The lights lag the audio by ``light_delay`` rows, so they show song
+        time ``(row - light_delay) * chunk_size / sample_rate``.
+        """
+        if self.matrix_show is None:
+            return None
+        seconds = (row - self.light_delay) * self.chunk_size / float(self.sample_rate)
+        return matrix_show.SongPosition(seconds, self.matrix_show)
 
     def set_audio_device(self):
 
@@ -838,6 +870,9 @@ class Lightshow(object):
     def save_cache(self):
         """
         Save matrix, std, and mean to cache_filename for use during future playback
+
+        :return: True when written, False when the files couldn't be written
+            (logged; the show carries on without a cache)
         """
         # Compute the standard deviation and mean values for the cache
         mean = np.empty(self.fft_channel_count, dtype='float32')
@@ -851,15 +886,25 @@ class Lightshow(object):
         self.cache_matrix = np.vstack([mean, self.cache_matrix])
         self.cache_matrix = np.vstack([std, self.cache_matrix])
 
-        # Save the cache using numpy savetxt
-        np.savetxt(self.cache_filename, self.cache_matrix)
+        # A cache that can't be written (e.g. a root-owned .sync file left by a
+        # root run, with the show now run as the API user) must not end the
+        # show: the song already played, and the postshow still has to run.
+        try:
+            # Save the cache using numpy savetxt
+            np.savetxt(self.cache_filename, self.cache_matrix)
 
-        # Save fft config
-        self.fft_calc.save_config()
+            # Save fft config
+            self.fft_calc.save_config()
+        except OSError as error:
+            log.warning("Could not write cached sync data for '%s' (%s); playing on "
+                        "without it. Fix ownership with: sudo chown -R $USER "
+                        "$SYNCHRONIZED_LIGHTS_HOME/music", self.cache_filename, error)
+            return False
 
         cm_len = str(len(self.cache_matrix))
         log.info("Cached sync data written to '." + self.cache_filename + "' [" + cm_len + " rows]")
         log.info("Cached config data written to '." + self.fft_calc.config_filename)
+        return True
 
     def get_song(self):
         """
@@ -1037,6 +1082,9 @@ class Lightshow(object):
 
         matrix_buffer = deque([], 1000)
 
+        # The song's LED grid animation, if any (matrix_show = True in an LED config)
+        self.matrix_show = self.load_matrix_show()
+
         # Process audio song_filename
         row = 0
         data = self.music_file.readframes(self.chunk_size)
@@ -1103,7 +1151,7 @@ class Lightshow(object):
 
                 if len(matrix_buffer) > self.light_delay:
                     matrix = matrix_buffer[self.light_delay]
-                    self.update_lights(matrix)
+                    self.update_lights(matrix, self.song_position(row))
             elif self.sequence_type == 'csv':
                 ssf_read = song_sequence_file.readline()
                 if ssf_read:
@@ -1114,7 +1162,7 @@ class Lightshow(object):
                 matrix_buffer.appendleft(matrix)
                 if len(matrix_buffer) > self.light_delay:
                     matrix = matrix_buffer[self.light_delay]
-                    self.update_lights(matrix)
+                    self.update_lights(matrix, self.song_position(row))
 
             # Read next chunk of data from music song_filename
             data = self.music_file.readframes(self.chunk_size)
@@ -1156,6 +1204,8 @@ class Lightshow(object):
 
         print
 
+        writer = self.start_client_status()
+
         try:
             while True:
                 hc.receive_and_process()
@@ -1164,7 +1214,64 @@ class Lightshow(object):
             log.info("CTRL<C> pressed, stopping")
             print("stopping")
 
+            # stop the writer before GPIO teardown (readback reads the pins)
+            writer = self.stop_client_status(writer)
             hc.clean_up()
+
+        finally:
+            # SIGTERM/SIGINT arrive as SystemExit; atexit cleans up after this
+            self.stop_client_status(writer)
+
+    @staticmethod
+    def start_client_status():
+        """Set up the optional [client] status writer and silence blackout.
+
+        Returns the running StatusWriter, or None when status is off. Both are
+        off by default, leaving the client loop exactly as before.
+        """
+        client_cfg = getattr(cm, 'client', None)
+        if client_cfg is None:
+            return None
+
+        writer = None
+        stats = None
+        if client_cfg.status_enabled:
+            stats = client_status.ClientStats(mode=cm.network.networking)
+            writer = client_status.StatusWriter(
+                stats, hc.channels, client_cfg.status_file,
+                interval=client_cfg.status_interval,
+                metrics_textfile_dir=client_cfg.metrics_textfile_dir,
+                metrics_interval=getattr(client_cfg, "metrics_interval", 15.0),
+                readback=hc.read_relay_levels)
+            hc.client_stats = stats
+            writer.start()
+            log.info("client status: writing %s every %.1f s%s",
+                     client_cfg.status_file, client_cfg.status_interval,
+                     " (+ metrics in %s)" % client_cfg.metrics_textfile_dir
+                     if client_cfg.metrics_textfile_dir else "")
+
+        if client_cfg.silence_blackout_s > 0:
+            set_timeout = getattr(hc.network, 'set_receive_timeout', None)
+            if callable(set_timeout):
+                set_timeout(1.0)
+                hc.silence_blackout = client_status.SilenceBlackout(
+                    client_cfg.silence_blackout_s)
+                log.info("client silence blackout: all channels off after %.1f s "
+                         "without frames", client_cfg.silence_blackout_s)
+            else:
+                log.warning("silence_blackout_s is set but this network mode "
+                            "has no receive timeout; ignoring it")
+        return writer
+
+    @staticmethod
+    def stop_client_status(writer):
+        """Stop the status writer (final ``running: false`` write). Returns None."""
+        if writer is not None:
+            try:
+                writer.stop()
+            except Exception:
+                log.exception("could not stop the client status writer")
+        return None
 
     def ambient_mode(self):
         """Ambient mode - hold lights steady without playing music
@@ -1275,6 +1382,20 @@ if __name__ == "__main__":
 
     # Setup log file (replaces any stderr handler an import-time warning created)
     show_logging.configure_show_logging(LOG_DIR, args.log)
+
+    # One show at a time, whoever started it (cron, the API, buttons, by hand):
+    # taken before any audio or GPIO, held until this process exits.
+    # --createcache plays nothing, so it may run next to a show.
+    if not args.createcache:
+        show_lock_held = show_lock.ShowLock(os.path.join(LOG_DIR, show_lock.LOCK_NAME))
+        if not show_lock_held.acquire():
+            holder = show_lock_held.holder()
+            message = ("Another show is already running%s; not starting a second one. "
+                       "Stop it first (web UI Stop, or bin/stop_music_and_lights)."
+                       % (" (PID %d)" % holder if holder else ""))
+            log.error(message)
+            print(message, file=sys.stderr)
+            sys.exit(show_lock.EXIT_SHOW_RUNNING)
 
     # Initialize hardware controller
     hc = hardware_controller.Hardware(param_config=args.config)

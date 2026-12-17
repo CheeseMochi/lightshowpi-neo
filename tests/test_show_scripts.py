@@ -26,7 +26,8 @@ pytestmark = [
 FAKE_PYTHON = """#!/bin/bash
 # Fake python: a "song" logs one line and lasts 0.5 s
 case "$*" in
-  *synchronized_lights.py*) echo "run $*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/runs.txt"; sleep 0.5 ;;
+  *synchronized_lights.py*) echo "run $*" >> "$SYNCHRONIZED_LIGHTS_HOME/logs/runs.txt"; sleep 0.5
+                            exit "${FAKE_SHOW_EXIT:-0}" ;;
   *-c*) echo False ;;
   *) exit 0 ;;
 esac
@@ -44,7 +45,8 @@ def home(tmp_path):
     (home / "bin").mkdir(parents=True)
     (home / "py").mkdir()
     (home / "logs").mkdir()
-    for script in ("start_music_and_lights", "stop_music_and_lights", "env_error_msg"):
+    for script in ("start_music_and_lights", "stop_music_and_lights", "show_user.sh",
+                   "env_error_msg"):
         shutil.copy(REPO / "bin" / script, home / "bin" / script)
     (home / "py" / "synchronized_lights.py").write_text("# placeholder\n")
     fake = tmp_path / "fakebin"
@@ -88,6 +90,30 @@ def test_start_loops_through_songs_until_stopped(home):
     count = len(runs(home))
     time.sleep(1.5)
     assert len(runs(home)) == count, "loop kept starting songs after stop"
+
+
+def test_loop_stops_when_another_show_holds_the_lock(home):
+    # synchronized_lights.py exits 75 when another show (e.g. the web UI's)
+    # holds py/show_lock.py's lock: cron's loop must not keep retrying
+    home, env = home
+    env = dict(env, FAKE_SHOW_EXIT="75")
+    subprocess.run(["bash", str(home / "bin" / "start_music_and_lights")], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+    assert wait_for(lambda: len(runs(home)) >= 1)
+    assert wait_for(lambda: not (home / "logs" / "show_loop.pid").exists())
+    time.sleep(1.5)
+    assert len(runs(home)) == 1
+
+
+def test_stop_leaves_the_stop_marker_for_the_api(home):
+    # The API's playlist loop reads it (show_processes.stop_requested_since)
+    home, env = home
+    marker = home / "logs" / "show_stop.request"
+    assert not marker.exists()
+    before = time.time() - 1
+    subprocess.run(["bash", str(home / "bin" / "stop_music_and_lights")], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+    assert marker.stat().st_mtime >= before
 
 
 def test_file_argument_plays_once(home):

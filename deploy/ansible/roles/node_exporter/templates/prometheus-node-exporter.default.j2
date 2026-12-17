@@ -1,0 +1,7 @@
+# {{ ansible_managed }} (roles/node_exporter)
+# systemd splits ARGS on whitespace without a shell: use --flag=value, no
+# quotes or spaces inside a flag.
+#   wifi:     node_wifi_station_signal_dbm and friends (off by default)
+#   systemd:  node_systemd_unit_state for the units matching unit-include
+#   textfile: *.prom files (rpi_throttled.prom, lightshow_client.prom)
+ARGS="--web.listen-address=:{{ node_exporter_port }} --collector.textfile.directory={{ node_exporter_textfile_dir }} --collector.wifi --collector.systemd --collector.systemd.unit-include={{ node_exporter_systemd_unit_include }}{% for a in node_exporter_extra_args %} {{ a }}{% endfor %}"

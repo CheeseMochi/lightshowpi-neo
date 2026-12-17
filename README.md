@@ -10,6 +10,8 @@
 
 **LightShowPi Neo** is a modernized fork of the original LightShowPi that synchronizes Christmas light displays to music on Raspberry Pi. Rebuilt for Python 3.9+, Pi 3/4/5, and pure PyPI dependencies.
 
+📖 **Full documentation: [docs/](docs/README.md)** (hardware, setup, configuration reference, how-tos, troubleshooting, FAQ)
+
 **Latest Version:** v0.9.0 Beta 1 (December 2025) • [See what's different from original →](FORK.md)
 
 > **⚠️ Important:** This is an independent fork, not the official LightShowPi. For the original project, visit [lightshowpi.org](http://lightshowpi.org/)

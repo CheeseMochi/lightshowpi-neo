@@ -33,6 +33,7 @@
   iframe { width:100%; height:640px; border:1px solid var(--line); border-radius:8px; background:#0b1020; }
   .tag { font-size:11px; border:1px solid var(--line); border-radius:10px; padding:0 6px; color:var(--muted); }
   #toast { position:fixed; bottom:16px; right:16px; max-width:480px; padding:10px 14px; border-radius:8px; background:#22304f; border:1px solid #3b4f8f; display:none; }
+  .lamp { display:inline-block; min-width:22px; text-align:center; border-radius:4px; font-size:11px; padding:1px 3px; }
   #toast.bad { background:#4a1f26; border-color:#8a3340; }
 </style></head><body>
 <header>
@@ -40,6 +41,8 @@
   <nav>
     <button data-tab="build" class="sel">1 · Build</button>
     <button data-tab="compare">2 · Compare &amp; rate</button>
+    <button data-tab="matrix">Matrix</button>
+    <button data-tab="edit">Edit</button>
     <button data-tab="patterns">Patterns</button>
     <button data-tab="mixes">Mixes</button>
     <button data-tab="pi">Pi</button>
@@ -88,6 +91,44 @@
       <span class="muted" id="bundleinfo"></span></div>
   </div>
   <iframe id="preview" title="preview"></iframe>
+  <div class="panel" id="ledpanel">
+    <div class="row"><h2 style="margin:0">LEDs</h2>
+      <label class="chk"><input type="checkbox" id="ledon" checked> show</label>
+      <label class="chk"><input type="checkbox" id="ledboth"> also show the show's own settings</label>
+      <span class="muted" id="ledstate"></span></div>
+    <div id="ledbody">
+      <div class="row">Config folder
+        <input id="leddir" list="leddirs" size="60" spellcheck="false"><datalist id="leddirs"></datalist>
+        <button id="leddirload">Load</button>
+        <span class="muted">Only read, never changed.</span></div>
+      <div class="row" id="ledfiles"></div>
+      <div id="ledwarn" class="bad"></div>
+      <div id="ledviews"></div>
+      <div id="gridslot-compare">
+        <div class="panel" id="gridpanel" style="margin:8px 0">
+          <div class="row"><h2 style="margin:0">Real grid</h2>
+            <select id="gridfile" title="the grid's LED config (MATRIX, sACN)"></select>
+            <input id="gridip" size="18" placeholder="IP (blank = the config's)" spellcheck="false">
+            <span class="muted" id="gridstate"></span></div>
+          <div class="row"><button data-grid="off">Off</button>
+            <button data-grid="mirror">Mirror the preview</button>
+            <button data-grid="check">Wiring check</button>
+            <button data-grid="idle">Idle screens</button></div>
+          <div class="muted" style="font-size:12px">Drives the real lights over sACN from this Mac, with the
+            settings tried below (brightness, wiring). Mirror follows the player: play, pause and scrub. It sends
+            the grid's preview, so tick its config above (or pick it as the Matrix tab's Grid). Wiring
+            check: corners, an upright F, each row, the pattern. If the Pi's show also drives this grid, stop it first.</div>
+        </div>
+      </div>
+      <h3>Try other settings (blank = what the file says; type <code>(blank)</code> to empty one)</h3>
+      <div id="ledforms"></div>
+      <div id="ledsnippetbox" style="display:none">
+        <h3>To use these in the show, put them in the LED config files</h3>
+        <pre id="ledsnippet"></pre>
+        <div class="row"><button id="ledcopy">Copy</button><button id="ledreset">Reset all</button></div>
+      </div>
+    </div>
+  </div>
   <div class="panel">
     <h2>Rate, push and audition</h2>
     <table id="ratetable"><thead><tr><th>Variant</th><th>Rating</th><th>Note</th><th>On the Pi</th></tr></thead><tbody></tbody></table>
@@ -96,6 +137,88 @@
       <input id="assong" placeholder="Pi song name (if different)" size="28"></div>
     <div class="row"><button id="rotate">Set the song to rotate through ★4+</button>
       <span class="muted">Writes <code>sequence = rotate:…</code> on the Pi.</span></div>
+  </div>
+</section>
+
+<section id="tab-matrix">
+  <div class="panel">
+    <h2>Matrix show: animations per section</h2>
+    <p class="muted">Name the song's sections and give each name an animation for the LED grid. Sections
+      without one play the grid's normal pattern. Animations are GIF or PNG files in
+      <code>research/animations/</code>; a few starters are there. The grid's size comes from its LED config
+      (from the folder picked on the Compare tab). Your work is saved in <code>research/shows/</code>, which git
+      doesn't back up.</p>
+    <div class="row">Song <select id="mxsong"></select>
+      Grid <select id="mxgrid"></select>
+      Pattern between <select id="mxvariant" title="the variant the normal pattern follows outside the animations"></select>
+      <span class="muted" id="mxstate"></span></div>
+    <canvas id="mxtime" height="130" style="width:100%;border:1px solid var(--line);border-radius:6px"></canvas>
+    <div class="muted" style="font-size:12px">Click a section to select it, click below to move the playhead,
+      drag a boundary to move it. ★ = the section has its own animation.</div>
+    <div class="row"><audio id="mxaudio" controls preload="none"></audio>
+      <button id="mxsplit">Split at playhead</button><button id="mxmerge">Merge with next</button>
+      Snap <select id="mxsnap"><option>beat</option><option>half</option><option>off</option></select>
+      <button id="mxreset">Start over from the analysis</button></div>
+    <div class="row" id="mxsel"></div>
+  </div>
+  <div class="panel">
+    <h3>Animations by section name</h3>
+    <table id="mxassign"><thead><tr><th>Name</th><th>Animation</th><th>Step</th><th>Beats/frame</th>
+      <th>fps</th><th>Accent</th><th>Fit</th></tr></thead><tbody></tbody></table>
+    <p class="muted" style="font-size:12px">Step <b>beat</b> moves to the next frame every N beats (0.5 = twice a beat);
+      <b>fps</b> plays at a fixed speed. Accent (0–1) dims the picture between beats and flashes it on the beat.
+      Fit keeps the whole picture, crop fills the grid, stretch distorts.</p>
+  </div>
+  <div class="panel">
+    <h3>Preview</h3>
+    <div class="row"><button class="primary" id="mxpreview">Draw preview</button>
+      <span class="muted" id="mxstale" style="display:none">settings changed: draw again</span></div>
+    <div id="mxwarn" class="bad"></div>
+    <canvas id="mxgridview" width="0" height="0"></canvas>
+    <div id="gridslot-matrix"></div>
+    <div class="row"><button id="mxpush">Send to the Pi</button>
+      <input id="mxassong" placeholder="Pi song name (if different)" size="28">
+      <span class="muted">Replaces the song's matrix show on the Pi. It plays where the grid's LED config has
+        <code>matrix_show = True</code>.</span></div>
+  </div>
+</section>
+
+<section id="tab-edit">
+  <div class="panel">
+    <h2>Edit a sequence by hand</h2>
+    <p class="muted">Start from a built variant, one of your edits or a blank sheet, paint it, and save it as a new
+      variant. It then shows up in Compare and can be sent to the Pi like any other. Edits are saved in
+      <code>research/edits/</code> (git doesn't back them up) and are added back when the song is rebuilt.</p>
+    <div class="row">Song <select id="edsong"></select> Start from <select id="edsource"></select>
+      <button class="primary" id="edload">Load</button> <span class="muted" id="edstate"></span></div>
+    <div class="row">
+      <button id="edtool-paint" class="sel" title="P">Paint</button><button id="edtool-erase" title="E">Erase</button>
+      <button id="edtool-select" title="S">Select</button>
+      Level <input id="edlevel" type="range" min="1" max="255" value="255" style="width:110px"
+        title="for dimmable channels (◐); relay channels (○) are always full on"> <span id="edlevelv">255</span>
+      Snap <select id="edsnap"><option value="beat">beat</option><option value="half">1/2 beat</option>
+        <option value="quarter" selected>1/4 beat</option><option value="row">row</option></select>
+      <button id="edundo" title="⌘Z">Undo</button><button id="edredo" title="⇧⌘Z">Redo</button>
+      <button id="edzoomout">−</button><button id="edzoomin">+</button>
+    </div>
+    <div id="edwrap" style="position:relative;width:100%;height:120px;border:1px solid var(--line);border-radius:6px;overflow:hidden">
+      <canvas id="edbase" style="position:absolute;left:0;top:0"></canvas>
+      <canvas id="edover" style="position:absolute;left:0;top:0;cursor:crosshair"></canvas>
+    </div>
+    <input id="edscroll" type="range" min="0" max="1000" value="0" style="width:100%">
+    <div class="row"><audio id="edaudio" controls preload="auto"></audio>
+      <label class="chk"><input type="checkbox" id="edloop"> Loop the selection</label>
+      <span id="edlamps" class="row" style="margin:0"></span></div>
+    <div class="muted" style="font-size:12px">Click or drag to paint a cell of the snap grid. Select, then ⌘C / ⌘X / ⌘V
+      (pastes at the playhead), Delete, arrow keys or drag to move. Space plays. Scroll to move along the song,
+      ⌘-scroll to zoom, click the top band to move the playhead.</div>
+  </div>
+  <div class="panel">
+    <div class="row"><span id="edproblems" class="muted"></span>
+      <button id="edfix" title="Lengthens short flashes and closes short gaps on the relay channels">Fix relay limits</button></div>
+    <div class="row">Save as <input id="edname" size="22" placeholder="name, e.g. my_chorus">
+      Title <input id="edtitle" size="30" placeholder="(optional)">
+      <button class="primary" id="edsave">Save as a new variant</button> <span class="bad" id="edsaved"></span></div>
   </div>
 </section>
 
@@ -136,6 +259,13 @@
       <span class="muted">Builds then use the Pi's column count and light sources.</span></div>
   </div>
   <div class="panel">
+    <h2>Lights</h2>
+    <p class="muted" id="fftnote"></p>
+    <table id="lighttable"><thead><tr><th>Channel</th><th>Light</th><th>Shows</th></tr></thead><tbody></tbody></table>
+    <div class="row"><button class="primary" id="savelights">Save names to the Pi</button>
+      <span class="muted">Names are the Pi's relay names (also on its Devices page); builds and the Edit tab show them.</span></div>
+  </div>
+  <div class="panel">
     <h2>Playlist on the Pi</h2>
     <button id="pisongs">Refresh</button>
     <table id="pisongtable"><thead><tr><th>#</th><th>Song</th><th>Sequence</th><th>Variants</th><th></th></tr></thead><tbody></tbody></table>
@@ -166,7 +296,7 @@ async function refresh() {
   $('recentdirs').innerHTML = S.recent_music_dirs.map(d => `<option value="${esc(d)}">`).join('');
   $('pistatus').innerHTML = S.pi.logged_in ? `<span class="ok">● ${esc(S.pi.url)}</span>` : `<span class="muted">○ not logged in to ${esc(S.pi.url)}</span>`;
   $('piurl').value = $('piurl').value || S.pi.url;
-  renderSongs(); renderPatternPicker(); renderRelays(); renderLayoutNote();
+  renderSongs(); renderPatternPicker(); renderRelays(); renderLayoutNote(); renderLights();
   renderBundles(); renderPatternEditor(); renderMixes();
 }
 
@@ -174,7 +304,9 @@ async function refresh() {
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('sel', x === b));
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === 'tab-' + b.dataset.tab));
-  if (b.dataset.tab === 'compare') loadPreview();
+  if (b.dataset.tab === 'compare') { loadPreview(); GridLink.place('compare'); }
+  if (b.dataset.tab === 'matrix') { MatrixView.open(); GridLink.place('matrix'); }
+  if (b.dataset.tab === 'edit') EditView.open();
 });
 
 // ---- build ----------------------------------------------------------------
@@ -206,10 +338,10 @@ $('loadmusic').onclick = loadMusic;
 $('musicdir').onkeydown = (e) => { if (e.key === 'Enter') loadMusic(); };
 const pickedPat = new Set();
 function renderPatternPicker() {
-  const items = [...S.patterns, ...S.mixes.map(m => ({...m, base: 'mix'}))];
+  const items = [...S.patterns, ...S.mixes.map(m => ({...m, base: 'mix', kind: 'mix'}))];
   if (!pickedPat.size) items.forEach(p => pickedPat.add(p.name));
   $('patlist').innerHTML = items.map(p => `<label class="chk"><input type="checkbox" data-p="${esc(p.name)}" ${pickedPat.has(p.name) ? 'checked' : ''}>
-    <span>${esc(p.title || p.name)} <span class="tag">${esc(p.base)}${p.source === 'local' ? ' · yours' : ''}</span></span></label>`).join('');
+    <span>${esc(p.title || p.name)} <span class="tag" title="base: ${esc(p.base)}">${esc(p.kind || p.base)}${p.source === 'local' ? ' · yours' : ''}</span></span></label>`).join('');
   $('patlist').querySelectorAll('input').forEach(i => i.onchange = () =>
     i.checked ? pickedPat.add(i.dataset.p) : pickedPat.delete(i.dataset.p));
 }
@@ -226,6 +358,24 @@ function renderLayoutNote() {
     ? `Using the Pi's saved layout: ${L.gpio_len} columns — ` + L.groups.map(g => `${g.label} ${g.channels.map(c => c + 1).join(',')}`).join(' · ')
     : 'No Pi layout saved yet (Pi tab → Fetch layout); builds use 7 channels unless you set Channels.';
 }
+function renderLights() {
+  const L = S.layout && !S.layout.error ? S.layout : null;
+  $('fftnote').textContent = L
+    ? 'FFT: ' + L.fft_summary + (L.fft_warnings.length ? ' — ' + L.fft_warnings.join('; ') : '')
+    : 'Fetch the Pi\'s layout first.';
+  const body = $('lighttable').querySelector('tbody');
+  if (body.contains(document.activeElement)) return;          // don't clobber typing
+  body.innerHTML = (L ? L.lights : []).map(l => `<tr><td>${l.channel + 1}</td>
+    <td>${l.relay ? `<input data-light="${l.channel}" value="${esc(l.name)}" size="22">` : esc(l.name || '-')}</td>
+    <td class="muted">${esc(l.note)}</td></tr>`).join('');
+}
+$('savelights').onclick = async () => {
+  const names = {};
+  $('lighttable').querySelectorAll('[data-light]').forEach(i => { if (i.value.trim()) names[i.dataset.light] = i.value.trim(); });
+  try { const r = await api('POST', '/api/pi/lights', { names });
+        toast(r.renamed.length ? `Renamed ${r.renamed.length} light(s) on the Pi` : 'No changes'); await refresh(); }
+  catch (e) { toast(e.message, true); }
+};
 $('build').onclick = async () => {
   const songs = [...picked];
   const variants = [...pickedPat].filter(p => p !== '__none__');
@@ -260,9 +410,11 @@ $('bundlesel').onchange = () => { loadPreview(); renderRatings(); };
 function loadPreview() {
   const b = $('bundlesel').value;
   if (!b) return;
-  const src = `/bundles/${encodeURIComponent(b)}/preview.html`;
-  if ($('preview').dataset.src !== src) { $('preview').src = src; $('preview').dataset.src = src; }
   const m = S.bundles[b];
+  // The build time in the URL: a rebuilt song's preview loads fresh, with a
+  // button per variant in the new build (same URL = stale page, missing buttons)
+  const src = `/bundles/${encodeURIComponent(b)}/preview.html?v=${m ? m.built_at : 0}`;
+  if ($('preview').dataset.src !== src) { $('preview').src = src; $('preview').dataset.src = src; }
   $('bundleinfo').textContent = m ? `${m.variants.length} variants · ${m.channels} ch · ${m.relays || ''} · built ${new Date(m.built_at * 1000).toLocaleString()}` : '';
 }
 function renderRatings() {
@@ -448,4 +600,9 @@ $('pisongs').onclick = async () => {
 
 refresh().catch(e => toast(e.message, true));
 </script>
+<script src="/static/ledview.js"></script>
+<script src="/static/matrixview.js"></script>
+<script src="/static/gridlink.js"></script>
+<script src="/static/editcore.js"></script>
+<script src="/static/editview.js"></script>
 </body></html>

@@ -28,6 +28,45 @@
       deploy/ansible/group_vars/all/secrets.yml (see secrets.example.yml).
     quiet: true
 
+- name: Check the client key (written unquoted to api.env)
+  ansible.builtin.assert:
+    that:
+      - lsp_client_key is not search('[\s"\x27\\\\,=]')
+    fail_msg: >-
+      vault_lsp_client_key / vault_lsp_client_keys must not contain spaces,
+      quotes, backslashes, commas or "=" (see secrets.example.yml).
+    quiet: true
+  when: "'client' in group_names"
+
+# Keys are looked up by inventory hostname: renaming a client host without
+# renaming its vault_lsp_client_keys entry would silently drop its key
+- name: Check this client has a key when per-client keys are in use
+  ansible.builtin.assert:
+    that:
+      - lsp_client_key | length > 0
+    fail_msg: >-
+      vault_lsp_client_keys has no entry named {{ inventory_hostname }} (it has:
+      {{ (vault_lsp_client_keys | default({})).keys() | join(', ') }}) and there is no
+      shared vault_lsp_client_key. Rename the vault entry to match the inventory
+      host, or the server can't reach this client's API.
+    quiet: true
+  when:
+    - "'client' in group_names"
+    - lsp_enable_api | default(false) | bool
+    - (vault_lsp_client_keys | default({})) | length > 0
+
+- name: Check the client keys the server uses (LSP_CLIENT_KEYS, unquoted in api.env)
+  ansible.builtin.assert:
+    that:
+      - (vault_lsp_client_key | default('')) is not search('[\s"\x27\\\\,=]')
+      - (vault_lsp_client_keys | default({})).keys() | map('string') | select('search', '[\s"\x27\\\\,=]') | list | length == 0
+      - (vault_lsp_client_keys | default({})).values() | map('string') | select('search', '[\s"\x27\\\\,=]') | list | length == 0
+    fail_msg: >-
+      vault_lsp_client_key / vault_lsp_client_keys names and keys must not contain
+      spaces, quotes, backslashes, commas or "=" (see secrets.example.yml).
+    quiet: true
+  when: lsp_is_client_caller | bool
+
 - name: Create /etc/lightshowpi
   ansible.builtin.file:
     path: /etc/lightshowpi
@@ -140,3 +179,14 @@
     name: lightshowpi-buttons.service
     enabled: "{{ lsp_enable_buttons | bool }}"
     state: "{{ 'started' if lsp_enable_buttons | bool else 'stopped' }}"
+
+# --- Client hosts: show unit, polkit, Wi-Fi, watchdog -----------------------
+
+# apply: tasks in a dynamic include don't inherit the role's tags, and
+# `make deploy` runs with --tags lightshowpi
+- name: Client host setup
+  ansible.builtin.include_tasks:
+    file: client.yml
+    apply:
+      tags: [lightshowpi]
+  when: "'client' in group_names"

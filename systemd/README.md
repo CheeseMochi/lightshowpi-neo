@@ -41,6 +41,10 @@ Systemd service unit files for auto-starting LightShowPi Neo components on boot.
 
 ### Install Services
 
+**Button manager:** use `bin/install_buttons_service.sh` (run as your show
+user with the conda env active). It fills in your user, repo path and python,
+then enables and starts the unit. The steps below are the manual route.
+
 1. **Copy service files to systemd directory:**
    ```bash
    sudo cp systemd/*.service /etc/systemd/system/

@@ -13,7 +13,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 import event_log
-from api.core.auth import get_current_user
+from api.core.auth import require_operator
 from api.services import event_analytics
 
 log = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ async def list_events(
     until: Optional[datetime] = Query(None, description="Before (ISO time or epoch seconds)"),
     limit: int = Query(100, ge=1, le=MAX_PAGE),
     offset: int = Query(0, ge=0),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_operator),
 ):
     """
     Event log, newest first.
@@ -81,7 +81,7 @@ async def analytics_songs(
     since: Optional[datetime] = Query(None),
     until: Optional[datetime] = Query(None),
     by_variant: bool = Query(False, description="One row per song and light sequence variant"),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_operator),
 ):
     """
     Per song: plays, completions, skips, stops, completion and skip rate (0-1)
@@ -99,7 +99,7 @@ async def analytics_songs(
 async def analytics_hours(
     since: Optional[datetime] = Query(None),
     until: Optional[datetime] = Query(None),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_operator),
 ):
     """
     Plays and skips by hour of day and by day of week (the Pi's local time),
@@ -118,7 +118,7 @@ async def analytics_hours(
 async def analytics_summary(
     since: Optional[datetime] = Query(None),
     until: Optional[datetime] = Query(None),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_operator),
 ):
     """
     Headline numbers: plays, completion and skip rate, average listen %,

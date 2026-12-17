@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 import event_log
-from api.core.auth import get_current_user, require_admin
+from api.core.auth import get_current_user, require_admin, require_operator
 from api.models.schemas import LightshowState
 from api.services.button_manager import ButtonAction, ButtonManagerService
 from api.services.lightshow_manager import LightshowManager
@@ -164,6 +164,7 @@ class TestButtonServiceEvents:
         app.include_router(buttons_router.router)
         app.dependency_overrides[buttons_router.get_button_manager] = lambda: svc
         app.dependency_overrides[get_current_user] = lambda: {"username": "buttons"}
+        app.dependency_overrides[require_operator] = lambda: {"username": "buttons"}
         client = TestClient(app)
         assert client.post("/api/buttons/skip?repeat=true").status_code == 200
         assert events(["button_press"]) == []
@@ -231,6 +232,7 @@ class TestApiActionAudit:
             return {}
 
         app.dependency_overrides[get_current_user] = lambda: {"username": "steve", "id": 1}
+        app.dependency_overrides[require_operator] = lambda: {"username": "steve", "id": 1}
         return TestClient(app)
 
     def test_admin_change_is_recorded(self, client):

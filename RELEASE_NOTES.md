@@ -6,6 +6,64 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **The pattern lab splits the music like your show does**: it reads the Pi's own FFT settings
+  (your `custom_channel_mapping`), computes the FFT exactly as the show does (check a song with
+  `research/fft_bench.py` and its `.sync` from the Pi), applies always on/off and invert
+  only to the relays, after the pattern, like the Pi (LEDs on those channels still follow the music), and lights that
+  share a band fire together in the hit patterns. Name your
+  lights in the lab's Pi tab (they're the Pi's relay names) and the preview and Edit tab show
+  each light's name and band. Fetch the layout again after updating the Pi.
+- **Clock and Christmas countdown on the LED grid between songs**: set
+  `idle_screens = clock,countdown` in the grid's LED config and, during the postshow, the
+  grid shows the time and the days left to Christmas in big bold text, 10 seconds each,
+  while the relays twinkle as before. Set `idle_brightness` (say 60) so the text stands out
+  even when `max_brightness` is low.
+- **A grid show written as a storyboard**: describe which scene plays at which beat in a small
+  file (a donkey that trots and kicks, Santa's sleigh, bells, a waving flag, words in bold) and
+  `python -m lspcompose.storyboard build` draws it and hands it to the Matrix tab to preview and
+  send to the Pi. Start from `research/storyboards/example.toml`. See
+  [Storyboards](research/README.md#storyboards-a-matrix-show-from-a-text-file).
+- **Fix a sequence by hand**: the pattern lab's Edit tab lets you paint lights on and off along
+  the song, copy a good chorus to the next one, and save it as a new variant to compare and send
+  to the Pi. See [Editing a sequence by hand](research/README.md#editing-a-sequence-by-hand).
+- **Your own animations on the LED grid**: in the pattern lab's Matrix tab, give each part of a
+  song (verse, chorus, …) a GIF that steps on the beat, preview it and send it to the Pi. Turn it
+  on with `matrix_show = True` in the grid's LED config. See
+  [Animations per section](docs/howto/led-lights.md#animations-per-section-matrix-shows).
+- **LED grids wired any way round**: set the first pixel's corner, the direction and the
+  left-over pixels in the LED config, and check it with `tools/led_matrix_check.py`. See
+  [Matrix displays](docs/howto/led-lights.md#matrix-grid-displays).
+- **See your LEDs before they're up**: the pattern lab's Compare tab draws strips, grids and
+  Nanoleaf in time with the song and lets you try settings without touching the show. See
+  [LEDs](research/README.md#leds).
+- **Buttons and the audio relay work however the show starts**: the button
+  manager now runs as its own service (`bin/install_buttons_service.sh`), and
+  the web UI's audio toggle switches the real relay. Before, a show started
+  from the web UI or the schedule had no button manager, so the audio button
+  did nothing. See [Add buttons](docs/howto/buttons.md#run).
+- **Lightshow doctor on client Pis**: a client Pi's API answers under
+  `/api/client/` with plain-English health checks (is the show running, is it
+  getting signal from the main show, Wi-Fi, power supply, temperature, relays
+  and more), plus restart, stop, start, a relay test and reboot. The neighbor
+  hosting a client gets an operator account
+  (`python -m api.manage create-user <name> --role operator`). See
+  [the lightshow doctor](docs/troubleshooting.md#client-pi-the-lightshow-doctor).
+- **A web page for the client box**: open `http://<client>.local:8000` on a
+  phone and log in to see a green, amber or red banner, what needs a look,
+  which lights are on, and big buttons to restart the lights program, test
+  the lights or restart the box. Admins open the same page for any client from
+  **Clients** in the server's dashboard. See
+  [The client box page](docs/howto/client-box.md).
+- **Repeating colour groups along a strip**: `pattern_type = GROUP` repeats a
+  short group of coloured lights (say red, white, green) all the way along an
+  LED strip or Nanoleaf set, so every stretch of a whole-house strip shows the
+  full pattern. Each member follows its share of the frequencies (`FREQ`), or
+  one lit member bounces back and forth along the group on the beat (`CHASE`). See
+  [Repeating groups](docs/howto/led-lights.md#repeating-groups).
+- **LEDs stay lit for the postshow**: LED and Nanoleaf lights now follow the
+  pre/postshow pattern instead of going dark (`prepostshow_leds = mirror`, the
+  default), or Nanoleaf goes back to its own scene from the app
+  (`prepostshow_leds = restore`). `off` keeps the old dark behaviour.
 - **More about each song on the public page**: artist, album and year, the
   light pattern playing, and how often the song has been played, heard to the
   end and skipped. The playlist lists each song's artist and year. Turn the
@@ -60,9 +118,29 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
   `[api] turnstile_site_key` and `turnstile_secret_key` and logins through the
   Cloudflare tunnel get a Cloudflare Turnstile check. Logins on your home
   network don't. See "Turnstile on the admin login" in `deploy/README.md`.
+- **Operator accounts**: `python -m api.manage create-user <name> --role
+  operator` makes a limited login for helpers. For now operators can only log
+  in and change their own password; everything else stays admin-only. Existing
+  users are admins, so nothing changes for you or the button manager.
+- **Reach client Pis from the server**: admins can check a client Pi's status
+  and doctor, restart, stop or start its show, run a relay test or reboot it
+  through the server's API (`/api/clients`), without logging in to the client.
+  Give each client a key in the Ansible vault (`vault_lsp_client_keys`), or set
+  `LSP_CLIENT_KEYS=name=key,...` in the server's `api.env`. See "Client API" in
+  `deploy/README.md`.
 
 ### 🐛 Notable Fixes
 
+- Multi-Pi shows: a postshow script that turns lights on past `always_off_channels`
+  (e.g. `random_pattern_ci.py`) does so on sACN clients again, as it does on the
+  server. Update both the server and the clients.
+- Two songs no longer play at once when cron starts the show while one started
+  from the web UI is playing. Only one show can run on a Pi now; a second one
+  stops with "Another show is already running (PID …)". Cron's stop time also
+  stops a show started from the web UI.
+- Repeat mode is the same in the web UI and on the buttons: the dashboard
+  shows it whether you switched it on there or held the physical button, and
+  either one switches it off. Stopping the show ends repeat mode.
 - LED strips and matrices over sACN (e.g. an ESPixelStick) light up again: they
   no longer need BiblioPixel, which can't be installed on Neo. All matrix
   patterns draw exactly as before. SPI and SERIAL LED configs still need

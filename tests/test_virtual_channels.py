@@ -145,6 +145,7 @@ class TestConfiguration:
         assert (hw.gpio_len, hw.physical_gpio_len, hw.base_channel_count) == (11, 7, 11)
         assert hw.gpio_pins == [0, 1, 2, 3, 4, 5, 6, 1000, 1001, 1002, 1003]
         assert hw.active_low_mode == [False] * 11   # padded so create_lights can index it
+        assert leds[0].pop("settings").led_configuration == "STRIP"
         assert leds == [{"name": "led2.cfg", "channel_configuration": "EXTEND",
                          "physical_gpio_len": 7, "gpio_len": 11,
                          "channel_start": 7, "channel_end": 11}]
@@ -533,7 +534,32 @@ class TestLayoutEndpoint:
         assert r.status_code == 200
         assert r.json() == {"gpio_len": 7, "physical": [0, 7], "led_extend": None,
                             "virtual": None, "virtual_sources": [], "outputs": [],
-                            "channel_labels": {}, "warnings": []}
+                            "channel_labels": {}, "always_off": [], "always_on": [],
+                            "invert": [], "warnings": [], "fft": {"chunk_size": 4096, "min_frequency": 20.0,
+                                    "max_frequency": 15000.0, "custom_channel_mapping": None,
+                                    "custom_channel_frequencies": None,
+                                    "sd_low": 0.5, "sd_high": 0.75,
+                                    "attenuate_pct": 0.0, "decay_factor": 0.0}}
+
+    def test_always_on_channels_are_reported_zero_based(self, layout_client, config_dir):
+        write_overrides(config_dir, "[lightshow]\nalways_on_channels = 6,7  # trees\n")
+        assert layout_client.get("/api/layout").json()["always_on"] == [5, 6]
+
+    def test_invert_channels_are_reported_zero_based(self, layout_client, config_dir):
+        write_overrides(config_dir, "[lightshow]\ninvert_channels = 3\n")
+        assert layout_client.get("/api/layout").json()["invert"] == [2]
+
+    def test_fft_settings_reach_the_api(self, layout_client, config_dir):
+        write_overrides(config_dir, "[audio_processing]\n"
+                                    "custom_channel_mapping = 1,2,2,3,4,5,4\nchunk_size = 2048\n")
+        fft = layout_client.get("/api/layout").json()["fft"]
+        assert fft["custom_channel_mapping"] == [1, 2, 2, 3, 4, 5, 4]
+        assert fft["chunk_size"] == 2048
+
+    def test_always_off_channels_are_reported_zero_based(self, layout_client, config_dir):
+        write_overrides(config_dir, "[lightshow]\nalways_off_channels = 2, 9  # letters off\n")
+        body = layout_client.get("/api/layout").json()
+        assert body["always_off"] == [1]                     # 9 is past gpio_len: ignored
 
     def test_nanoleaf_on_virtual_channels(self, layout_client, config_dir):
         write_led(config_dir, "led2.cfg", led_configuration="MATRIX",

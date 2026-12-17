@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.core.auth import require_admin
+from api.core.auth import require_admin, require_operator
 from api.core.database import Database
 from api.models.schemas import LightshowState
 from api.routers import lightshow, test_mode
@@ -318,6 +318,7 @@ def api(mock_tm):
     app = FastAPI()
     app.include_router(test_mode.router)
     app.dependency_overrides[require_admin] = lambda: {"username": "tester", "id": 1}
+    app.dependency_overrides[require_operator] = lambda: {"username": "tester", "id": 1}
     set_test_mode_manager(mock_tm)
     yield TestClient(app)
     set_test_mode_manager(None)
@@ -451,6 +452,7 @@ class TestExclusivity:
         app.dependency_overrides[get_optional_scheduler] = lambda: None
         app.dependency_overrides[lightshow.get_optional_test_mode] = lambda: _active_tm()
         app.dependency_overrides[require_admin] = lambda: {"username": "tester", "id": 1}
+        app.dependency_overrides[require_operator] = lambda: {"username": "tester", "id": 1}
         res = TestClient(app).post("/api/lightshow/start", json={})
         assert res.status_code == 409
         show.start.assert_not_called()

@@ -37,6 +37,15 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _no_outside_shows(monkeypatch):
+    """LightshowManager looks for shows cron started (ps, /proc). Tests see none
+    unless they inject a runner; a show on the test machine must not leak in."""
+    from api.services import lightshow_manager as lm
+    monkeypatch.setattr(lm, "find_show_pids", lambda *a, **k: [])
+    monkeypatch.setattr(lm, "show_loop_pid", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_event_log(tmp_path):
     """Keep tests from writing to the repo's data/events.db.
 

@@ -104,6 +104,13 @@ class Token(BaseModel):
     """JWT token response."""
     access_token: str
     token_type: str = "bearer"
+    role: Optional[str] = None  # admin | operator
+
+
+class CurrentUser(BaseModel):
+    """The logged-in user (GET /api/auth/me)."""
+    username: str
+    role: str  # admin | operator
 
 
 # Client models
@@ -245,6 +252,8 @@ class LightshowStatus(BaseModel):
     playlist: Optional[str] = None
     elapsed_time: Optional[float] = None
     total_time: Optional[float] = None
+    # True for a show this API didn't start (cron, by hand): adopted, not owned
+    started_outside_api: bool = False
     schedule_enabled: bool
     next_scheduled_event: Optional[str] = None  # ISO 8601 datetime
     next_scheduled_action: Optional[str] = None  # "start" or "stop"
@@ -324,6 +333,10 @@ class SystemHealth(BaseModel):
     lightshow_state: LightshowState
     database_ok: bool
     clients_online: int
+    # This Pi's role: "client" | "server" | "standalone" (networking off)
+    role: str = "standalone"
+    # [network] networking mode (off, server, client, sacn_server, sacn_client, ...)
+    networking: str = "off"
 
 
 class SystemEvent(BaseModel):

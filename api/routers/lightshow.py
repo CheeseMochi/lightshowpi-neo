@@ -8,7 +8,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import Optional, List, Dict
 
-from api.core.auth import get_current_user, require_admin
+from api.core.auth import require_operator
 from api.core.database import Database
 from api.services.lightshow_manager import (
     get_lightshow_manager,
@@ -109,7 +109,7 @@ async def start_lightshow(
     manager: LightshowManager = Depends(get_manager),
     scheduler: Optional[SchedulerService] = Depends(get_optional_scheduler),
     test_mode=Depends(get_optional_test_mode),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Start the lightshow.
@@ -136,6 +136,14 @@ async def start_lightshow(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Test mode is active - exit test mode before starting the lightshow"
+        )
+
+    # A show cron (or someone) started is running: never start a second one
+    if manager.adopted_show(fresh=True):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A show started outside the web UI (cron or by hand) is already "
+                   "running - stop it first"
         )
 
     # Start the lightshow with optional mode and playlist
@@ -170,7 +178,7 @@ async def stop_lightshow(
     request: LightshowStop,
     manager: LightshowManager = Depends(get_manager),
     scheduler: Optional[SchedulerService] = Depends(get_optional_scheduler),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Stop the lightshow.
@@ -224,7 +232,7 @@ async def stop_lightshow(
 @router.post("/skip", status_code=status.HTTP_200_OK)
 async def skip_song(
     manager: LightshowManager = Depends(get_manager),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Skip to the next song.
@@ -267,7 +275,7 @@ async def get_status(
     manager: LightshowManager = Depends(get_manager),
     scheduler: Optional[SchedulerService] = Depends(get_optional_scheduler),
     database: Optional[Database] = Depends(get_optional_database),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Get current lightshow status.
@@ -317,6 +325,7 @@ async def get_status(
         "playlist": status_info.get("current_playlist"),
         "elapsed_time": status_info.get("elapsed_time"),
         "total_time": status_info.get("total_time"),
+        "started_outside_api": bool(status_info.get("started_outside_api")),
         "schedule_enabled": schedule_enabled,
         "next_scheduled_event": next_event["time"] if next_event else None,
         "next_scheduled_action": next_event["action"] if next_event else None,
@@ -327,7 +336,7 @@ async def get_status(
 @router.post("/restart", status_code=status.HTTP_200_OK)
 async def restart_lightshow(
     manager: LightshowManager = Depends(get_manager),
-    current_user: dict = Depends(require_admin)
+    current_user: dict = Depends(require_operator)
 ):
     """
     Restart the lightshow.

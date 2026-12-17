@@ -1,0 +1,24 @@
+---
+# node_exporter on every Pi (Debian's prometheus-node-exporter package).
+# node_exporter_textfile_dir is in group_vars/all so other roles can use it.
+
+node_exporter_port: 9100
+
+# Group that may write *.prom files into the textfile directory. Empty = the
+# primary group of lsp_user (the client status writer runs as lsp_user).
+node_exporter_textfile_group: ""
+
+# systemd units reported by the systemd collector. node_exporter anchors the
+# regexp (^(?:...)$). Kept narrow so a Pi 3 doesn't export every unit.
+node_exporter_systemd_unit_include: "(lightshowpi|cloudflared|ssh).*"
+
+# Extra flags appended to ARGS (--flag=value form, no spaces inside a flag).
+node_exporter_extra_args: []
+
+# Raspberry Pi throttle/undervoltage bits from `vcgencmd get_throttled`,
+# written to rpi_throttled.prom every node_exporter_throttled_interval. Hosts without
+# vcgencmd write nothing.
+node_exporter_throttled_enabled: true
+node_exporter_throttled_interval: 30s
+# Runs as the node_exporter user, with the video group for /dev/vchiq
+node_exporter_throttled_user: prometheus
