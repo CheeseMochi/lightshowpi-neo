@@ -314,7 +314,27 @@ def validate(config_dir: str, name: str, text: str) -> List[str]:
         for key in parser.options(section):
             if key not in keys:
                 warnings.append(f"Unknown key '{key}' in [{section}]")
+    warnings.extend(_deprecations(parser))
     return warnings
+
+
+DEPRECATION_HINT = ("deprecated, removed after the 2026 season: use an LED config with "
+                    "led_connection = NANOLEAF (docs/nanoleaf.md)")
+
+
+def _deprecations(parser) -> List[str]:
+    """Warnings for settings on their way out (see docs/nanoleaf.md)."""
+    found = []
+    for section in parser.sections():
+        if section.lower().startswith("output:"):
+            kind = (parser.get(section, "type", fallback="") or "").split("#", 1)[0]
+            if kind.strip().lower() == "nanoleaf":
+                found.append(f"[{section}] type = nanoleaf is {DEPRECATION_HINT}")
+    if parser.has_option("hardware", "virtual_channels"):
+        value = (parser.get("hardware", "virtual_channels") or "").split("#", 1)[0].strip()
+        if value not in ("", "0"):
+            found.append(f"[hardware] virtual_channels is {DEPRECATION_HINT}")
+    return found
 
 
 def backup_dir(config_dir: str) -> str:

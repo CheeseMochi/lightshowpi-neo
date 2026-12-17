@@ -252,7 +252,9 @@ class TestValidation:
     def test_output_sections_use_their_template(self, config_dir):
         warnings = cf.validate(config_dir, "overrides.cfg",
                                "[output:nl]\ntype = nanoleaf\nhost = 1.2.3.4\nbogus = 1\n")
-        assert warnings == ["Unknown key 'bogus' in [output:nl]"]
+        assert warnings[0] == "Unknown key 'bogus' in [output:nl]"
+        assert warnings[1].startswith("[output:nl] type = nanoleaf is deprecated")
+        assert len(warnings) == 2
         assert cf.validate(config_dir, "overrides.cfg", "[output:x]\nhost = a\n") == [
             "[output:x] has no 'type' (e.g. type = nanoleaf)"]
 
