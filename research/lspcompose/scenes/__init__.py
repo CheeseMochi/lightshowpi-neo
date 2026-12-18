@@ -17,7 +17,7 @@ The drawings live in themed modules, each registering its scenes with
 - ``donkey``: the Dominick donkey scenes
 - ``grump``: the Grinch show's grump, his eyes, dog and sled
 - ``groove``: a mirror ball, a stage of microphones under chasing spotlights, a face that
-  smiles, cries or pouts
+  smiles, cries or pouts, a dancing singer, a bass player, eyes glancing around
 - ``toys``: a tin horn, a toy drum, a curly-haired doll, a parade of toys
 - ``reindeer``: a reindeer standing, its face, a row of heads, a glowing nose, a flying
   sleigh team, fog with a light in it

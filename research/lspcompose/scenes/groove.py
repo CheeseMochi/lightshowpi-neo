@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 
-from .core import blank, color, COLORS, finish, no_sign, scene
+from .core import blank, blit, color, COLORS, finish, no_sign, scene, sprite
 
 
 GROOVE = ("pink", "gold", "purple", (0, 200, 255))
@@ -121,5 +121,224 @@ def smiley(width, height, mood="smile", ban=False, c="yellow"):
                     f[ty:ty + 2, ex] = (60, 140, 255)
         if ban and t == 1:
             no_sign(f)
+        frames.append(f)
+    return finish(frames)
+
+
+# ---------------------------------------------------------------------------
+# Performers: a singer with an afro dancing with a mic, a bass player. 14 wide, 17 tall,
+# facing out; the parts are drawn separately so arms and legs can take poses.
+# ---------------------------------------------------------------------------
+
+PERFORMER_W, PERFORMER_H = 14, 17
+
+HEAD = (                          # rows 0-6: afro, face with eyes, an open mouth, neck
+    "....AAAAAA....",
+    "...AAAAAAAAA..",
+    "...AASSSSSAA..",
+    "...AASkSkSAA..",
+    "....ASSSSSA...",
+    ".....SSRSS....",
+    "......SSS.....",
+)
+
+HEAD_BACK = (                     # turned away mid-spin: all afro
+    "....AAAAAA....",
+    "...AAAAAAAAA..",
+    "...AAAAAAAAA..",
+    "...AAAAAAAAA..",
+    "....AAAAAAA...",
+    ".....AAAAA....",
+    "......SSS.....",
+)
+
+TORSO = (                         # rows 7-10: vest, shirt, a gold belt
+    ".....VPPPV....",
+    ".....VPPPV....",
+    ".....VPPPV....",
+    ".....YYYYY....",
+)
+
+LEGS = {                          # rows 11-16: bell-bottoms
+    "stand": (".....LL.LL....",
+              ".....LL.LL....",
+              ".....LL.LL....",
+              "....LLL.LLL...",
+              "....LLL.LLL...",
+              "....KKK.KKK..."),
+    "split": ("....LL...LL...",
+              "...LL.....LL..",
+              "...LL.....LL..",
+              "..LLL.....LLL.",
+              "..LLL.....LLL.",
+              "..KKK.....KKK."),
+    "cross": (".....LLLL.....",
+              "......LL......",
+              ".....LLLL.....",
+              "....LLL.LL....",
+              "....LLL.LLL...",
+              "....KKK.KKK..."),
+    "kick": (".....LL.LL....",
+             ".....LL..LL...",
+             ".....LL...LLL.",
+             "....LLL....LLK",
+             "....LLL.......",
+             "....KKK......."),
+}
+
+# Arms: (x, y, part) pixels, P sleeve, S hand, M microphone
+ARMS = {
+    "sing": [(4, 8, "P"), (3, 9, "P"), (2, 10, "S"),                       # left arm down and out
+             (10, 7, "P"), (11, 6, "P"), (11, 5, "S"), (10, 5, "M"), (10, 4, "M")],  # mic to mouth
+    "point": [(4, 8, "P"), (4, 9, "P"), (3, 10, "S"), (2, 10, "M"), (2, 9, "M"),
+              (10, 7, "P"), (11, 6, "P"), (12, 5, "P"), (12, 4, "S"), (13, 3, "S")],  # pointing up
+    "spin": [(4, 7, "P"), (3, 7, "P"), (2, 7, "P"), (1, 7, "S"),
+             (10, 7, "P"), (11, 7, "P"), (12, 7, "P"), (13, 7, "S"), (13, 6, "M")],  # arms out
+    "kick": [(4, 7, "P"), (3, 6, "P"), (2, 5, "S"), (2, 4, "M"), (2, 3, "M"),   # mic held high
+             (10, 8, "P"), (11, 9, "P"), (11, 10, "S")],
+}
+
+ARMS["turn"] = ARMS["spin"]
+
+# pose: (legs, slide left/right, head turned away)
+SINGER_POSES = {"sing": ("stand", 0, False), "point": ("split", -3, False),
+                "spin": ("cross", 0, False), "turn": ("cross", 0, True),
+                "kick": ("kick", 3, False)}
+
+PERFORMER_PALETTE = {"A": (70, 40, 20), "S": (165, 100, 60), "k": (0, 0, 0), "R": (120, 20, 30),
+                     "V": (150, 40, 200), "P": (255, 70, 130), "Y": (255, 170, 0),
+                     "L": (230, 230, 230), "K": (255, 170, 0), "M": (170, 170, 185)}
+
+
+def _performer(arms, legs, palette, bob=0, back=False) -> np.ndarray:
+    art = [list(r) for r in (HEAD_BACK if back else HEAD) + TORSO + LEGS[legs]]
+    for x, y, part in arms:
+        if 0 <= y < len(art) and 0 <= x < PERFORMER_W:
+            art[y][x] = part
+    spr = sprite(["".join(r) for r in art], palette)
+    if bob:
+        spr = np.concatenate([np.zeros((bob, PERFORMER_W, 4), spr.dtype), spr[:-bob]])
+    return spr
+
+
+def _stage_floor(width, height, rgb, t):
+    f = blank(width, height)
+    cx = (width - 1) / 2
+    for y in range(height - 1):                       # a soft spotlight cone from above
+        half = 2 + 6 * y / height
+        a, b = int(round(cx - half)), int(round(cx + half))
+        f[y, max(0, a):min(width, b + 1)] = (rgb * (0.15 + 0.25 * y / height)).astype(np.int32)
+    f[height - 1] = COLORS["darkgrey"]
+    f[height - 1, max(0, int(cx) - 6):int(cx) + 8] = rgb.astype(np.int32) // 2
+    return f
+
+
+@scene(step="beat", beats_per_frame=1)
+def dancer(width, height, poses=("sing", "point", "sing", "spin", "turn", "kick"),
+           colors=GROOVE, palette=None):
+    """A singer with an afro and a mic, dancing: one pose a frame (sing, point, spin, turn
+    (facing away mid-spin), kick), sliding left and right
+    under a spotlight that changes colour with each pose. ``palette`` overrides the outfit
+    colours by letter (V vest, P shirt, L trousers, K shoes)."""
+    pal = dict(PERFORMER_PALETTE)
+    pal.update({k: color(v) for k, v in (palette or {}).items()})
+    frames = []
+    for t, pose in enumerate(poses or ["sing"]):
+        if pose not in SINGER_POSES:
+            raise ValueError(f"unknown pose {pose!r} (known: {', '.join(SINGER_POSES)})")
+        rgb = np.array(color(colors[t % len(colors)]), dtype=float)
+        f = _stage_floor(width, height, rgb, t)
+        legs, slide, back = SINGER_POSES[pose]
+        spr = _performer(ARMS[pose], legs, pal, back=back)
+        blit(f, spr, (width - PERFORMER_W) // 2 + slide, max(0, height - 1 - PERFORMER_H))
+        frames.append(f)
+    return finish(frames)
+
+
+BASS = (                          # 20x12: the body low on the left, the long neck up to the right
+    "..................TT",
+    ".................TT.",
+    "................N...",
+    "...............N....",
+    "..............N.....",
+    ".............N......",
+    "............N.......",
+    "...........N........",
+    "..BBBB....N.........",
+    ".BBWWBBBBN..........",
+    ".BBBBBBBB...........",
+    "..BBBBBB............",
+)
+
+BASS_PALETTE = {"B": (200, 30, 20), "W": (230, 230, 230), "N": (150, 100, 50), "T": (120, 70, 30)}
+
+BASSIST_PALETTE = dict(PERFORMER_PALETTE, V=(0, 150, 50), P=(255, 140, 0), L=(150, 40, 200),
+                       K=(230, 230, 230), R=(165, 100, 60))
+
+
+@scene(step="beat", beats_per_frame=0.5)
+def bassist(width, height, colors=("orange", "purple")):
+    """A bass player with an afro, the bass slung at the hip: the plucking hand bounces on the
+    strings, the other hand slides along the neck, and the player nods (four frames)."""
+    bass = sprite(BASS, BASS_PALETTE)
+    sleeve, hand = BASSIST_PALETTE["P"], BASSIST_PALETTE["S"]
+    frames = []
+    for t in range(4):
+        rgb = np.array(color(colors[(t // 2) % len(colors)]), dtype=float)
+        f = _stage_floor(width, height, rgb, t)
+        px = (width - PERFORMER_W) // 2 - 3
+        py = max(0, height - 1 - PERFORMER_H)
+        bob = t % 2
+        blit(f, _performer([], "stand", BASSIST_PALETTE, bob=bob), px, py)
+        bx, by = px - 1, py + 4
+        blit(f, bass, bx, by)
+
+        def put(x, y, rgb_):
+            if 0 <= x < width and 0 <= y < height:
+                f[y, x] = rgb_
+        for x, y in ((4, 8), (4, 9), (4, 10), (5, 11)):          # plucking arm, down to the strings
+            put(px + x, py + y + bob, sleeve)
+        put(bx + 6 + bob, by + 9, hand)
+        k = (2, 4, 3, 5)[t]                                    # fretting hand slides on the neck
+        nx, ny = bx + 18 - k, by + k
+        for x in range(px + 10, nx):                           # arm out from the shoulder
+            put(x, py + 7 + bob + (x - px - 10) * (ny - py - 7 - bob) // max(1, nx - px - 10), sleeve)
+        put(nx, ny, hand)
+        put(nx + 1, ny, hand)
+        if bob == 0:                                           # the strings buzzing
+            for j in range(3):
+                put(bx + 9 + j * 2, by + 7 - j * 2 - 1, COLORS["white"])
+        frames.append(f)
+    return finish(frames)
+
+
+@scene(step="beat", beats_per_frame=1)
+def watching_eyes(width, height, looks=("left", "right", "up", "ahead", "blink"),
+                  c=(60, 140, 255)):
+    """Two big eyes glancing around (``looks``: left, right, up, ahead, blink), one a frame:
+    watch out!"""
+    cy = (height - 1) / 2
+    ew = min(10, (width - 4) // 2)
+    eh = min(10, height - 4)
+    xs = (width // 2 - ew - 1, width // 2 + 1)
+    yy, xx = np.mgrid[0:height, 0:width]
+    frames = []
+    for look in looks or ["ahead"]:
+        f = blank(width, height)
+        for x0 in xs:
+            ecx = x0 + (ew - 1) / 2
+            white = ((xx - ecx) / (ew / 2)) ** 2 + ((yy - cy) / (eh / 2)) ** 2 <= 1
+            if look == "blink":
+                f[int(cy), x0:x0 + ew] = COLORS["white"]
+                continue
+            f[white] = COLORS["white"]
+            dx, dy = {"left": (-2, 0), "right": (2, 0), "up": (0, -2), "ahead": (0, 0)}[look]
+            pcx, pcy = ecx + dx, cy + dy + (1 if look != "up" else 0)
+            pupil = white & (np.hypot(xx - pcx, yy - pcy) <= 2.2)
+            f[pupil] = color(c)
+            f[white & (np.hypot(xx - pcx, yy - pcy) <= 1.0)] = (0, 0, 0)
+            brow = int(cy - eh / 2) - 1
+            if brow >= 0:
+                f[brow, x0 + 1:x0 + ew - 1] = (120, 70, 30)
         frames.append(f)
     return finish(frames)

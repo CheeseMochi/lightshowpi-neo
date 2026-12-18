@@ -386,3 +386,35 @@ def test_text_scale_falls_back_when_too_wide():
     plain = scenes.text(28, 18, text="WHY", pulse=1)[0]
     assert big.any(axis=2).sum() > 2 * scenes.text(28, 18, text="OK", pulse=1)[0].any(axis=2).sum()
     assert np.array_equal(wide, plain)
+
+
+def test_dancer_poses_slide_and_turn():
+    with pytest.raises(ValueError, match="unknown pose"):
+        scenes.dancer(28, 18, poses=["moonwalk"])
+    sing, point, turn, kick = scenes.dancer(28, 18, poses=["sing", "point", "turn", "kick"])
+    skin = scenes.PERFORMER_PALETTE["S"]
+
+    def cols(f):                                   # the trousers' columns: where the singer stands
+        return np.where((f == scenes.PERFORMER_PALETTE["L"]).all(axis=2).any(axis=0))[0]
+    assert cols(point).min() < cols(sing).min() and cols(kick).max() > cols(sing).max()
+    face = slice(2, 5)                             # the face turns away mid-spin
+    assert _count(turn[face], skin) < _count(sing[face], skin)
+
+
+def test_bassist_plucks_and_slides_along_the_neck():
+    frames = scenes.bassist(28, 18)
+    assert len(frames) == 4
+    red = scenes.BASS_PALETTE["B"]
+    assert all(_count(f, red) > 15 for f in frames)
+    hands = [tuple(np.argwhere((f == scenes.BASSIST_PALETTE["S"]).all(axis=2))[-1]) for f in frames]
+    assert len(set(hands)) > 1
+
+
+def test_watching_eyes_look_around_and_blink():
+    left, right, blink = scenes.watching_eyes(28, 18, looks=["left", "right", "blink"])
+    blue = (60, 140, 255)
+
+    def pupil_x(f):
+        return np.argwhere((f == blue).all(axis=2))[:, 1].mean()
+    assert pupil_x(left) < pupil_x(right)
+    assert _count(blink, blue) == 0 and _count(blink, "white") < _count(left, "white") // 4

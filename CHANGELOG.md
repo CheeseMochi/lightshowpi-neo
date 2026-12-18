@@ -35,8 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nose (or a small light blinking in the dark), Santa's sleigh and team flying in place or
   across the stars, and fog drifting past a light. Each takes a `nose` colour, and `glow`
   lights a halo. For soul and disco songs (`groove`): a turning mirror ball, a stage of
-  microphones under chasing spotlights, and a face that smiles, cries or pouts (optionally under
-  a "no" sign). Toys (`toys`): a tin horn blowing notes, a toy drum, a curly-haired doll and a
+  microphones under chasing spotlights, a face that smiles, cries or pouts (optionally under
+  a "no" sign), a singer with an afro and a mic who points, spins and kicks while sliding across
+  the stage, a bass player plucking with a hand sliding along the neck, and big eyes glancing
+  around. Toys (`toys`): a tin horn blowing notes, a toy drum, a curly-haired doll and a
   parade of an elephant, a sailboat and a kiddie car. Also Santa's list being ticked and checked
   again, night (a moon with Z's) or day (a sun), and `flip_words` (words taking turns, one a
   frame). `text` takes `scale = 2` for big numbers (normal size if the doubled word won't fit).
