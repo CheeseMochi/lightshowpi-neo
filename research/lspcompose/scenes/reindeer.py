@@ -14,6 +14,7 @@ from .core import (
     blank, blit, blit_outlined, color, COLORS, finish, hills, no_sign, on_ground, outline, scene, snow,
     sprite, STYLE
 )
+from .donkey import SLEIGH_PALETTE
 
 
 REINDEER_COLORS = {"B": (150, 90, 40), "D": (70, 40, 15), "A": (230, 200, 150),
@@ -272,38 +273,56 @@ def glow(width, height, nose="red", radius=5, rays=True):
 # The sleigh team across the night sky
 # ---------------------------------------------------------------------------
 
-FLYER = {                         # 12x8, facing right, legs stretched out or tucked in
-    "out": ("..........A.",
-            ".........AA.",
-            "........BBNN",
-            "T.......BB..",
-            ".BBBBBBBBB..",
-            ".BBBBBBBB...",
-            "B.B....B.B..",
-            "B.......B..."),
-    "in": ("..........A.",
-           ".........AA.",
-           "........BBNN",
-           "T.......BB..",
-           ".BBBBBBBBB..",
-           ".BBBBBBBB...",
-           "..BB..BB....",
-           "...B...B...."),
-}
-
-FLYER_W, FLYER_H = 12, 8
-
-SLEIGH_SIDE = (                   # 12x7 with a sack, its runner curling up at the front
-    "...SSSS.....",
-    "..SSSSSS....",
-    "RR.RRRRRRRR.",
-    "RRRRRRRRRRR.",
-    ".RRRRRRRRRR.",
-    "..Y......Y.Y",
-    "YYYYYYYYYYY.",
+FLYER_TOP = (                     # 13 wide: antlers, a 5x4 head, neck, a 4-row body, belly
+    ".........A.A.",
+    ".........AAA.",
+    "..........A..",
+    "........EBBB.",
+    "........BBkBB",
+    "........BBBNN",
+    ".......BBBBNN",
+    "......BBB....",
+    "TBBBBBBBB....",
+    ".BBBBBBBB....",
+    ".BBBBBBBB....",
+    "..WWWWWW.....",
 )
 
-SLEIGH_W = len(SLEIGH_SIDE[0])
+FLYER_LEGS = {                    # 3 rows: stretched out mid-leap, or tucked under
+    "out": (".BB.....BB...",
+            "BB.......BB..",
+            "D.........D.."),
+    "in": ("..BB..BB.....",
+           "...BB..BB....",
+           "....D...D...."),
+}
+
+FLYER = {legs: FLYER_TOP + rows for legs, rows in FLYER_LEGS.items()}
+
+FLYER_W, FLYER_H = len(FLYER_TOP[0]), len(FLYER["out"])
+
+# 13x15: Santa (the Dominick show's 6x7 head, hat, fur brim, eyes, beard) sitting at the back
+# of the sleigh with a present in front, the runner curling up at the front
+SANTA_SLEIGH = (
+    "..RRRRW......",
+    ".RRRRRR......",
+    ".WWWWWW......",
+    ".SeSSeS......",
+    ".WSSSSW......",
+    ".WWWWWW.GGYGG",
+    "..WWWW..YYYYY",
+    "RRRRRRR.GGYGG",
+    "RRRRRRRRRRRRR",
+    "YYYYYYYYYYYYY",
+    "RRRRRRRRRRRRR",
+    ".RRRRRRRRRRR.",
+    "..RRRRRRRRR..",
+    "..Y.......Y.Y",
+    "YYYYYYYYYYYY.",
+)
+
+SLEIGH_W = len(SANTA_SLEIGH[0])
+REIN_ROW = 9                      # the rein runs from the sleigh's gold trim to the chest
 
 
 def _stars(frame: np.ndarray, t: int, n: int, shift: int = 0, seed: int = 5) -> np.ndarray:
@@ -319,7 +338,7 @@ def _stars(frame: np.ndarray, t: int, n: int, shift: int = 0, seed: int = 5) -> 
 
 @scene(step="fps", fps=10)
 def flight(width, height, nose=DARK_NOSE, lead=None, cross=False, n=None):
-    """A sleigh pulled by reindeer flying over the stars. In place it bobs while the stars
+    """Santa's sleigh pulled by reindeer flying over the stars. In place it bobs while the stars
     stream past (loops every ``width`` frames); ``cross = True`` flies it once across the
     grid on a wave (pair with ``once = true``). ``lead`` is the front reindeer's nose
     (default the same as the others). ``n`` reindeer, default as many as fit in place
@@ -330,7 +349,7 @@ def flight(width, height, nose=DARK_NOSE, lead=None, cross=False, n=None):
         n = 2 if cross else max(1, (width - SLEIGH_W - 1) // pitch)
     team_w = SLEIGH_W + 1 + n * pitch - 1
     frames_n = width + team_w + 1 if cross else width   # crossing: off the left to off the right
-    sleigh = sprite(SLEIGH_SIDE, REINDEER_COLORS)
+    sleigh = sprite(SANTA_SLEIGH, SLEIGH_PALETTE)
     base_y = (height - FLYER_H) // 2
     frames = []
     for t in range(frames_n):
@@ -338,15 +357,15 @@ def flight(width, height, nose=DARK_NOSE, lead=None, cross=False, n=None):
         _stars(f, t, frames_n, shift=0 if cross else t)
         if cross:
             x0 = t - team_w
-            wave = int(round(2 * math.sin(2 * math.pi * t / max(frames_n / 2, 1))))
+            wave = int(round(math.sin(2 * math.pi * t / max(frames_n / 2, 1))))
         else:
             x0 = (width - team_w) // 2
             wave = int(round(math.sin(2 * math.pi * t / width * 2)))
         y = base_y + wave
-        blit_outlined(f, sleigh, x0, y + 1)
-        rein = np.zeros((1, n * pitch, 4), dtype=np.int32)
+        blit_outlined(f, sleigh, x0, y)
+        rein = np.zeros((1, 1 + (n - 1) * pitch + 3, 4), dtype=np.int32)   # ends in the lead's chest
         rein[..., :3], rein[..., 3] = COLORS["gold"], 1
-        blit(f, rein, x0 + SLEIGH_W - 1, y + 4)
+        blit(f, rein, x0 + SLEIGH_W, y + REIN_ROW)
         for i in range(n):
             legs = "out" if (t // 2 + i) % 2 == 0 else "in"
             pal = _palette(lead if i == n - 1 else nose)

@@ -32,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a calendar page with a big number, ice glints round a word, a hazard sign and a turning
   police light. Reindeer (`reindeer` module): one standing in the snow that nods or hangs its
   head, its face close up, a row of heads that bob, laugh or sit under a "no" sign, a glowing
-  nose (or a small light blinking in the dark), a sleigh team flying in place or across the
-  stars, and fog drifting past a light. Each takes a `nose` colour, and `glow` lights a halo.
+  nose (or a small light blinking in the dark), Santa's sleigh and team flying in place or
+  across the stars, and fog drifting past a light. Each takes a `nose` colour, and `glow` lights a halo.
   `text` takes
   `scale = 2` for big numbers. The drawings are now a package, `lspcompose/scenes/` (core,
   words, effects, holiday, donkey, grump, reindeer), each registering its scenes with `@scene(...)`; your
