@@ -15,6 +15,8 @@ The drawings live in themed modules, each registering its scenes with
 - ``holiday``: bells, presents, tree, hearts, town, nogift, padlock, calendar, mug
 - ``donkey``: the Dominick donkey scenes
 - ``grump``: the Grinch show's grump, his eyes, dog and sled
+- ``reindeer``: a reindeer standing, its face, a row of heads, a glowing nose, a flying
+  sleigh team, fog with a light in it
 - ``local/``: your own drawings, gitignored (characters you can't publish, one-offs).
   Every ``local/*.py`` is imported here, so its ``@scene`` drawings show up in
   ``SCENES`` like the others. See ``local/__init__.py``.
@@ -37,6 +39,7 @@ from .effects import *  # noqa: F401,F403
 from .holiday import *  # noqa: F401,F403
 from .donkey import *  # noqa: F401,F403
 from .grump import *  # noqa: F401,F403
+from .reindeer import *  # noqa: F401,F403
 
 LOCAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local")
 
