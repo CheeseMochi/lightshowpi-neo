@@ -33,10 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   police light. Reindeer (`reindeer` module): one standing in the snow that nods or hangs its
   head, its face close up, a row of heads that bob, laugh or sit under a "no" sign, a glowing
   nose (or a small light blinking in the dark), Santa's sleigh and team flying in place or
-  across the stars, and fog drifting past a light. Each takes a `nose` colour, and `glow` lights a halo.
-  `text` takes
-  `scale = 2` for big numbers. The drawings are now a package, `lspcompose/scenes/` (core,
-  words, effects, holiday, donkey, grump, reindeer), each registering its scenes with `@scene(...)`; your
+  across the stars, and fog drifting past a light. Each takes a `nose` colour, and `glow`
+  lights a halo. For soul and disco songs (`groove`): a turning mirror ball, a stage of
+  microphones under chasing spotlights, and a face that smiles, cries or pouts (optionally under
+  a "no" sign). Toys (`toys`): a tin horn blowing notes, a toy drum, a curly-haired doll and a
+  parade of an elephant, a sailboat and a kiddie car. Also Santa's list being ticked and checked
+  again, night (a moon with Z's) or day (a sun), and `flip_words` (words taking turns, one a
+  frame). `text` takes `scale = 2` for big numbers (normal size if the doubled word won't fit).
+  The drawings are now a package, `lspcompose/scenes/` (core, words, effects, holiday, donkey,
+  grump, reindeer, groove, toys), each registering its scenes with `@scene(...)`; your
   own drawings in the gitignored `lspcompose/scenes/local/` load automatically, for characters
   and one-offs that can't be published.
 - **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and

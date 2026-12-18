@@ -329,7 +329,7 @@ def _stars(frame: np.ndarray, t: int, n: int, shift: int = 0, seed: int = 5) -> 
     """Twinkling stars on what's still black, repeating every ``width`` columns of ``shift``."""
     h, w = frame.shape[:2]
     rng = np.random.default_rng(seed)
-    for i in range(max(6, w // 3)):
+    for i in range(max(8, w // 2)):
         x, y = (int(rng.integers(0, w)) - shift) % w, int(rng.integers(0, h - 3))
         if (i + t) % 3 == 0 and not frame[y, x].any():
             frame[y, x] = COLORS["white"] if i % 2 else COLORS["yellow"]
@@ -363,6 +363,9 @@ def flight(width, height, nose=DARK_NOSE, lead=None, cross=False, n=None):
             wave = int(round(math.sin(2 * math.pi * t / width * 2)))
         y = base_y + wave
         blit_outlined(f, sleigh, x0, y)
+        gx, gy = x0 + t % SLEIGH_W, y + REIN_ROW     # a glint running along the gold trim
+        if 0 <= gx < width and 0 <= gy < height:
+            f[gy, gx] = (255, 255, 230)
         rein = np.zeros((1, 1 + (n - 1) * pitch + 3, 4), dtype=np.int32)   # ends in the lead's chest
         rein[..., :3], rein[..., 3] = COLORS["gold"], 1
         blit(f, rein, x0 + SLEIGH_W, y + REIN_ROW)
