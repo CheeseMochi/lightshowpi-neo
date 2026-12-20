@@ -126,8 +126,8 @@ def smiley(width, height, mood="smile", ban=False, c="yellow"):
 
 
 # ---------------------------------------------------------------------------
-# Performers: a singer with an afro dancing with a mic, a bass player. 14 wide, 17 tall,
-# facing out; the parts are drawn separately so arms and legs can take poses.
+# The singer: an afro and a mic, dancing. 14 wide, 17 tall, facing out; the parts are drawn
+# separately so arms and legs can take poses.
 # ---------------------------------------------------------------------------
 
 PERFORMER_W, PERFORMER_H = 14, 17
@@ -255,59 +255,93 @@ def dancer(width, height, poses=("sing", "point", "sing", "spin", "turn", "kick"
     return finish(frames)
 
 
-BASS = (                          # 20x12: the body low on the left, the long neck up to the right
-    "..................TT",
-    ".................TT.",
-    "................N...",
-    "...............N....",
-    "..............N.....",
-    ".............N......",
-    "............N.......",
-    "...........N........",
-    "..BBBB....N.........",
-    ".BBWWBBBBN..........",
-    ".BBBBBBBB...........",
-    "..BBBBBB............",
+# The bass player, waist up (27x18): closer in than the singer, so the bass is big enough to
+# read. The neck is steel grey with dark frets and the hands stay where they are (only the
+# fingers move): a skin-coloured neck with a hand sliding along it looks rude at this size.
+BASSIST_W, BASSIST_H = 27, 18
+
+BASSIST_HEAD = (                  # 15x9
+    "....AAAAAAA....",
+    "..AAAAAAAAAAA..",
+    ".AAAAAAAAAAAAA.",
+    ".AAASSSSSSSAAA.",
+    "AAASSSSSSSSSAAA",
+    "AAASkkSSSkkSAAA",
+    ".AASSSSSSSSSAA.",
+    "..ASSSWWWSSSA..",
+    "....SSSSSSS....",
 )
 
-BASS_PALETTE = {"B": (200, 30, 20), "W": (230, 230, 230), "N": (150, 100, 50), "T": (120, 70, 30)}
+BASS_BODY = (                     # 11x7: two horns towards the neck, a pickup
+    ".BBBB...BB.",
+    "BBBBBBBBBB.",
+    "BBBBWBBBB..",
+    "BBBBWBBBBBB",
+    "BBBBWBBBBBB",
+    "BBBBBBBBBB.",
+    ".BBBBB.BBB.",
+)
 
-BASSIST_PALETTE = dict(PERFORMER_PALETTE, V=(0, 150, 50), P=(255, 140, 0), L=(150, 40, 200),
-                       K=(230, 230, 230), R=(165, 100, 60))
+BASS_HEADSTOCK = (                # 5x5: the body's colour, tuning pegs above and below
+    ".W.W.",
+    "BBBBB",
+    "BBBBB",
+    "BBBB.",
+    "W.W..",
+)
+
+BASSIST_PALETTE = {"A": (95, 52, 22), "S": (190, 115, 70), "k": (0, 0, 0), "W": (230, 230, 230),
+                   "B": (255, 90, 0), "V": (95, 25, 150), "P": (150, 60, 225),
+                   "N": (120, 140, 165), "F": (35, 40, 55)}
+
+
+def _bassist_frame(t) -> np.ndarray:
+    pal = BASSIST_PALETTE
+    spr = np.zeros((BASSIST_H, BASSIST_W, 4), dtype=np.int32)
+
+    def box(x, y, w, h, part):
+        spr[max(0, y):y + h, max(0, x):x + w] = (*pal[part], 1)
+
+    def place(art, x, y, gap=True):                  # gap: a black edge, to lift it off the shirt
+        pts = [(x + i, y + j, ch) for j, row in enumerate(art) for i, ch in enumerate(row)
+               if ch != "."]
+        for part in (("k", None) if gap else (None,)):
+            for px, py, ch in pts:
+                if part:
+                    box(px - 1, py - 1, 3, 3, part)
+                elif 0 <= px < BASSIST_W and 0 <= py < BASSIST_H:
+                    box(px, py, 1, 1, ch)
+
+    sway, nod = (0, 0, 1, 1)[t % 4], t % 2
+    box(5, 10, 15, 8, "V")                           # the shirt, shoulders rising on the beat
+    box(6 + sway, 9 + nod, 13, 2, "V")
+    place(BASSIST_HEAD, 5 + sway, nod, gap=False)
+    box(17, 14, 4, 3, "P")                           # the fretting arm, coming up from below
+    neck = [(x, 13 - (x - 10) // 4) for x in range(10, 23)]
+    for x, y in neck:
+        box(x, y - 1, 1, 4, "k")
+    place(BASS_BODY, 0, 11)
+    for x, y in neck:
+        box(x, y, 1, 2, "F" if x % 3 == 0 else "N")
+    place(BASS_HEADSTOCK, 22, 8, gap=False)
+    box(16, 14, 4, 1, "S")                           # fretting hand: fingers flat on the frets
+    for x in (16, 18) if nod else (17, 19):
+        box(x, 12, 1, 2, "S")
+    box(4, 9 + nod, 4, 2, "P")                       # plucking arm from the shoulder, over the body
+    box(2, 10 + nod, 4, 2, "P")
+    box(3, 12, 4, 2, "S")
+    box(4 if nod else 6, 14, 1, 1, "S")
+    return spr
 
 
 @scene(step="beat", beats_per_frame=0.5)
-def bassist(width, height, colors=("orange", "purple")):
-    """A bass player with an afro, the bass slung at the hip: the plucking hand bounces on the
-    strings, the other hand slides along the neck, and the player nods (four frames)."""
-    bass = sprite(BASS, BASS_PALETTE)
-    sleeve, hand = BASSIST_PALETTE["P"], BASSIST_PALETTE["S"]
+def bassist(width, height):
+    """A bass player with an afro, from the waist up, nodding and swaying while the fingers
+    pluck and fret a big orange bass (four frames)."""
     frames = []
     for t in range(4):
-        rgb = np.array(color(colors[(t // 2) % len(colors)]), dtype=float)
-        f = _stage_floor(width, height, rgb, t)
-        px = (width - PERFORMER_W) // 2 - 3
-        py = max(0, height - 1 - PERFORMER_H)
-        bob = t % 2
-        blit(f, _performer([], "stand", BASSIST_PALETTE, bob=bob), px, py)
-        bx, by = px - 1, py + 4
-        blit(f, bass, bx, by)
-
-        def put(x, y, rgb_):
-            if 0 <= x < width and 0 <= y < height:
-                f[y, x] = rgb_
-        for x, y in ((4, 8), (4, 9), (4, 10), (5, 11)):          # plucking arm, down to the strings
-            put(px + x, py + y + bob, sleeve)
-        put(bx + 6 + bob, by + 9, hand)
-        k = (2, 4, 3, 5)[t]                                    # fretting hand slides on the neck
-        nx, ny = bx + 18 - k, by + k
-        for x in range(px + 10, nx):                           # arm out from the shoulder
-            put(x, py + 7 + bob + (x - px - 10) * (ny - py - 7 - bob) // max(1, nx - px - 10), sleeve)
-        put(nx, ny, hand)
-        put(nx + 1, ny, hand)
-        if bob == 0:                                           # the strings buzzing
-            for j in range(3):
-                put(bx + 9 + j * 2, by + 7 - j * 2 - 1, COLORS["white"])
+        f = blank(width, height)
+        blit(f, _bassist_frame(t), (width - BASSIST_W) // 2, height - BASSIST_H)
         frames.append(f)
     return finish(frames)
 

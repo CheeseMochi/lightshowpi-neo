@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lights a halo. For soul and disco songs (`groove`): a turning mirror ball, a stage of
   microphones under chasing spotlights, a face that smiles, cries or pouts (optionally under
   a "no" sign), a singer with an afro and a mic who points, spins and kicks while sliding across
-  the stage, a bass player plucking with a hand sliding along the neck, and big eyes glancing
+  the stage, a bass player seen from the waist up, and big eyes glancing
   around. Toys (`toys`): a tin horn blowing notes, a toy drum, a curly-haired doll and a
   parade of an elephant, a sailboat and a kiddie car. Also Santa's list being ticked and checked
   again, night (a moon with Z's) or day (a sun), and `flip_words` (words taking turns, one a

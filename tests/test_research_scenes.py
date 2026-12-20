@@ -401,13 +401,15 @@ def test_dancer_poses_slide_and_turn():
     assert _count(turn[face], skin) < _count(sing[face], skin)
 
 
-def test_bassist_plucks_and_slides_along_the_neck():
+def test_bassist_fingers_move_but_the_hands_stay_put():
     frames = scenes.bassist(28, 18)
     assert len(frames) == 4
-    red = scenes.BASS_PALETTE["B"]
-    assert all(_count(f, red) > 15 for f in frames)
-    hands = [tuple(np.argwhere((f == scenes.BASSIST_PALETTE["S"]).all(axis=2))[-1]) for f in frames]
-    assert len(set(hands)) > 1
+    assert not np.array_equal(frames[0], frames[1])
+    body, skin = (scenes.BASSIST_PALETTE[k] for k in "BS")
+    assert all(_count(f, body) > 50 for f in frames)             # the bass is big
+    palms = [(f[14, 16:20] == skin).all() for f in frames]       # no sliding along the neck
+    assert all(palms)
+    assert _count(frames[0][:, 20:], skin) == 0 and _count(frames[1][:, 20:], skin) == 0
 
 
 def test_watching_eyes_look_around_and_blink():
