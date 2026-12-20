@@ -10,11 +10,15 @@ The drawings live in themed modules, each registering its scenes with
 ``@scene(...)`` (see ``core.scene``):
 
 - ``core``: colours, sprites, the bold font, the night/day looks, hills, road and snow
-- ``words``: text and scroll
+- ``words``: text, scroll and words taking turns
 - ``effects``: flag, pinwheel, notes, sparkle, warning, siren
-- ``holiday``: bells, presents, tree, hearts, town, nogift, padlock, calendar, mug
+- ``holiday``: bells, presents, tree, hearts, town, nogift, padlock, calendar, mug, checklist,
+  sleeping
 - ``donkey``: the Dominick donkey scenes
 - ``grump``: the Grinch show's grump, his eyes, dog and sled
+- ``groove``: a mirror ball, a stage of microphones under chasing spotlights, a face that
+  smiles, cries or pouts, a dancing singer, a bass player, eyes glancing around
+- ``toys``: a tin horn, a toy drum, a curly-haired doll, a parade of toys
 - ``reindeer``: a reindeer standing, its face, a row of heads, a glowing nose, a flying
   sleigh team, fog with a light in it
 - ``local/``: your own drawings, gitignored (characters you can't publish, one-offs).
@@ -40,6 +44,8 @@ from .holiday import *  # noqa: F401,F403
 from .donkey import *  # noqa: F401,F403
 from .grump import *  # noqa: F401,F403
 from .reindeer import *  # noqa: F401,F403
+from .groove import *  # noqa: F401,F403
+from .toys import *  # noqa: F401,F403
 
 LOCAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local")
 

@@ -310,3 +310,113 @@ def test_fog_loops_without_a_jump():
     assert len(frames) == 28 and np.array_equal(frames[0], again[0])
     diff = np.abs(frames[-1].astype(int) - frames[0].astype(int)).mean()
     assert diff < 12                     # the last frame leads smoothly back to the first
+
+
+# ---------------------------------------------------------------------------
+# Groove, toys, the list and the night
+# ---------------------------------------------------------------------------
+
+def test_disco_ball_loops_and_throws_coloured_spots():
+    frames = scenes.disco_ball(28, 18)
+    assert len(frames) == 8
+    pink = scenes.color("pink")
+    assert all(_count(f, pink) >= 4 for f in frames)           # a 2x2 spot at least
+    again = scenes.disco_ball(28, 18, n=8)
+    assert np.array_equal(frames[0], again[0])
+
+
+def test_stage_lights_chase_across_the_mics():
+    frames = scenes.stage(28, 18, mics=4)
+    lit = [int((f[:-3].sum(axis=2) > 0).sum()) for f in frames]
+    assert lit[0] > lit[1] and lit[0] > lit[2] and lit[3] == lit[0]
+
+
+def test_smiley_moods_and_ban():
+    with pytest.raises(ValueError, match="unknown mood"):
+        scenes.smiley(28, 18, mood="grumpy")
+    cry = scenes.smiley(28, 18, mood="cry")
+    tears = [int(((f == (60, 140, 255)).all(axis=2)).sum()) for f in cry]
+    assert all(t > 0 for t in tears)
+    banned = scenes.smiley(28, 18, mood="pout", ban=True)
+    assert _count(banned[1], "red") > _count(banned[0], "red") + 20
+
+
+def test_flip_words_one_word_a_frame():
+    frames = scenes.flip_words(28, 18, words=["ONE", "MORE", "TIME"], colors=["gold"])
+    assert len(frames) == 3
+    gold = [_count(f, "gold") for f in frames]
+    assert len(set(gold)) == 3 and all(gold)
+
+
+def test_checklist_ticks_then_checks_again():
+    frames = scenes.checklist(28, 18, lines=4)
+    green = [_count(f, "green") for f in frames]
+    gold = [_count(f, "gold") for f in frames]
+    assert green[0] < green[3] and gold[3] == 0
+    assert gold[4] > 0 and gold[7] > gold[4] and green[7] == 0
+
+
+def test_sleeping_moon_or_sun():
+    night = scenes.sleeping(28, 18)[0]
+    day = scenes.sleeping(28, 18, awake=True)[0]
+    assert _count(night, "gold") > 10 and _count(night, "yellow") == 0
+    assert _count(day, "yellow") > 50
+
+
+def test_toys_draw_and_the_parade_crosses():
+    assert _count(scenes.toy_horn(28, 18)[0], (255, 170, 0)) > 20
+    drum = scenes.toy_drum(28, 18)
+    assert not np.array_equal(drum[0], drum[1])                 # the sticks take turns
+    parade = scenes.toy_parade(28, 18)
+    blue = scenes.TOY_PALETTE["B"]
+    assert _count(parade[0], blue) == 0 and _count(parade[-1], blue) == 0
+    assert max(_count(f, blue) for f in parade) > 10
+
+
+@pytest.mark.parametrize("size", [(27, 18), (28, 18), (40, 24)])
+def test_flight_never_repeats_a_frame(size):
+    # a GIF drops a frame that repeats the one before, which shortens the loop
+    frames = scenes.flight(*size, lead="red")
+    assert all(not np.array_equal(a, b) for a, b in zip(frames, frames[1:] + frames[:1]))
+
+
+def test_text_scale_falls_back_when_too_wide():
+    big = scenes.text(28, 18, text="OK", scale=2, pulse=1)[0]
+    wide = scenes.text(28, 18, text="WHY", scale=2, pulse=1)[0]
+    plain = scenes.text(28, 18, text="WHY", pulse=1)[0]
+    assert big.any(axis=2).sum() > 2 * scenes.text(28, 18, text="OK", pulse=1)[0].any(axis=2).sum()
+    assert np.array_equal(wide, plain)
+
+
+def test_dancer_poses_slide_and_turn():
+    with pytest.raises(ValueError, match="unknown pose"):
+        scenes.dancer(28, 18, poses=["moonwalk"])
+    sing, point, turn, kick = scenes.dancer(28, 18, poses=["sing", "point", "turn", "kick"])
+    skin = scenes.PERFORMER_PALETTE["S"]
+
+    def cols(f):                                   # the trousers' columns: where the singer stands
+        return np.where((f == scenes.PERFORMER_PALETTE["L"]).all(axis=2).any(axis=0))[0]
+    assert cols(point).min() < cols(sing).min() and cols(kick).max() > cols(sing).max()
+    face = slice(2, 5)                             # the face turns away mid-spin
+    assert _count(turn[face], skin) < _count(sing[face], skin)
+
+
+def test_bassist_fingers_move_but_the_hands_stay_put():
+    frames = scenes.bassist(28, 18)
+    assert len(frames) == 4
+    assert not np.array_equal(frames[0], frames[1])
+    body, skin = (scenes.BASSIST_PALETTE[k] for k in "BS")
+    assert all(_count(f, body) > 50 for f in frames)             # the bass is big
+    palms = [(f[14, 16:20] == skin).all() for f in frames]       # no sliding along the neck
+    assert all(palms)
+    assert _count(frames[0][:, 20:], skin) == 0 and _count(frames[1][:, 20:], skin) == 0
+
+
+def test_watching_eyes_look_around_and_blink():
+    left, right, blink = scenes.watching_eyes(28, 18, looks=["left", "right", "blink"])
+    blue = (60, 140, 255)
+
+    def pupil_x(f):
+        return np.argwhere((f == blue).all(axis=2))[:, 1].mean()
+    assert pupil_x(left) < pupil_x(right)
+    assert _count(blink, blue) == 0 and _count(blink, "white") < _count(left, "white") // 4

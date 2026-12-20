@@ -1,6 +1,7 @@
 """
 Christmas things: bells, presents, a tree (twinkling or going dark), hearts, a snowy town,
-a present or door you can't have, a calendar page, a mug of coffee.
+a present or door you can't have, a calendar page, a mug of coffee, Santa's list being
+checked, and night (a moon and Z's) or day (a sun).
 """
 
 import math
@@ -8,7 +9,7 @@ import math
 import numpy as np
 
 from .core import (
-    blank, blit, color, COLORS, finish, no_sign, scaled, scene, shear, snow, sprite,
+    blank, blit, color, COLORS, finish, no_sign, scaled, scene, shear, snow, solid, sprite,
     text_sprite
 )
 
@@ -358,5 +359,75 @@ def calendar(width, height, number="25", colors=("red", "darkgrey")):
         if spr.shape[1] > width - 2 or spr.shape[0] > height - 4:
             spr = text_sprite(number, [colors[t % len(colors)]])
         blit(f, spr, (width - spr.shape[1]) // 2, 3 + (height - 3 - spr.shape[0]) // 2)
+        frames.append(f)
+    return finish(frames)
+
+
+CHECK = (                         # 4x3
+    "...C",
+    "C.C.",
+    ".C..",
+)
+
+
+@scene(step="beat", beats_per_frame=1)
+def checklist(width, height, lines=4):
+    """Santa's list: a page of lines, ticked green one a frame, then checked again in gold
+    (``2 * lines`` frames)."""
+    lines = max(1, int(lines))
+    pw = min(18, width - 4)
+    px = (width - pw) // 2
+    gap = max(3, (height - 3) // lines)
+    top = max(1, (height - gap * lines) // 2 + 1)
+    paper, ink = (200, 190, 150), (70, 60, 50)
+    frames = []
+    for t in range(2 * lines):
+        f = blank(width, height)
+        f[top - 1:top + gap * lines, px:px + pw] = paper
+        for i in range(lines):
+            y = top + i * gap
+            f[y:y + 2, px + 1:px + 3] = ink                     # the box
+            f[y + 1, px + 7:px + pw - 2] = ink                  # the line of writing
+            done = t >= i if t < lines else True
+            again = t >= lines and t - lines >= i
+            if done:
+                mark = solid(CHECK, "gold" if again else "green")
+                blit(f, mark, px + 2, y - 1)
+        frames.append(f)
+    return finish(frames)
+
+
+ZED = (
+    "ZZZZ",
+    "..Z.",
+    ".Z..",
+    "ZZZZ",
+)
+
+
+@scene(step="beat", beats_per_frame=1)
+def sleeping(width, height, awake=False, n=4):
+    """Night: a crescent moon with Z's drifting up from it (``n`` frames, loops). With
+    ``awake`` it's day: a sun with its rays turning."""
+    cx, cy = width / 3, height / 2
+    yy, xx = np.mgrid[0:height, 0:width]
+    frames = []
+    for t in range(n):
+        f = blank(width, height)
+        if awake:
+            sx, sy = (width - 1) / 2, (height - 1) / 2
+            d = np.hypot(xx - sx, yy - sy)
+            ang = np.arctan2(yy - sy, xx - sx)
+            rays = (np.cos(8 * ang + 2 * math.pi * t / n) > 0.4) & (d > 6) & (d < min(width, height) / 2 + 3)
+            f[rays] = COLORS["orange"]
+            f[d <= 5.3] = COLORS["yellow"]
+        else:
+            moon = (np.hypot(xx - cx, yy - cy) <= 5) & (np.hypot(xx - cx - 2.5, yy - cy + 1.5) > 4.2)
+            f[moon] = COLORS["gold"]
+            for k in range(3):
+                age = (t + k * n / 3) % n / n                     # 0..1 along the drift
+                x = int(round(cx + 4 + age * (width - cx - 8)))
+                y = int(round(cy - 2 - age * (height / 2 - 1)))
+                blit(f, solid(ZED, (120, 170, 255) if k % 2 else "white"), x, y)
         frames.append(f)
     return finish(frames)
