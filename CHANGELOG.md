@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parade of an elephant, a sailboat and a kiddie car. Also Santa's list being ticked and checked
   again, night (a moon with Z's) or day (a sun), and `flip_words` (words taking turns, one a
   frame). `text` takes `scale = 2` for big numbers (normal size if the doubled word won't fit).
+  Pictures held or blacked out for several frames now keep their length: the GIFs used to fold
+  repeated frames into one, which ran the rest of the scene ahead of the music.
   The drawings are now a package, `lspcompose/scenes/` (core, words, effects, holiday, donkey,
   grump, reindeer, groove, toys), each registering its scenes with `@scene(...)`; your
   own drawings in the gitignored `lspcompose/scenes/local/` load automatically, for characters
