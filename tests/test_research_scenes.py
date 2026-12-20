@@ -420,3 +420,122 @@ def test_watching_eyes_look_around_and_blink():
         return np.argwhere((f == blue).all(axis=2))[:, 1].mean()
     assert pupil_x(left) < pupil_x(right)
     assert _count(blink, blue) == 0 and _count(blink, "white") < _count(left, "white") // 4
+
+
+def _lit(f):
+    return int(f.any(axis=2).sum())
+
+
+def test_train_enters_charges_and_leaves_whole():
+    swoosh, tail_lamp = scenes.TRAIN_PALETTE["S"], scenes.TRAIN_PALETTE["R"]
+    frames = scenes.train(28, 18, n=40, enter=True, leave=True)
+    assert len(frames) == 40
+    assert _count(frames[0], swoosh) < 5 < 20 < _count(frames[10], swoosh)
+    assert any(_count(f, tail_lamp) for f in frames[-8:])       # its tail goes past last
+    assert _count(frames[-1], swoosh) == 0
+    assert _count(scenes.train(28, 18, plow=True)[0], (170, 195, 235)) > 5      # the drift
+
+
+def test_train_front_jumps_closer_and_cuts_to_black_in_rhythm():
+    lamp = np.array([_lit(f) for f in scenes.train_front(28, 18, sizes=[2, 4, 7], hold=2)])
+    assert len(lamp) == 6 and lamp[0] < lamp[2] < lamp[4]
+    for fn in (scenes.train_front, scenes.train_windows, scenes.train_sparks):
+        frames = fn(28, 18, n=8, rhythm="--xx")
+        assert [bool(f.any()) for f in frames] == [False, False, True, True] * 2
+    faded = scenes.train_front(28, 18, sizes=[5], hold=4, dim=0.8)
+    assert faded[3].mean() < faded[0].mean() * 0.6
+
+
+def test_train_holds_still_and_the_snow_keeps_clear_of_it():
+    frames = scenes.train(28, 18, n=16, storm=1.6)
+    swoosh = scenes.TRAIN_PALETTE["S"]
+    marks = [(f == swoosh).all(axis=2) for f in frames]
+    # only the glint passes over the swoosh; it never moves
+    assert all((m & ~marks[-1]).sum() == 0 or (marks[-1] & ~m).sum() <= 4 for m in marks)
+    edges = {int(np.where(m.any(axis=0))[0].max()) for m in marks}
+    assert len(edges) == 1
+    for snow in (scenes.SNOW_NEAR, scenes.SNOW_FAR):
+        for f, m in zip(frames, marks):
+            assert not ((f == snow).all(axis=2) & (m | np.roll(m, 1, 0) | np.roll(m, -1, 0))).any()
+    windscreen = {((f == scenes.TRAIN_PALETTE["C"]).all(axis=2)).tobytes()
+                  for f in scenes.train_front(28, 18, n=8)}
+    assert len(windscreen) == 1                                 # head-on it's steady too
+
+
+def test_train_sparks_shower_either_side_and_cool():
+    frames = scenes.train_sparks(28, 18, n=8, rhythm="xxxxxx--")
+
+    def warm(f, cols):                                          # sparks: much more red than blue
+        part = f[:, cols].astype(int)
+        return int(((part[..., 0] > 60) & (part[..., 0] > part[..., 2] * 2)).sum())
+    for cols in (slice(0, 8), slice(20, 28)):
+        assert warm(frames[1], cols) > 8
+    assert not frames[6].any() and not frames[7].any()
+
+
+def test_train_windows_wrap_and_check_their_riders():
+    hat = scenes.train_windows(28, 18, riders=["wizard"])[0]
+    assert (hat == (95, 20, 225)).all(axis=2).any()
+    with pytest.raises(ValueError, match="unknown rider"):
+        scenes.train_windows(28, 18, riders=["yeti"])
+
+
+def test_viaduct_train_crosses_once():
+    swoosh = scenes.TRAIN_PALETTE["S"]
+    lit = [_count(f, swoosh) for f in scenes.viaduct(28, 18, cross=True)]
+    assert lit[0] == lit[-1] == 0 and max(lit) > 15
+
+
+def test_climb_lights_one_crystal_a_note_after_its_rest():
+    frames = scenes.climb(28, 18, notes=5, rest=1, tail=2)
+    assert len(frames) == 2 + 5 * 2 + 2
+    assert not frames[0].any() and not frames[1].any() and not frames[-1].any()
+    lit = [_lit(f) for f in frames[2:12:2]]
+    assert lit == sorted(lit) and len(set(lit)) == 5
+    right = scenes.climb(28, 18, notes=5, rest=0, mirror=True)[0]
+    assert np.where(right.any(axis=(0, 2)))[0].min() > 14       # starts at the right-hand end
+    both = scenes.climb(28, 18, notes=4, rest=0, both=True)[0]
+    assert both[:, 0].any() and both[:, -1].any()
+    with pytest.raises(ValueError, match="climb shape"):
+        scenes.climb(28, 18, shape="sideways")
+
+
+@pytest.mark.parametrize("kind", ["bolt", "flake", "ring"])
+def test_strike_is_brightest_on_the_hit_then_black(kind):
+    frames = scenes.strike(28, 18, kind=kind, n=6)
+    levels = [f.mean() for f in frames]
+    assert levels[0] == max(levels) and levels[4] == levels[5] == 0
+    double = [f.mean() for f in scenes.strike(28, 18, kind=kind, n=8, double=True)]
+    assert double[0] > double[2] > double[3] and double[-1] == 0      # then a lighter echo
+    with pytest.raises(ValueError, match="strike kind"):
+        scenes.strike(28, 18, kind="thud")
+
+
+def test_avalanche_buries_the_grid():
+    frames = scenes.avalanche(28, 18)
+    snow = (200, 212, 238)
+    assert _count(frames[0], snow) < _count(frames[5], snow) < _count(frames[-1], snow)
+    assert _lit(frames[-1]) > 0.9 * 28 * 18
+
+
+def test_charge_swells_until_it_fills_the_grid_then_goes_dark():
+    frames = scenes.charge(28, 18, n=24, dark=2)
+    bloom = scenes.big_flake(28, 18, n=24, grow=True)
+    assert bloom[0].mean() > bloom[6].mean()                    # it lands with a flash
+    assert frames[21].mean() > 3 * frames[0].mean()
+    assert _lit(frames[21]) == 28 * 18
+    assert not frames[22].any() and not frames[23].any()
+
+
+def test_whirlwind_flashes_only_on_its_hits():
+    sky = (45, 25, 130)
+    frames = scenes.whirlwind(28, 18, n=8, hits=[3])
+    assert [_count(f, sky) > 50 for f in frames] == [i == 3 for i in range(8)]
+
+
+def test_wizard_and_globe_check_their_options():
+    assert all(len(scenes.wizard(28, 18, spell=s)) == 32 for s in ("bolt", "snow", "aurora"))
+    with pytest.raises(ValueError, match="spell"):
+        scenes.wizard(28, 18, spell="tea")
+    with pytest.raises(ValueError, match="unknown pose"):
+        scenes.snowglobe(28, 18, poses=["flip"])

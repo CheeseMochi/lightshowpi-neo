@@ -164,7 +164,8 @@ A storyboard writes a song's matrix show as a small TOML file instead of clickin
 which scene plays at which beat, in blocks you can repeat (a chorus, a verse). The scenes are
 drawn by code (the `lspcompose/scenes/` package: a donkey that trots, kicks and dances, Santa's
 sleigh, bells, a waving flag, a pinwheel, presents, notes, a green grump and his dog, a tree, a
-police light, still or scrolling words in the bold grid font), so they're sharp at grid size.
+police light, a bullet train in a blizzard, lightning hits, a wizard, still or scrolling words
+in the bold grid font), so they're sharp at grid size.
 Drawings you can't publish (film characters, one-offs) go in `lspcompose/scenes/local/`, which
 is gitignored and loaded automatically; see its `__init__.py`. Building it writes the GIFs to
 `research/animations/<song>/` and the Matrix tab's file `research/shows/<song>.json`.
