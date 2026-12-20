@@ -245,10 +245,24 @@ def scene_cue(spec: dict) -> Tuple[dict, bool, dict]:
     return cue, once, merged
 
 
+def keep_repeats(frames: Sequence[np.ndarray]) -> List[np.ndarray]:
+    """``frames`` with every one that repeats the frame before changed by one step of blue in
+    the top-left corner (too little to see). Pillow folds repeated GIF frames into one, which
+    would shorten a held picture or a blackout and run the rest ahead of the music."""
+    out: List[np.ndarray] = []
+    for f in frames:
+        f = np.asarray(f, dtype=np.uint8)
+        if out and np.array_equal(f, out[-1]):
+            f = f.copy()
+            f[0, 0, 2] = f[0, 0, 2] + 1 if f[0, 0, 2] < 255 else 254
+        out.append(f)
+    return out
+
+
 def save_gif(frames: Sequence[np.ndarray], path: str, ms: int = 100) -> None:
     from PIL import Image
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    images = [Image.fromarray(np.asarray(f, dtype=np.uint8), "RGB") for f in frames]
+    images = [Image.fromarray(f, "RGB") for f in keep_repeats(frames)]
     tmp = path + ".tmp.gif"
     images[0].save(tmp, save_all=True, append_images=images[1:], duration=ms, loop=0,
                    optimize=False, disposal=1)

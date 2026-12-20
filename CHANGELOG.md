@@ -49,8 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parade of an elephant, a sailboat and a kiddie car. Also Santa's list being ticked and checked
   again, night (a moon with Z's) or day (a sun), and `flip_words` (words taking turns, one a
   frame). `text` takes `scale = 2` for big numbers (normal size if the doubled word won't fit).
+  For loud, dynamic instrumentals, a bullet train in a blizzard (`train`: from the side, head-on,
+  its windows whipping past, braking in a shower of sparks, and crossing a viaduct under the
+  northern lights) and winter magic (`winter`: ice
+  crystals climbing a scale run, lightning, snowflake or shock-wave hits that cut to black, an
+  avalanche, falling icicles, flakes landing one a note, a huge turning snowflake, a whirlwind,
+  a snow globe with a skater, a wizard casting, and a light that swells under a held note).
+  Pictures held or blacked out for several frames now keep their length: the GIFs used to fold
+  repeated frames into one, which ran the rest of the scene ahead of the music.
   The drawings are now a package, `lspcompose/scenes/` (core, words, effects, holiday, donkey,
-  grump, reindeer, groove, toys), each registering its scenes with `@scene(...)`; your
+  grump, reindeer, groove, toys, train, winter), each registering its scenes with `@scene(...)`; your
   own drawings in the gitignored `lspcompose/scenes/local/` load automatically, for characters
   and one-offs that can't be published.
 - **Pattern lab: drive the real LED grid (research).** A Real grid panel on the Compare and

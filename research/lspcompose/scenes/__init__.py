@@ -21,6 +21,10 @@ The drawings live in themed modules, each registering its scenes with
 - ``toys``: a tin horn, a toy drum, a curly-haired doll, a parade of toys
 - ``reindeer``: a reindeer standing, its face, a row of heads, a glowing nose, a flying
   sleigh team, fog with a light in it
+- ``train``: a bullet train in a blizzard from the side, head-on, its windows whipping past,
+  braking in a shower of sparks, and crossing a viaduct under the northern lights
+- ``winter``: ice crystals climbing a scale, lightning and ice bursts for hits, an avalanche,
+  falling icicles, big flakes, a whirlwind, a snow globe with a skater, a wizard
 - ``local/``: your own drawings, gitignored (characters you can't publish, one-offs).
   Every ``local/*.py`` is imported here, so its ``@scene`` drawings show up in
   ``SCENES`` like the others. See ``local/__init__.py``.
@@ -46,6 +50,8 @@ from .grump import *  # noqa: F401,F403
 from .reindeer import *  # noqa: F401,F403
 from .groove import *  # noqa: F401,F403
 from .toys import *  # noqa: F401,F403
+from .train import *  # noqa: F401,F403
+from .winter import *  # noqa: F401,F403
 
 LOCAL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local")
 

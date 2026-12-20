@@ -130,6 +130,20 @@ def test_build_writes_gifs_and_a_show_the_pi_accepts(tmp_path):
     assert np.array_equal(show.frame_at(2.5), first)           # the section starts on frame 0
 
 
+def test_gif_keeps_held_and_black_frames(tmp_path):
+    # Pillow folds repeated frames into one, which would run a blackout ahead of the music
+    black = np.zeros((18, 28, 3), np.uint8)
+    lit = black.copy()
+    lit[4:9, 4:9] = 200
+    white = np.full((18, 28, 3), 255, np.uint8)
+    frames = [lit, black, black, black, lit, lit, black, white, white, white]
+    path = str(tmp_path / "held.gif")
+    storyboard.save_gif(frames, path)
+    kept = [np.asarray(f).astype(int) for f in matrixshow.load_frames(path)]
+    assert len(kept) == len(frames)
+    assert all(np.abs(k - f.astype(int)).max() <= 1 for k, f in zip(kept, frames))
+
+
 def test_build_marks_off_sections_as_no_animation(tmp_path):
     b = board(cue=[{"at": 3, "scene": "walk"}])
     result = storyboard.build(b, BEATS, DURATION, 28, 18, str(tmp_path), None)
