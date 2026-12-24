@@ -1053,13 +1053,14 @@ class Lightshow(object):
         self.network.set_playing()
         hc.initialize()
 
-        # Handle the pre/post show
+        # Handle the pre/post show ("up next" on LED grids: none with --file)
+        playlist = '' if args.file else args.playlist
         play_now = int(cm.get_state('play_now', "0"))
 
         self.network.unset_playing()
 
         if not play_now:
-            result = PrePostShow('preshow', hc).execute()
+            result = PrePostShow('preshow', hc, playlist=playlist).execute()
 
             if result == PrePostShow.play_now_interrupt:
                 play_now = int(cm.get_state('play_now', "0"))
@@ -1185,7 +1186,7 @@ class Lightshow(object):
         cm.update_states({'now_playing': "0", 'song_started_at': ''})
 
         if not play_now:
-            PrePostShow('postshow', hc).execute()
+            PrePostShow('postshow', hc, playlist=playlist).execute()
 
         # We're done, turn it all off and clean up things ;)
         hc.clean_up()

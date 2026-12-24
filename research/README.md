@@ -130,7 +130,7 @@ network, type the controller's IP.
 - **Wiring check:** a colour in each corner, an upright F, each row from the top, then the
   pattern, then off (as `tools/led_matrix_check.py`).
 - **Idle screens:** the clock and countdown the pre/postshow shows between songs (the config's
-  `idle_screens`, or both when blank).
+  `idle_screens`, or both when blank). `next` shows a sample song name.
 - **Off** turns the grid off. Closing the lab does too.
 
 Only one sender should drive the grid: if the Pi's show also does, stop it first. The lab skips

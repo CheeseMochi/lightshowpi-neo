@@ -91,6 +91,11 @@ class ThreadedOutput(Output):
     def write_idle(self, now):
         self._post((_IDLE, now))
 
+    def set_next_song(self, title):
+        # Not a command (newest wins would drop it): it only sets a name that
+        # the next idle frame reads
+        self.inner.set_next_song(title)
+
     def all_on(self):
         self._post((_ON, None))
 

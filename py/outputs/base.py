@@ -40,6 +40,10 @@ class Output(object):
         """Draw the idle screen for wall-clock time ``now`` (pre/postshow,
         outputs with ``wants_idle`` only). Default: nothing."""
 
+    def set_next_song(self, title):
+        """Name the song the idle screens announce, None when unknown (outputs
+        with ``wants_idle`` only). Default: nothing."""
+
     def all_on(self):
         """Turn the whole output on (used by --state on and test patterns)."""
 
