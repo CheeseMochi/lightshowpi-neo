@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does too.
 - **`tools/led_matrix_check.py idle`** draws the idle screens (clock, countdown) on the real
   grid without a show. The check's test pictures moved to `py/matrix_check.py`, shared with the lab.
+- **"Up next" idle screen.** `next` in `idle_screens` shows UP NEXT and the next song's playlist
+  name, sliding when it is long. Left out when the next song isn't known (`randomize_playlist`,
+  `--file`).
+- **The idle countdown shows days, hours and minutes** ("XMAS / IN", "1D / 14H", "AND / 30M").
+  It showed whole days only, so it read "1 DAY" all through December 23.
 - **Idle screens on an LED grid between songs.** While a preshow or postshow runs, a grid with
   `idle_screens = clock,countdown` in its LED config rotates through a clock (time, AM/PM, date)
   in a bold 7-row font (2-pixel strokes) and a countdown to `idle_countdown_date` (default Christmas, `12-25`),

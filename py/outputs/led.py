@@ -64,6 +64,10 @@ class LedOutput(Output):
         if self.wants_idle:
             self.led.write_idle(now)
 
+    def set_next_song(self, title):
+        if self.wants_idle:
+            self.led.set_next_song(title)
+
     def all_on(self):
         self.led.all_set_on = True
         self.led.all_leds_on()

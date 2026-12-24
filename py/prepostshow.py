@@ -31,6 +31,8 @@ import time
 import threading
 import argparse
 
+import up_next
+
 class PrePostShow(object):
     """The PreshowPostshow class handles all pre-show and post-show logic
 
@@ -43,7 +45,7 @@ class PrePostShow(object):
     done = 0
     play_now_interrupt = 1
 
-    def __init__(self, show="preshow", hardware=None, config=None):
+    def __init__(self, show="preshow", hardware=None, config=None, playlist=None):
         """
 
         :param show: which show should be preformed
@@ -51,6 +53,10 @@ class PrePostShow(object):
 
         :param hardware: an instance of hardware_controller.py
         :type hardware: object
+
+        :param playlist: playlist the show plays from, for the LED grid's "up
+            next" screen; None = the configured one, '' = no next song
+        :type playlist: str
         """
         if hardware:
             self.hc = hardware
@@ -61,6 +67,7 @@ class PrePostShow(object):
         self.config = self.hc.cm.lightshow.get(show)
         self.show = show
         self.audio = None
+        self.playlist = playlist
 
     def check_state(self):
         """Check State file
@@ -90,7 +97,7 @@ class PrePostShow(object):
         start_idle = getattr(self.hc, 'start_idle', None)
         stop_idle = getattr(self.hc, 'stop_idle', None)
         if callable(start_idle):
-            start_idle()
+            start_idle(next_song=self._next_song())
         # Other LED/Nanoleaf outputs: mirror the relays, hand back to their
         # own scene, or (off) only follow turn_on/off_lights as before
         set_mode = getattr(self.hc, 'set_prepostshow_leds', None)
@@ -108,6 +115,13 @@ class PrePostShow(object):
             # restored scene (mirror then follows the final lights-off).
             if callable(set_mode) and self.show == 'preshow':
                 set_mode(None)
+
+    def _next_song(self):
+        """Callable naming the next song (see up_next.NextSong)."""
+        playlist = self.playlist
+        if playlist is None:
+            playlist = getattr(self.hc.cm.lightshow, 'playlist_path', None)
+        return up_next.NextSong(self.hc.cm, playlist, preshow=self.show == 'preshow')
 
     def _run_show(self):
         """Run the configured script or transitions (see execute)."""

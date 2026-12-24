@@ -13,9 +13,10 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+import hardware_controller
 import led_bigfont
 import matrix_idle
-from matrix_idle import ClockScreen, CountdownScreen, IdleShow
+from matrix_idle import ClockScreen, CountdownScreen, IdleShow, UpNextScreen
 from matrix_show import SongPosition
 from outputs.led import LedOutput
 from outputs.threaded import ThreadedOutput
@@ -128,7 +129,7 @@ class TestText:
         line = "MERRY"                                  # 31 pixels
         assert matrix_idle.line_x(line, 28, t=0) == 0
         assert matrix_idle.line_x(line, 28, t=matrix_idle.SCROLL_HOLD) == 0
-        assert matrix_idle.line_x(line, 28, t=matrix_idle.SCROLL_HOLD + 0.34) == -2
+        assert matrix_idle.line_x(line, 28, t=matrix_idle.SCROLL_HOLD + 0.25) == -2
         assert matrix_idle.line_x(line, 28, t=60) == -3     # stops with its end showing
         assert matrix_idle.line_x("DAYS", 28, t=60) == 2    # fits: centred, never moves
         start = matrix_idle.draw_lines(28, H, [line], t=0)
@@ -155,19 +156,23 @@ class TestClock:
 
 
 class TestCountdown:
-    def test_days_then_label(self):
+    def test_days_hours_minutes_then_label(self):
         assert CountdownScreen().pages(at(2026, 12, 12, 19, 42)) == \
-            [["12", "DAYS"], ["TO", "XMAS"]]
+            [["XMAS", "IN"], ["12D", "4H"], ["AND", "18M"]]
 
-    def test_one_day(self):
-        assert CountdownScreen().pages(at(2026, 12, 23, 23, 0))[0] == ["1", "DAY"]
-
-    def test_last_day_counts_hours_then_minutes(self):
+    def test_the_23rd_shows_the_hours_with_the_day(self):
+        """It read "1 DAY" all through the 23rd, with up to 48 hours to go."""
         screen = CountdownScreen()
-        assert screen.pages(at(2026, 12, 24, 22, 5))[0] == ["1", "HOUR"]
-        assert screen.pages(at(2026, 12, 24, 20, 5))[0] == ["3", "HOURS"]
-        assert screen.pages(at(2026, 12, 24, 23, 18))[0] == ["42", "MINS"]
-        assert screen.pages(at(2026, 12, 24, 23, 59, 30))[0] == ["1", "MIN"]
+        assert screen.pages(at(2026, 12, 23, 0, 0))[1] == ["2D", "0H"]
+        assert screen.pages(at(2026, 12, 23, 9, 30))[1:] == [["1D", "14H"], ["AND", "30M"]]
+        assert screen.pages(at(2026, 12, 23, 23, 59))[1:] == [["1D", "0H"], ["AND", "1M"]]
+
+    def test_last_day_counts_hours_and_minutes(self):
+        screen = CountdownScreen()
+        assert screen.pages(at(2026, 12, 24, 22, 5))[1] == ["1H", "55M"]
+        assert screen.pages(at(2026, 12, 24, 20, 5))[1] == ["3H", "55M"]
+        assert screen.pages(at(2026, 12, 24, 23, 18))[1] == ["42", "MINS"]
+        assert screen.pages(at(2026, 12, 24, 23, 59, 30))[1] == ["1", "MIN"]
 
     def test_on_the_day(self):
         screen = CountdownScreen()
@@ -183,20 +188,22 @@ class TestCountdown:
         assert screen.pages(at(2026, 12, 30, 20, 30)) == [["MERRY", "NEW"]]
         assert not screen.active(at(2026, 12, 30, 20, 30))
         screen = CountdownScreen(12, 31, "NYE")
-        assert screen.pages(at(2026, 12, 29, 20, 30)) == [["1", "DAY"], ["TO", "NYE"]]
-        assert screen.pages(at(2026, 12, 30, 20, 30))[0] == ["3", "HOURS"]
+        assert screen.pages(at(2026, 12, 29, 20, 30)) == \
+            [["NYE", "IN"], ["1D", "3H"], ["AND", "30M"]]
+        assert screen.pages(at(2026, 12, 30, 20, 30))[1] == ["3H", "30M"]
 
-    def test_counting_pages_fit_28_columns_in_bold(self):
-        for when in [(2026, 9, 17, 0, 1), (2026, 12, 1, 0, 0), (2026, 12, 24, 0, 1),
+    def test_counting_pages_fit_27_columns_in_bold(self):
+        for when in [(2026, 9, 17, 0, 1), (2026, 12, 1, 0, 0), (2026, 12, 14, 0, 1),
+                     (2026, 12, 24, 0, 1),
                      (2026, 12, 24, 23, 30)]:
             for page in CountdownScreen().pages(at(*when)):
                 for line in page:
                     assert matrix_idle.is_bold(line), line
-                    assert matrix_idle.line_width(line) <= 28, line
+                    assert matrix_idle.line_width(line) <= 27, line
 
     def test_joins_the_rotation_99_days_before(self):
         screen = CountdownScreen()
-        assert screen.pages(at(2026, 9, 17, 0, 1))[0] == ["98", "DAYS"]
+        assert screen.pages(at(2026, 9, 17, 0, 1))[1] == ["98D", "23H"]
         assert screen.active(at(2026, 9, 17, 0, 1))
         assert not screen.active(at(2026, 9, 16, 23, 59))
         assert not screen.active(at(2026, 1, 5, 19, 0))     # January: next Christmas is far off
@@ -215,10 +222,12 @@ class TestIdleShow:
     def test_pages_share_the_screen_time(self):
         show = self.show()
         start = at(2026, 12, 12, 19, 0) + 10   # the countdown's turn
-        assert show.page_at(start + 1) == (["12", "DAYS"], 1)
-        assert show.page_at(start + 4.9)[0] == ["12", "DAYS"]
-        lines, t = show.page_at(start + 6)
-        assert lines == ["TO", "XMAS"] and t == pytest.approx(1)
+        lines, t = show.page_at(start + 1)
+        assert lines == ["XMAS", "IN"] and t == pytest.approx(1, abs=1e-3)
+        assert show.page_at(start + 3.2)[0] == ["XMAS", "IN"]
+        assert show.page_at(start + 4)[0] == ["12D", "4H"]
+        lines, t = show.page_at(start + 8)
+        assert lines == ["AND", "59M"] and t == pytest.approx(8 - 20 / 3, abs=1e-3)
 
     def test_frame_is_the_page_drawn(self):
         show = self.show()
@@ -241,6 +250,57 @@ class TestIdleShow:
         assert IdleShow(W, H, [ClockScreen()], 0).dwell == matrix_idle.MIN_DWELL
 
 
+class TestUpNext:
+    LONG = "Santa Claus Is Comin' to Town"
+
+    def show(self, title, dwell=10):
+        show = IdleShow(W, H, [ClockScreen(), UpNextScreen()], dwell)
+        show.set_next_song(title)
+        return show
+
+    @pytest.mark.parametrize("title,shown", [
+        ("Carol Of The Bells", "CAROL OF THE BELLS"),
+        ("Rock & Roll (Live), Pt. 2", "ROCK AND ROLL LIVE PT. 2"),
+        ("Don\u2019t  Fe\u0301liz_Navidad\u00e9", "DON'T FELIZ NAVIDADE"),
+        ("", ""), (None, ""), ("\u2744", "")])
+    def test_names_use_the_bold_font(self, title, shown):
+        assert matrix_idle.bold_text(title) == shown
+        assert not shown or led_bigfont.covers(shown)
+
+    @pytest.mark.parametrize("title", [None, "", "\u2744"])
+    def test_unknown_song_is_left_out(self, title):
+        show = self.show(title)
+        assert {show.screen_at(t).name for t in range(60)} == {"clock"}
+
+    def test_short_name_takes_the_normal_dwell(self):
+        show = self.show("Noel")
+        assert [show.page_at(t)[0] for t in (9.9, 10, 11.9, 12, 19.9)] == [
+            show.page_at(0)[0], ["UP", "NEXT"], ["UP", "NEXT"],
+            ["NEXT", "NOEL"], ["NEXT", "NOEL"]]
+        assert show.screen_at(20.1).name == "clock"
+
+    def test_long_name_stays_until_its_end_has_shown(self):
+        show = self.show(self.LONG)
+        line = matrix_idle.bold_text(self.LONG)
+        shown = []
+        for tick in range(10 * 10, 60 * 10):
+            now = tick / 10.0
+            if show.screen_at(now).name != "next":
+                break
+            shown.append(show.page_at(now))
+        lines, t = shown[-1]
+        assert lines == ["NEXT", line]
+        assert matrix_idle.line_x(line, W, t) == W - matrix_idle.line_width(line)
+        assert 10 < len(shown) / 10.0 < 30
+
+    def test_name_can_change_and_clear(self):
+        show = self.show("Noel")
+        show.set_next_song("Joy")
+        assert show.page_at(15)[0] == ["NEXT", "JOY"]
+        show.set_next_song(None)
+        assert show.screen_at(15).name == "clock"
+
+
 class TestFromConfig:
     def config(self, **kw):
         values = dict(idle_screens="", idle_dwell="", idle_countdown_date="",
@@ -258,6 +318,10 @@ class TestFromConfig:
         assert show.dwell == 10.0
         countdown = show.screens[0]
         assert (countdown.month, countdown.day, countdown.label) == (12, 25, "XMAS")
+
+    def test_next_screen(self):
+        show = matrix_idle.from_config(self.config(idle_screens="clock,next"), W, H)
+        assert [s.name for s in show.screens] == ["clock", "next"]
 
     def test_settings(self):
         show = matrix_idle.from_config(self.config(
@@ -452,6 +516,38 @@ class TestHardwareIdle:
             hc.stop_idle()
         assert {c.args for c in grid.write_idle.call_args_list} == {(123.0,)}
 
+    def test_next_song_is_polled_and_sent_when_it_changes(self, monkeypatch):
+        monkeypatch.setattr(hardware_controller, "NEXT_SONG_POLL_S", 0.01)
+        grid, names = idle_output(), ["Noel"]
+        hc = make_hc(monkeypatch, [grid])
+        hc.start_idle(fps=200, next_song=lambda: names[-1])
+        try:
+            assert wait_for(lambda: grid.set_next_song.called)
+            names.append("Joy")
+            assert wait_for(lambda: grid.set_next_song.call_count == 2)
+        finally:
+            hc.stop_idle()
+        assert [c.args for c in grid.set_next_song.call_args_list] == [("Noel",), ("Joy",)]
+
+    def test_failing_next_song_keeps_the_screens_going(self, monkeypatch, caplog):
+        monkeypatch.setattr(hardware_controller, "NEXT_SONG_POLL_S", 0.0)
+        grid = idle_output()
+        hc = make_hc(monkeypatch, [grid])
+        hc.start_idle(fps=200, next_song=Mock(side_effect=OSError("no playlist")))
+        try:
+            assert wait_for(lambda: grid.write_idle.call_count >= 3)
+        finally:
+            hc.stop_idle()
+        assert caplog.text.count("could not show the next song") == 1
+
+    def test_start_without_a_song_clears_the_last_one(self, monkeypatch):
+        grid = idle_output()
+        hc = make_hc(monkeypatch, [grid])
+        hc.start_idle(fps=200)
+        assert wait_for(lambda: grid.write_idle.called)
+        hc.stop_idle()
+        grid.set_next_song.assert_called_once_with(None)
+
     def test_mirror_skips_the_grid_but_not_the_rest(self, monkeypatch):
         grid, leaf = idle_output(), plain_output()
         hc = make_hc(monkeypatch, [grid, leaf])
@@ -534,7 +630,7 @@ class TestPrePostShow:
         hc.cm.get_state = Mock(return_value="0")
         started = []
         real_start = hc.start_idle
-        hc.start_idle = lambda: started.append(real_start(fps=200))
+        hc.start_idle = lambda **kw: started.append(real_start(fps=200, **kw))
         assert PrePostShow("postshow", hc).execute() == PrePostShow.done
         assert started == [True]
         assert frames(leaf)[-1] == [0, 0, 1.0]           # the Nanoleaf still mirrors

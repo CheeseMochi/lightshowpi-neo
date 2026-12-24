@@ -51,6 +51,8 @@ NANOLEAF_MIGRATION = ("Use an LED config with led_connection = NANOLEAF instead 
 
 #: Idle screen frames per second (re-sent even when unchanged: sACN keep-alive)
 IDLE_FPS = 10
+# Seconds between checks for a changed next song (votes, playlist edits)
+NEXT_SONG_POLL_S = 2.0
 
 # LED module is optional (only needed for RGB LED strips/matrices)
 try:
@@ -529,7 +531,7 @@ class Hardware(object):
 
     # --- idle screens (LED grids between songs, matrix_idle.py) -------------
 
-    def start_idle(self, clock=time.time, fps=IDLE_FPS):
+    def start_idle(self, clock=time.time, fps=IDLE_FPS, next_song=None):
         """Start drawing idle screens on outputs with ``wants_idle``.
 
         Called by the pre/postshow. Until :meth:`stop_idle`, those outputs
@@ -537,6 +539,8 @@ class Hardware(object):
         leave them alone, so the relays' pattern can't fight the screens.
         Frames are re-sent every tick, so sACN receivers never time out.
 
+        :param next_song: callable giving the next song's name or None, for
+            the ``next`` screen; polled, so a changed playlist shows up
         :returns: True when an idle ticker started
         """
         self.stop_idle()
@@ -545,7 +549,7 @@ class Hardware(object):
         if not outputs:
             return False
         stop = threading.Event()
-        thread = threading.Thread(target=self._idle_loop, args=(outputs, stop, clock, fps),
+        thread = threading.Thread(target=self._idle_loop, args=(outputs, stop, clock, fps, next_song),
                                   name="matrix-idle", daemon=True)
         self._idle_outputs = outputs
         self._idle_stop = stop
@@ -586,10 +590,25 @@ class Hardware(object):
         self._idle_thread = None
 
     @staticmethod
-    def _idle_loop(outputs, stop, clock, fps):
+    def _idle_loop(outputs, stop, clock, fps, next_song=None):
         interval = 1.0 / fps
         failed = set()
+        title, next_poll = None, None
         while not stop.is_set():
+            if next_poll is None or time.monotonic() >= next_poll:
+                # The first pass always sets it: a preshow's name must not
+                # linger into the postshow
+                first, next_poll = next_poll is None, time.monotonic() + NEXT_SONG_POLL_S
+                try:
+                    found = next_song() if next_song else None
+                    if first or found != title:
+                        title = found
+                        for output in outputs:
+                            output.set_next_song(title)
+                except Exception:
+                    if next_song not in failed:
+                        failed.add(next_song)
+                        logging.exception("could not show the next song")
             now = clock()
             for output in outputs:
                 try:

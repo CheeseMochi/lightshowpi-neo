@@ -70,11 +70,18 @@ def run_check(led, channels, hold, sleep=time.sleep, say=print):
     led.all_leds_off()
 
 
+#: What the "next" idle screen names when no show is running
+SAMPLE_SONG = "Jingle Bell Rock"
+
+
 def idle_show(led, say=print):
-    """The grid's idle screens: its config's ``idle_screens``, else clock and countdown."""
+    """The grid's idle screens: its config's ``idle_screens``, else clock and countdown.
+
+    No show is running, so the ``next`` screen gets a sample song name."""
     import matrix_idle
     if led.idle_show is None:
         say('idle_screens is blank in this config: showing clock,countdown')
         led.idle_show = matrix_idle.IdleShow(
             led.w, led.h, [matrix_idle.ClockScreen(), matrix_idle.CountdownScreen()])
+    led.idle_show.set_next_song(SAMPLE_SONG)
     return led.idle_show

@@ -428,7 +428,7 @@ class TestPlaySong:
         monkeypatch.setattr(sl, "hc", hc)
         monkeypatch.setattr(sl, "song_tracker", Mock())
         monkeypatch.setattr(sl, "PrePostShow", Mock())
-        monkeypatch.setattr(sl, "args", SimpleNamespace(createcache=False, readcache=False))
+        monkeypatch.setattr(sl, "args", SimpleNamespace(file=None, playlist=None, createcache=False, readcache=False))
         monkeypatch.setattr(sl, "cm", SimpleNamespace(
             get_state=lambda key, default=None: "0", update_state=Mock(), update_states=Mock(),
             refresh_state=Mock(), hardware=SimpleNamespace(gpio_len=3),

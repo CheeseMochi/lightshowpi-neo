@@ -5,13 +5,17 @@ LED config rotates through these screens instead of following the relays
 (``prepostshow_leds``). Each screen shows for ``idle_dwell`` seconds.
 
 * ``clock``: the time over AM/PM
-* ``countdown``: days to ``idle_countdown_date`` (MM-DD, local time), then
-  hours and minutes on the last day, from ``COUNTDOWN_DAYS`` days before.
-  Two pages, "12 / DAYS" then "TO / XMAS". On the day it says MERRY + the
-  label; once the day has passed the screen drops out of the rotation.
+* ``countdown``: days, hours and minutes to the start of
+  ``idle_countdown_date`` (MM-DD, local time), from ``COUNTDOWN_DAYS`` days
+  before. Pages "XMAS / IN", "1D / 14H", "AND / 30M"; on the last day
+  "XMAS / IN", "14H / 30M". On the day it says MERRY + the label; once the
+  day has passed the screen drops out of the rotation.
+* ``next``: "UP / NEXT", then the next song's name sliding under NEXT. It
+  stays until the whole name has been seen, longer than ``idle_dwell`` if
+  need be. Left out while the next song isn't known (:meth:`IdleShow.set_next_song`).
 
-Every frame is a pure function of the wall-clock time (:meth:`IdleShow.frame_at`),
-like matrix shows are of song time, so a late tick can't make it drift and
+Every frame is a function of the wall-clock time (:meth:`IdleShow.frame_at`)
+and the next song's name, like matrix shows are of song time, so a late tick can't make it drift and
 tests can pass any time they like.
 
 Text uses the bold 7-row font (``led_bigfont``: 2-pixel strokes, readable on
@@ -26,6 +30,7 @@ Imports only the standard library and numpy.
 import datetime
 import logging
 import time
+import unicodedata
 
 import numpy
 
@@ -34,7 +39,7 @@ import led_font
 
 log = logging.getLogger(__name__)
 
-SCREENS = ("clock", "countdown")
+SCREENS = ("clock", "countdown", "next")
 DEFAULT_DWELL = 10.0
 MIN_DWELL = 1.0
 DEFAULT_COUNTDOWN_DATE = "12-25"
@@ -47,9 +52,13 @@ GLYPH_WIDTH = 3
 SMALL_HEIGHT = 5
 
 #: A line too wide for the grid: seconds it holds at its start, then pixels a
-#: second it slides left until its end shows
+#: second it slides left until its end shows (10 = a pixel per idle tick)
 SCROLL_HOLD = 1.0
-SCROLL_SPEED = 6.0
+SCROLL_SPEED = 10.0
+#: The "next" screen: seconds for its UP / NEXT page, and seconds the end of a
+#: long song name stays before the next screen
+NEXT_INTRO = 2.0
+NEXT_END_HOLD = 1.5
 
 WHITE = (255, 200, 120)     # warm white
 RED = (255, 0, 0)
@@ -107,6 +116,15 @@ def is_bold(line):
     return led_bigfont.covers(line)
 
 
+def bold_text(text):
+    """``text`` in characters the bold font has: capitals, no accents, spaces
+    for anything else (one missing glyph would put the line in the small font)."""
+    text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("&", " and ")
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c)).upper()
+    return " ".join("".join(c if led_bigfont.covers(c) else " " for c in text).split())
+
+
 def line_width(line):
     return led_bigfont.width(line) if is_bold(line) else text_width(line)
 
@@ -162,8 +180,9 @@ def draw_lines(width, height, lines, colors=LINE_COLORS, t=0.0):
 # --- screens -----------------------------------------------------------------
 #
 # A screen has ``name``, ``active(now)`` and ``pages(now)``: a list of pages,
-# each a list of lines (two fit in bold). The screen's time is shared out
-# evenly between its pages.
+# each a list of lines (two fit in bold). The screen's time (``dwell``) is
+# shared out evenly between its pages, unless it has ``page_times(pages,
+# width, dwell)``: the seconds for each page.
 
 class ClockScreen(object):
     """The time (12-hour) over AM/PM."""
@@ -180,7 +199,10 @@ class ClockScreen(object):
 
 
 class CountdownScreen(object):
-    """Days (then hours, then minutes) to a date, default Christmas, local time.
+    """Days, hours and minutes to a date, default Christmas, local time.
+
+    Days never show without the hours: "1 DAY" alone reads as wrong on the
+    evening of the 23rd, with a day and a few hours to go.
 
     :param month: target month, 1-12
     :param day: target day of the month
@@ -216,22 +238,47 @@ class CountdownScreen(object):
         days, rest = divmod(left, 86400)
         hours, rest = divmod(rest, 3600)
         minutes = rest // 60
+        # The label leads and the minutes come after AND: "30 MINS / TO XMAS"
+        # would read as half an hour to go
+        lead = [self.label, "IN"]
         if days:
-            count, unit = days, "DAY"
-        elif hours:
-            count, unit = hours, "HOUR"
-        else:
-            count, unit = max(1, minutes), "MIN"
-        return [[str(count), unit + ("" if count == 1 else "S")], ["TO", self.label]]
+            return [lead, ["%dD" % days, "%dH" % hours], ["AND", "%dM" % minutes]]
+        if hours:
+            return [lead, ["%dH" % hours, "%dM" % minutes]]
+        minutes = max(1, minutes)
+        return [lead, [str(minutes), "MIN" if minutes == 1 else "MINS"]]
+
+
+class UpNextScreen(object):
+    """The next song's name. ``title`` None (not known) leaves it out."""
+
+    name = "next"
+
+    def __init__(self, title=None):
+        self.title = title
+
+    def active(self, now):
+        return bool(self.title)
+
+    def pages(self, now):
+        return [["UP", "NEXT"], ["NEXT", self.title]]
+
+    def page_times(self, pages, width, dwell):
+        """Long enough for the whole name to slide past, at least ``dwell``."""
+        extra = max(0, line_width(pages[1][1] or "") - width)
+        slide = SCROLL_HOLD + extra / SCROLL_SPEED + NEXT_END_HOLD
+        intro = min(NEXT_INTRO, dwell / 2)
+        return [intro, max(dwell - intro, slide)]
 
 
 class IdleShow(object):
-    """Rotate through screens, ``dwell`` seconds each, by wall-clock time.
+    """Rotate through screens, ``dwell`` seconds each (a long song name takes
+    longer), by wall-clock time.
 
     :meth:`frame_at` takes epoch seconds (``time.time()``). Screens that are
     not active (a countdown whose day has passed) are left out; with none
     active the grid is dark. A screen with several pages shows each for an
-    equal share of its time.
+    equal share of its time, unless it has its own ``page_times``.
     """
 
     def __init__(self, width, height, screens, dwell=DEFAULT_DWELL):
@@ -240,23 +287,43 @@ class IdleShow(object):
         self.screens = list(screens)
         self.dwell = max(MIN_DWELL, float(dwell))
 
+    def set_next_song(self, title):
+        """Name the song the ``next`` screen shows; None or blank hides it."""
+        title = bold_text(title) or None
+        for screen in self.screens:
+            if isinstance(screen, UpNextScreen):
+                screen.title = title
+
+    def _showing(self, now):
+        """(screen, lines, seconds the page has been showing), or None."""
+        slots = []
+        for screen in self.screens:
+            if not screen.active(now):
+                continue
+            pages = screen.pages(now)
+            if hasattr(screen, "page_times"):
+                times = screen.page_times(pages, self.width, self.dwell)
+            else:
+                times = [self.dwell / len(pages)] * len(pages)
+            slots += [(screen, lines, seconds) for lines, seconds in zip(pages, times)]
+        if not slots:
+            return None
+        into = now % sum(seconds for _, _, seconds in slots)
+        for screen, lines, seconds in slots[:-1]:
+            if into < seconds:
+                return screen, lines, into
+            into -= seconds
+        return slots[-1][0], slots[-1][1], into
+
     def screen_at(self, now):
         """The screen showing at ``now``, or None."""
-        screens = [s for s in self.screens if s.active(now)]
-        if not screens:
-            return None
-        return screens[int(now // self.dwell) % len(screens)]
+        showing = self._showing(now)
+        return showing and showing[0]
 
     def page_at(self, now):
         """(lines, seconds the page has been showing) at ``now``, or None."""
-        screen = self.screen_at(now)
-        if screen is None:
-            return None
-        pages = screen.pages(now)
-        into = now % self.dwell
-        share = self.dwell / len(pages)
-        index = min(int(into // share), len(pages) - 1)
-        return pages[index], into - index * share
+        showing = self._showing(now)
+        return showing and showing[1:]
 
     def frame_at(self, now):
         """The (height, width, 3) uint8 picture for ``now``."""
@@ -334,6 +401,8 @@ def from_config(led_config, width, height):
             label = (str(getattr(led_config, "idle_countdown_label", "") or "").strip().upper()
                      or DEFAULT_COUNTDOWN_LABEL)
             screens.append(CountdownScreen(month, day, label))
+        elif name == "next":
+            screens.append(UpNextScreen())
     if not screens:
         return None
     return IdleShow(width, height, screens, _dwell(getattr(led_config, "idle_dwell", "")))

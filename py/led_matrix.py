@@ -448,6 +448,11 @@ class SacnMatrixLed(object):
         self.led.strip.colors[self.wiring.drawn] = grid
         self.led.push_to_driver()
 
+    def set_next_song(self, title):
+        """Name the song the ``next`` idle screen shows (None hides it)."""
+        if self.idle_show is not None:
+            self.idle_show.set_next_song(title)
+
     def write_idle(self, now):
         """Draw the idle screen for wall-clock time ``now`` (epoch seconds).
 
