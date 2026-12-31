@@ -183,14 +183,28 @@ class TestCountdown:
         assert not CountdownScreen().active(at(2026, 12, 26, 0, 0))
 
     def test_other_date_and_label(self):
-        screen = CountdownScreen(1, 1, "NEW")
-        # this year's 01-01 has passed, so it is over and out of the rotation
-        assert screen.pages(at(2026, 12, 30, 20, 30)) == [["MERRY", "NEW"]]
-        assert not screen.active(at(2026, 12, 30, 20, 30))
         screen = CountdownScreen(12, 31, "NYE")
         assert screen.pages(at(2026, 12, 29, 20, 30)) == \
             [["NYE", "IN"], ["1D", "3H"], ["AND", "30M"]]
         assert screen.pages(at(2026, 12, 30, 20, 30))[1] == ["3H", "30M"]
+
+    def test_new_year_counts_down_across_the_year_end(self):
+        """01-01 of this year is long over on December 31: it's next year's."""
+        screen = CountdownScreen(1, 1, None)
+        assert screen.active(at(2026, 12, 31, 18, 30))
+        assert screen.pages(at(2026, 12, 31, 18, 30)) == [["2027", "IN"], ["5H", "30M"]]
+        assert screen.pages(at(2026, 12, 31, 23, 30)) == [["2027", "IN"], ["30", "MINS"]]
+        assert screen.pages(at(2027, 1, 1, 17, 30)) == [["HAPPY", "2027"]]
+        assert screen.active(at(2027, 1, 1, 23, 59))
+        assert not screen.active(at(2027, 1, 2, 0, 0))
+
+    @pytest.mark.parametrize("label,shown", [("", "2027"), ("XMAS", "2027"), ("new", "NEW")])
+    def test_new_year_from_config(self, label, shown):
+        """Changing only the date must not count down to XMAS."""
+        show = matrix_idle.from_config(SimpleNamespace(
+            idle_screens="countdown", idle_countdown_date="01-01",
+            idle_countdown_label=label), W, H)
+        assert show.page_at(at(2026, 12, 31, 18, 0))[0][0] == shown
 
     def test_counting_pages_fit_27_columns_in_bold(self):
         for when in [(2026, 9, 17, 0, 1), (2026, 12, 1, 0, 0), (2026, 12, 14, 0, 1),

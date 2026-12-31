@@ -333,6 +333,17 @@ class SacnStripLed(object):
         self.led.push_to_driver()
         self.update_skip = self.skip
 
+    def write_scene(self, scene, now):
+        """Draw a wall-clock scene's strip picture, at ``max_brightness``.
+
+        Sent past the pattern's pixel buffer: with GROUP that holds one short
+        group, but the scene gets every LED of the device (known once a
+        Nanoleaf has connected; until then its driver fits the picture).
+        """
+        count = getattr(self.sender, "leds", None) or self.led_count
+        pixels = scene.strip(count, now) * (self.led.brightness / 255.0)
+        self.sender.send(pixels.astype(numpy.uint8).tobytes())
+
     def _push_group(self, group_pixels):
         """Repeat one GROUP group along the strip and send it."""
         self.led.colors[:] = led_group.tile(group_pixels, self.led.num)

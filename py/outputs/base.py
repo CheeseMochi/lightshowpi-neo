@@ -44,6 +44,10 @@ class Output(object):
         """Name the song the idle screens announce, None when unknown (outputs
         with ``wants_idle`` only). Default: nothing."""
 
+    def write_scene(self, scene, now):
+        """Draw a wall-clock scene (new_year.NewYearShow) for time ``now``:
+        ``scene.grid`` on a grid, ``scene.strip`` on a strip. Default: nothing."""
+
     def all_on(self):
         """Turn the whole output on (used by --state on and test patterns)."""
 

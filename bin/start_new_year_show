@@ -1,0 +1,34 @@
+#!/bin/bash
+#
+# Stop the running show, then play the New Year's Eve countdown and fireworks
+# (py/new_year_show.py). It ends by itself, with all lights off.
+#
+# Usage: start_new_year_show [ --audio song.mp3 ] [ --minutes 5 ] [ --rehearse 75 ]
+
+DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+
+# Check that the home environment variable is set
+if [ -z "${SYNCHRONIZED_LIGHTS_HOME}" ]; then
+    cat "$DIR/env_error_msg"
+    exit 1
+fi
+
+# Run as the show user, never as root; see show_user.sh
+. "$DIR/show_user.sh"
+lsp_run_as_show_user "$@"
+
+cd "$SYNCHRONIZED_LIGHTS_HOME" || exit 1
+mkdir -p logs
+
+# The button manager switches the speakers' relay. The stop spares the one run
+# by lightshowpi-buttons.service, but not one start_music_and_lights started.
+LSP_STOP_KEEP_BUTTONS=1 "$SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights" $$
+
+PY=$(which python)
+BUTTONS_ENABLED=$("$PY" -c "import sys; sys.path.insert(0, 'py'); import configuration_manager; cm = configuration_manager.Configuration(); print(cm.config.getboolean('buttons', 'enabled'))" 2>/dev/null)
+if [ "$BUTTONS_ENABLED" = "True" ] && ! pgrep -f "py/buttonmanager.py" >/dev/null; then
+    echo "Starting button manager..."
+    "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/buttonmanager.py" --mode auto &
+fi
+
+exec "$PY" "$SYNCHRONIZED_LIGHTS_HOME/py/new_year_show.py" "$@"

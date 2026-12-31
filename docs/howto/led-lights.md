@@ -142,7 +142,7 @@ idle_countdown_label = XMAS    # about 5 letters fit; a longer one slides across
 ```
 
 - All text uses a bold 7-row font with 2-pixel strokes, so each screen has two lines. A word wider than the grid (MERRY on 28 columns) holds for a second, then slides until its end shows.
-- `clock` shows the time over AM/PM. `countdown` shows the days, hours and minutes left, from 99 days before, as pages that share the screen time: "XMAS / IN", "1D / 14H", "AND / 30M" (on the last day "XMAS / IN", "14H / 30M"). On the day it says MERRY XMAS, and after the day it leaves the rotation.
+- `clock` shows the time over AM/PM. `countdown` shows the days, hours and minutes left, from 99 days before, as pages that share the screen time: "XMAS / IN", "1D / 14H", "AND / 30M" (on the last day "XMAS / IN", "14H / 30M"). On the day it says MERRY XMAS, and after the day it leaves the rotation. For New Year set `idle_countdown_date = 01-01`: it shows "2027 / IN", "5H / 30M" (the label can stay as it is), then HAPPY 2027 on January 1. For the midnight show, see [New Year's show](new-year-show.md).
 - `next` shows "UP / NEXT", then the next song's name from the playlist. A long name slides past, and the screen stays past `idle_dwell` until all of it has been seen. Playlist changes and votes show up within a few seconds. It is left out when the next song isn't known: with `randomize_playlist`, or a single `--file`.
 - Text lights only a few pixels, so `idle_brightness` can be higher than `max_brightness` on the same power supply. Only the idle screens use it; patterns and matrix shows keep `max_brightness`. At a low `max_brightness` (20 or so) the screens are hard to read without it.
 - Only this grid changes. Other LED and Nanoleaf configs keep following `prepostshow_leds`.

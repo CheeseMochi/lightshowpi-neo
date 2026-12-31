@@ -462,16 +462,25 @@ class SacnMatrixLed(object):
         """
         if self.idle_show is None:
             return
-        frame = self.idle_show.frame_at(now)
-        if self.idle_level is None:
+        self._draw_at(self.idle_show.frame_at(now), self.idle_level)
+
+    def _draw_at(self, frame, level):
+        """Draw ``frame`` at brightness ``level`` (0-255; None = as it is)."""
+        if level is None:
             self.draw_grid(frame)
             return
         normal = self.led.strip.brightness
-        self.led.set_brightness(self.idle_level)
+        self.led.set_brightness(level)
         try:
             self.draw_grid(frame)
         finally:
             self.led.set_brightness(normal)
+
+    def write_scene(self, scene, now):
+        """Draw a wall-clock scene's grid picture: its text at
+        ``idle_brightness`` when set, the rest at ``max_brightness``."""
+        level = self.idle_level if scene.is_text(now) else None
+        self._draw_at(scene.grid(self.w, self.h, now), level)
 
     def _select_pattern(self, pin_list):
         """Pick this frame's pattern; several patterns rotate on bass "beats"."""
