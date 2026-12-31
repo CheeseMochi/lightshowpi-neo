@@ -20,18 +20,29 @@ Midnight is 75 seconds away. It stops the running show, so start that again afte
 
 ## Options
 
-- `--audio FILE`: starts the file at zero, on `[lightshow] audio_out_card`. Relative paths start at the repo. The button manager's speaker relay is switched on 5 seconds before; its `audio_auto_shutoff` still applies, so a song longer than that is cut off. If the file or sound card fails, the lights carry on in silence.
+- `--audio FILE`: starts the file at zero, on `[lightshow] audio_out_card`. Relative paths start at the repo. The speakers' relay is switched on 5 seconds before. `[buttons] audio_auto_shutoff` still applies, so a song longer than that stops early. If the file or sound card fails, the lights carry on in silence.
+- `--playlist FILE`: songs for the buttons, see below.
 - `--minutes N`: minutes of fireworks (default 5). A longer song extends them.
 
 The LED configs in `led_config` are used as they are, at their `max_brightness`; the grid's countdown uses `idle_brightness` when it is set. `always_on_channels` and `always_off_channels` apply to the relays.
 
+## Buttons
+
+With `--playlist` (the usual [playlist format](songs-and-sequences.md)), visitors can play music during the show, with the physical buttons or the web UI's:
+
+- **Skip or audio** starts the music. The songs follow each other until the speakers go off. Holding **repeat** starts it too, and keeps the speakers on.
+- **Skip** while a song plays goes to the next one. It never ends the show.
+- **Audio** while a song plays turns the music off, as in a normal show. So does `audio_auto_shutoff`; the next press starts the next song.
+
+With `--audio`, the music stops 10 seconds before midnight for the countdown, and that song starts at zero whatever was pressed. Afterwards the buttons play the playlist again. Without `--audio`, the music carries on through midnight. The songs don't change the lights.
+
 ## Schedule it
 
 ```cron
-50 23 31 12 * $SYNCHRONIZED_LIGHTS_HOME/bin/start_new_year_show --audio music/song.mp3 >> $SYNCHRONIZED_LIGHTS_HOME/logs/cron.log 2>&1
+50 23 31 12 * $SYNCHRONIZED_LIGHTS_HOME/bin/start_new_year_show --audio music/song.mp3 --playlist music/party.playlist >> $SYNCHRONIZED_LIGHTS_HOME/logs/cron.log 2>&1
 ```
 
-**Anything that stops the show at midnight also stops this one.** Move or guard such cron entries for the night, and check the web UI's schedules too:
+**Anything that stops the show at midnight also stops this one.** Move or guard such cron entries for the night (with the right year), and check the web UI's schedules too:
 
 ```cron
 0 0 * * * [ "$(date -I)" = 2027-01-01 ] || $SYNCHRONIZED_LIGHTS_HOME/bin/stop_music_and_lights

@@ -127,6 +127,14 @@ class TestShowLoopPid:
 @pytest.mark.usefixtures("real_discovery")
 class TestAdoptedShow:
 
+    def test_the_new_year_show_counts_as_running(self):
+        """A button press or Start must not launch a second show next to it."""
+        ps = "  810 1 /usr/bin/python /srv/lights/py/new_year_show.py --minutes 5\n"
+        mgr = manager(FakeRunner(ps))
+        assert mgr.is_running() is True
+        assert mgr.get_status()["pid"] == 810
+        assert mgr.start() is False
+
     def test_status_reports_the_cron_show_as_playing(self):
         mgr = manager(FakeRunner(PS_CRON_SHOW), state={
             "song_title": "Carol of the Bells", "song_path": "/music/carol.mp3"})

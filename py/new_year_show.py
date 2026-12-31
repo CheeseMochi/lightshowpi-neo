@@ -2,12 +2,16 @@
 """Play the New Year's Eve countdown and fireworks on all the lights.
 
     bin/start_new_year_show --audio music/auld_lang_syne.mp3    # stops the show first
+    bin/start_new_year_show --playlist music/new_year.playlist  # for the buttons
     bin/start_new_year_show --rehearse 75                       # midnight is 75 s away
 
 Start it any time on December 31: the lights follow the Pi's clock, so zero is
 midnight however long starting took. ``new_year.py`` has the drawings. The
 audio file starts at zero, and the fireworks run for ``--minutes`` or until
 the song ends, whichever is later. Then all lights go off and it exits.
+
+Pressing a button plays the ``--playlist``; skip goes to its next song and
+never ends the show (:class:`Player`).
 
 It holds the show lock, so the playlist, the buttons and the web UI can't
 start a second show on top of it. ``bin/stop_music_and_lights`` stops it.
@@ -30,9 +34,15 @@ FPS = 20
 MAX_AHEAD_S = 24 * 3600
 #: Audio is written in pieces this long (frames), as the show does
 CHUNK_FRAMES = 2048
-#: Seconds before zero the audio relay is switched on, after this long off
+#: With a midnight song, button music stops this long before zero: silence
+#: for the last ten seconds
+QUIET_S = 10.0
+#: Seconds before zero the speakers' relay is switched on for that song
 RELAY_LEAD_S = 5.0
-RELAY_OFF_S = 2.0
+#: How often the buttons are checked while nothing plays
+POLL_S = 0.1
+#: Button state changes this close together (seconds) are one press
+ONE_PRESS_S = 1.0
 TITLE = "New Year's countdown"
 IDLE_STATES = {'now_playing': "0", 'song_title': '', 'song_path': '', 'song_duration': '',
                'song_started_at': '', 'song_sequence': ''}
@@ -54,56 +64,23 @@ def coming_year(midnight):
     return (datetime.datetime.fromtimestamp(midnight) + datetime.timedelta(days=182)).year
 
 
-class Song(object):
-    """An audio file played once, starting at ``midnight``, on its own thread.
+class Track(object):
+    """One audio file, opened and ready to read in equal pieces.
 
-    Nothing here may stop the lights: a missing file, decoder or sound card
-    is logged and the show goes on in silence.
-
-    :param path: the audio file
-    :param card: ALSA device ([lightshow] audio_out_card)
-    :param on_start: called shortly before zero (switches the audio relay on)
+    :raises Exception: when the file can't be opened
     """
 
-    def __init__(self, path, card, on_start=None):
+    def __init__(self, path):
+        import audioread
         self.path = path
-        self.card = card
-        self.on_start = on_start
-        self.duration = 0.0
-        self._file = None
-        self._stop = threading.Event()
-        self._thread = None
+        self._file = audioread.audio_open(path)
+        self.channels = self._file.channels
+        self.rate = self._file.samplerate
+        self.duration = float(self._file.duration or 0.0)
 
-    def open(self):
-        """Open the file. False (and logged) when it can't be played."""
-        try:
-            import audioread
-            self._file = audioread.audio_open(self.path)
-            self.duration = float(self._file.duration or 0.0)
-            return True
-        except Exception as err:
-            log.error("No sound: can't open %s (%s: %s)", self.path, type(err).__name__, err)
-            return False
-
-    def start(self, midnight, clock=time.time):
-        self._thread = threading.Thread(target=self._play, args=(midnight, clock),
-                                        name="new-year-audio", daemon=True)
-        self._thread.start()
-
-    def stop(self, timeout=2.0):
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout)
-
-    def _device(self):
-        import alsaaudio as aa
-        return aa.PCM(aa.PCM_PLAYBACK, aa.PCM_NORMAL, self.card,
-                      channels=self._file.channels, rate=self._file.samplerate,
-                      format=aa.PCM_FORMAT_S16_LE, periodsize=CHUNK_FRAMES)
-
-    def _chunks(self):
-        """The file's audio in CHUNK_FRAMES pieces."""
-        size = CHUNK_FRAMES * 2 * self._file.channels
+    def chunks(self):
+        """The audio in CHUNK_FRAMES pieces, the last one padded."""
+        size = CHUNK_FRAMES * 2 * self.channels
         rest = b""
         for data in self._file.read_data():
             rest += data
@@ -113,37 +90,204 @@ class Song(object):
         if rest:
             yield rest.ljust(size, b"\0")
 
-    def _play(self, midnight, clock):
+    def close(self):
         try:
-            if self._stop.wait(max(0.0, midnight - RELAY_LEAD_S - clock())):
+            self._file.close()
+        except Exception:
+            pass
+
+
+def open_track(path):
+    """The Track, or None (logged): sound problems never stop the lights."""
+    try:
+        return Track(path)
+    except Exception as err:
+        log.error("Can't play %s (%s: %s)", path, type(err).__name__, err)
+        return None
+
+
+def read_songs(playlist, home):
+    """(name, path) for each song of a playlist file; [] (logged) when it can't
+    be read."""
+    if not playlist:
+        return []
+    import configuration_manager
+    try:
+        songs = configuration_manager.read_playlist(playlist)
+    except Exception as err:
+        log.error("Can't read playlist %s: %s", playlist, err)
+        return []
+    return [(song[0].strip(), song[1].strip().replace("$SYNCHRONIZED_LIGHTS_HOME", home))
+            for song in songs]
+
+
+class Player(object):
+    """All the show's sound, on its own thread (one owner of the sound card).
+
+    Until ``QUIET_S`` before midnight and again after the midnight song, the
+    buttons play the playlist. They (and the web UI) work through two keys of
+    the shared state file, as in a normal show:
+
+    * ``audio_on`` "1" means the speakers' relay is on: play. "0" (the audio
+      button, or its auto-shutoff timer): stop.
+    * ``play_now`` is a skip press: start the music, or go to the next song.
+      It never ends the show, and it skips the midnight song too.
+
+    The midnight song starts at zero without a press. Without one, the button
+    music just carries on through midnight. The last song wraps to the first.
+
+    :param cm: the show's Configuration (state file, sound card)
+    :param songs: [(name, path)] for the buttons
+    :param song: the midnight Track, already open, or None
+    """
+
+    def __init__(self, cm, midnight, songs=(), song=None, clock=time.time):
+        self.cm = cm
+        self.midnight = midnight
+        self.songs = list(songs)
+        self.song = song
+        self.clock = clock
+        self.card = cm.lightshow.audio_out_card or 'default'
+        self._next = 0
+        self._started = None            # when the music last started from silence
+        self._stop = threading.Event()
+        self._thread = None
+
+    def start(self):
+        self._thread = threading.Thread(target=self._run, name="new-year-audio", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout=3.0):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    # --- buttons -------------------------------------------------------------
+
+    def _wanted(self):
+        """True while the speakers are switched on."""
+        self.cm.refresh_state()
+        return self.cm.get_state('audio_on', "0") == "1"
+
+    def _take_skip(self):
+        """True once for each skip press."""
+        self.cm.refresh_state()
+        if self.cm.get_state('play_now', "0") in ("0", ""):
+            return False
+        self.cm.update_state('play_now', "0")
+        return True
+
+    def _quiet_due(self):
+        return self.song is not None and self.clock() >= self.midnight - QUIET_S
+
+    # --- the thread ----------------------------------------------------------
+
+    def _run(self):
+        try:
+            # Speakers left on from the playlist would make the next press an
+            # "off"; a press from before the show isn't for us either
+            self.cm.update_states({'audio_on': "0", 'play_now': "0"})
+        except Exception as err:
+            log.error("Could not reset the buttons: %s", err)
+        while not self._stop.is_set():
+            try:
+                if self._quiet_due():
+                    self._midnight_song()
+                elif self._take_skip() or self._wanted():
+                    self._music()
+                else:
+                    self._stop.wait(POLL_S)
+            except Exception as err:
+                log.error("Sound: %s: %s", type(err).__name__, err)
+                self._stop.wait(1.0)
+
+    def _music(self):
+        """Song after song until the speakers go off or midnight is near."""
+        if not self.songs:
+            log.warning("Button pressed, but there is no playlist to play")
+            self.cm.update_state('audio_on', "0")
+            return
+        self.cm.update_state('audio_on', "1")
+        self._started = time.monotonic()
+        failed = 0
+        while not (self._stop.is_set() or self._quiet_due()):
+            name, path = self.songs[self._next]
+            self._next = (self._next + 1) % len(self.songs)
+            track = open_track(path)
+            if track is None:
+                failed += 1
+                if failed >= len(self.songs):       # not one can be played
+                    self.cm.update_state('audio_on', "0")
+                    return
+                continue
+            failed = 0
+            log.info("Playing %s", name)
+            self.cm.update_state('song_title', name)
+            try:
+                ended = self._play(track, lambda: self._quiet_due() or not self._wanted())
+            finally:
+                track.close()
+                self.cm.update_state('song_title', TITLE)
+            if not ended:
                 return
-            if self.on_start:
-                self.on_start()
-            device = self._device()
-            chunks = self._chunks()
-            chunk = next(chunks, None)              # decoded before zero
-            if self._stop.wait(max(0.0, midnight - clock())):
+
+    def _midnight_song(self):
+        """Silence, speakers on, then the song exactly at zero."""
+        track, self.song = self.song, None
+        try:
+            # Off first: the button manager starts its auto-shutoff timer only
+            # when the relay goes on, so speakers switched on at 23:56 would
+            # otherwise go quiet at 00:01
+            self.cm.update_state('audio_on', "0")
+            if self._stop.wait(max(0.0, self.midnight - RELAY_LEAD_S - self.clock())):
                 return
-            log.info("Playing %s", self.path)
-            while chunk is not None and not self._stop.is_set():
+            self.cm.update_states({'audio_on': "1", 'play_now': "0"})
+            log.info("Playing %s at midnight", track.path)
+            skipped = self._play(track, lambda: not self._wanted(), at=self.midnight) == "skip"
+        finally:
+            track.close()
+        if skipped:
+            self._music()
+        else:
+            self.cm.update_state('audio_on', "0")   # so the next press is an "on"
+
+    def _device(self, track):
+        import alsaaudio as aa
+        return aa.PCM(aa.PCM_PLAYBACK, aa.PCM_NORMAL, self.card,
+                      channels=track.channels, rate=track.rate,
+                      format=aa.PCM_FORMAT_S16_LE, periodsize=CHUNK_FRAMES)
+
+    def _play(self, track, cancelled, at=None):
+        """Play one track. "end" or "skip" when it is time for the next one,
+        None when ``cancelled()`` or the show is over.
+
+        :param at: epoch seconds to start at, with the card open and the
+            first piece decoded beforehand
+        """
+        chunks = track.chunks()
+        chunk = next(chunks, None)
+        device = self._device(track)
+        try:
+            if at is not None:
+                if self._stop.wait(max(0.0, at - self.clock())):
+                    return None
+                # A press in the last seconds must not cost the song
+                self.cm.update_states({'audio_on': "1", 'play_now': "0"})
+            while chunk is not None:
+                if self._stop.is_set() or cancelled():
+                    return None
+                if self._take_skip():
+                    # The press that started the music writes audio_on and
+                    # play_now one after the other: that's one press
+                    if self._started is None or time.monotonic() - self._started > ONE_PRESS_S:
+                        return "skip"
                 device.write(chunk)
                 chunk = next(chunks, None)
-        except Exception as err:
-            log.error("Sound stopped: %s: %s", type(err).__name__, err)
+            return "end"
         finally:
-            try:
-                self._file.close()
-            except Exception:
-                pass
-
-
-def switch_audio_on(cm, sleep=time.sleep):
-    """Ask the button manager for the speakers. Off first: it starts its
-    auto-shutoff timer only when the relay goes on, so speakers someone
-    switched on at 23:56 would otherwise go quiet at 00:01."""
-    cm.update_state('audio_on', "0")
-    sleep(RELAY_OFF_S)
-    cm.update_state('audio_on', "1")
+            close = getattr(device, "close", None)
+            if callable(close):
+                close()
 
 
 def run(hc, show, clock=time.time, sleep=time.sleep, fps=FPS):
@@ -160,6 +304,7 @@ def run(hc, show, clock=time.time, sleep=time.sleep, fps=FPS):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument('--audio', help='audio file to start at midnight')
+    p.add_argument('--playlist', help='playlist file the buttons play from')
     p.add_argument('--minutes', type=float, default=5.0,
                    help='minutes of fireworks (longer when the song is; default 5)')
     p.add_argument('--rehearse', type=float, metavar='SECONDS',
@@ -205,28 +350,24 @@ def main(argv=None):
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
 
     hc = hardware_controller.Hardware(param_config=args.config)
-    song = None
+    player = None
     try:
         # The last song may have left its own overrides on the client Pis
         hc.set_custom_overrides(always_off=[], always_on=[], inverted=[])
         hc.initialize()
-        if args.audio:
-            # audio_on: the button manager switches the speakers' relay
-            song = Song(args.audio, hc.cm.lightshow.audio_out_card or 'default',
-                        on_start=lambda: switch_audio_on(hc.cm))
-            if song.open():
-                length = max(length, song.duration)
-                song.start(midnight)
-            else:
-                song = None
+        song = open_track(args.audio) if args.audio else None
+        if song:
+            length = max(length, song.duration)
         show = new_year.NewYearShow(midnight, coming_year(midnight), length)
         # "Playing" for the web UI, and so repeat mode doesn't queue a song
         hc.cm.update_states(dict(IDLE_STATES, now_playing="1", song_title=TITLE))
+        player = Player(hc.cm, midnight, read_songs(args.playlist, home), song)
+        player.start()
         log.info("Midnight in %.0f s, then %.0f s of fireworks", midnight - time.time(), length)
         run(hc, show)
     finally:
-        if song is not None:
-            song.stop()
+        if player is not None:
+            player.stop()
         hc.clean_up()
         hc.cm.update_states(IDLE_STATES)
     return 0

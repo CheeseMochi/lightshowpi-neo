@@ -221,54 +221,232 @@ class TestRunner:
         assert "--rehearse" in capsys.readouterr().out
 
 
-class TestSong:
-    def test_relay_goes_off_then_on_to_restart_its_timer(self):
-        cm, sleep = Mock(), Mock()
-        new_year_show.switch_audio_on(cm, sleep)
-        assert [c.args for c in cm.update_state.call_args_list] == \
-            [("audio_on", "0"), ("audio_on", "1")]
-        assert 0 < sleep.call_args.args[0] < new_year_show.RELAY_LEAD_S
+class FakeCm:
+    """The shared state file and sound card setting, in memory."""
 
-    def device(self, monkeypatch, written, fail=False):
+    def __init__(self, **state):
+        self.state = dict(state)
+        self.log = []
+        self.lightshow = types.SimpleNamespace(audio_out_card="")
+
+    def refresh_state(self):
+        pass
+
+    def get_state(self, name, default=""):
+        return self.state.get(name, default)
+
+    def update_state(self, name, value):
+        self.update_states({name: value})
+
+    def update_states(self, values):
+        self.state.update(values)
+        self.log.append((time.time(), dict(values)))
+
+
+class FakeTrack:
+    channels, rate, duration = 2, 44100, 1.0
+
+    def __init__(self, path, pieces=100000):
+        self.path, self.pieces = path, pieces
+
+    def chunks(self):
+        return iter([self.path] * self.pieces)
+
+    def close(self):
+        pass
+
+
+def wait_for(condition, timeout=5.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if condition():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+class TestPlayer:
+    """Buttons play the playlist; the state keys are what a press writes."""
+
+    @pytest.fixture
+    def rig(self, monkeypatch):
+        written = []            # (time, path) for every piece sent to the card
+        open_cards = []
+
+        class Pcm:
+            def __init__(self, *args, **kwargs):
+                assert not open_cards, "two sounds at once"
+                open_cards.append(self)
+
+            def write(self, chunk):
+                written.append((time.time(), chunk))
+                time.sleep(0.002)
+
+            def close(self):
+                open_cards.remove(self)
+
+        monkeypatch.setitem(sys.modules, "alsaaudio", types.SimpleNamespace(
+            PCM=Pcm, PCM_PLAYBACK=0, PCM_NORMAL=0, PCM_FORMAT_S16_LE=0))
+        monkeypatch.setattr(new_year_show, "open_track", FakeTrack)
+        monkeypatch.setattr(new_year_show, "ONE_PRESS_S", 0.05)
+        monkeypatch.setattr(new_year_show, "POLL_S", 0.005)
+        monkeypatch.setattr(new_year_show, "QUIET_S", 0.3)
+        monkeypatch.setattr(new_year_show, "RELAY_LEAD_S", 0.15)
+        players = []
+
+        def start(seconds=60, songs=("a", "b"), song=None, **state):
+            cm = FakeCm(**state)
+            player = new_year_show.Player(cm, time.time() + seconds,
+                                          [(s.upper(), s) for s in songs], song)
+            players.append(player)
+            player.start()
+            assert wait_for(lambda: cm.log)
+            return cm, player
+        yield types.SimpleNamespace(start=start, written=written)
+        for player in players:
+            player.stop()
+            assert not player._thread.is_alive()
+
+    @staticmethod
+    def playing(rig):
+        return rig.written[-1][1] if rig.written else None
+
+    def test_silent_until_a_press_even_if_the_speakers_were_on(self, rig):
+        cm, _ = rig.start(audio_on="1", play_now="-1")
+        time.sleep(0.1)
+        assert rig.written == [] and cm.state["audio_on"] == "0"
+
+    @pytest.mark.parametrize("press", [{"audio_on": "1"}, {"play_now": "-1"},
+                                       {"audio_on": "1", "play_now": "-1"}])
+    def test_any_press_starts_the_first_song(self, rig, press):
+        cm, _ = rig.start()
+        for key, value in press.items():
+            cm.update_state(key, value)
+        assert wait_for(lambda: self.playing(rig) == "a")
+        time.sleep(0.1)
+        assert {path for _, path in rig.written} == {"a"}       # one press, no skip
+        assert cm.state["audio_on"] == "1" and cm.state["play_now"] == "0"
+        assert cm.state["song_title"] == "A"
+
+    def test_skip_goes_to_the_next_song_and_wraps(self, rig):
+        cm, player = rig.start()
+        cm.update_state("play_now", "-1")
+        for song in ("a", "b", "a"):
+            assert wait_for(lambda: self.playing(rig) == song)
+            time.sleep(0.08)
+            cm.update_state("play_now", "-1")
+        assert wait_for(lambda: self.playing(rig) == "b")
+        assert player._thread.is_alive()
+
+    def test_speakers_off_stops_the_music_and_a_press_starts_it_again(self, rig):
+        cm, _ = rig.start()
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: self.playing(rig) == "a")
+        cm.update_state("audio_on", "0")
+        time.sleep(0.05)
+        count = len(rig.written)
+        time.sleep(0.05)
+        assert len(rig.written) == count
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: self.playing(rig) == "b")
+
+    def test_songs_follow_each_other(self, rig, monkeypatch):
+        monkeypatch.setattr(new_year_show, "open_track", lambda p: FakeTrack(p, pieces=5))
+        cm, _ = rig.start()
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: len(rig.written) >= 15)
+        assert [p for _, p in rig.written[:15]] == ["a"] * 5 + ["b"] * 5 + ["a"] * 5
+
+    def test_bad_songs_are_skipped_and_a_bad_playlist_gives_up(self, rig, monkeypatch):
+        monkeypatch.setattr(new_year_show, "open_track",
+                            lambda p: FakeTrack(p) if p == "good" else None)
+        cm, _ = rig.start(songs=("bad", "good"))
+        cm.update_state("play_now", "-1")
+        assert wait_for(lambda: self.playing(rig) == "good")
+        cm2, _ = rig.start(songs=("bad", "bad"))
+        cm2.update_state("audio_on", "1")
+        assert wait_for(lambda: cm2.state["audio_on"] == "0")
+
+    def test_no_playlist_ignores_presses(self, rig):
+        cm, player = rig.start(songs=())
+        cm.update_state("play_now", "-1")
+        assert wait_for(lambda: cm.state["play_now"] == "0")
+        assert rig.written == [] and player._thread.is_alive()
+
+    def test_music_stops_before_midnight_and_the_song_starts_on_it(self, rig):
+        cm, player = rig.start(0.8, song=FakeTrack("song"))
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: self.playing(rig) == "song")
+        first = next(t for t, path in rig.written if path == "song")
+        last = max(t for t, path in rig.written if path == "a")
+        assert last < player.midnight - 0.2
+        assert player.midnight <= first < player.midnight + 0.2
+        # The relay goes off and on, which restarts its auto-shutoff timer
+        relay = [v["audio_on"] for t, v in cm.log if "audio_on" in v and t > last]
+        assert relay[0] == "0" and "1" in relay
+
+    def test_a_press_in_the_last_seconds_does_not_cost_the_song(self, rig):
+        cm, player = rig.start(0.4, song=FakeTrack("song"))
+        assert wait_for(lambda: cm.state.get("audio_on") == "1")
+        cm.update_states({"audio_on": "0", "play_now": "-1"})
+        assert wait_for(lambda: self.playing(rig) == "song")
+        time.sleep(0.1)
+        assert self.playing(rig) == "song"
+
+    def test_skipping_the_midnight_song_plays_the_playlist(self, rig):
+        cm, _ = rig.start(0.1, song=FakeTrack("song"))
+        assert wait_for(lambda: self.playing(rig) == "song")
+        cm.update_state("play_now", "-1")
+        assert wait_for(lambda: self.playing(rig) == "a")
+
+    def test_after_the_midnight_song_the_next_press_plays(self, rig):
+        cm, _ = rig.start(0.1, song=FakeTrack("song", pieces=5))
+        assert wait_for(lambda: self.playing(rig) == "song" and cm.state["audio_on"] == "0")
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: self.playing(rig) == "a")
+
+    def test_without_a_midnight_song_the_music_carries_on(self, rig):
+        cm, player = rig.start(0.3)
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: rig.written and rig.written[-1][0] > player.midnight + 0.1)
+        assert cm.state["audio_on"] == "1"
+
+
+class TestSoundFiles:
+    def test_track_is_read_in_whole_periods(self):
+        track = new_year_show.open_track(os.path.join(REPO, "tests/fixtures/test_tone.wav"))
+        sizes = {len(chunk) for chunk in track.chunks()}
+        track.close()
+        assert track.duration > 0
+        assert sizes == {new_year_show.CHUNK_FRAMES * 2 * track.channels}
+
+    def test_missing_file_is_logged(self, caplog):
+        assert new_year_show.open_track("/no/such/song.mp3") is None
+        assert "Can't play" in caplog.text
+
+    def test_playlist_paths(self, tmp_path):
+        path = tmp_path / "party.playlist"
+        path.write_text("One\t$SYNCHRONIZED_LIGHTS_HOME/music/one.mp3\nTwo\t/x/two.mp3\n")
+        assert new_year_show.read_songs(str(path), "/home/me") == \
+            [("One", "/home/me/music/one.mp3"), ("Two", "/x/two.mp3")]
+        assert new_year_show.read_songs(str(tmp_path / "none"), "/") == []
+        assert new_year_show.read_songs(None, "/") == []
+
+    def test_broken_sound_card_never_ends_the_thread(self, monkeypatch, caplog):
         def pcm(*args, **kwargs):
-            if fail:
-                raise OSError("no card")
-            return types.SimpleNamespace(write=lambda d: written.append((time.time(), len(d))))
+            raise OSError("no card")
         monkeypatch.setitem(sys.modules, "alsaaudio", types.SimpleNamespace(
             PCM=pcm, PCM_PLAYBACK=0, PCM_NORMAL=0, PCM_FORMAT_S16_LE=0))
-
-    def test_starts_at_midnight_after_the_relay(self, monkeypatch):
-        written, relay = [], []
-        self.device(monkeypatch, written)
-        song = new_year_show.Song(os.path.join(REPO, "tests/fixtures/test_tone.wav"), "default",
-                                  on_start=lambda: relay.append(time.time()))
-        assert song.open() and song.duration > 0
-        midnight = time.time() + 0.4
-        song.start(midnight)
-        song._thread.join(10)
-        assert relay[0] < midnight <= written[0][0] < midnight + 0.3
-        assert len({size for _, size in written}) == 1      # whole periods only
-
-    def test_missing_file_is_silent(self, caplog):
-        assert new_year_show.Song("/no/such/song.mp3", "default").open() is False
-        assert "No sound" in caplog.text
-
-    def test_broken_sound_card_is_silent(self, monkeypatch, caplog):
-        self.device(monkeypatch, [], fail=True)
-        song = new_year_show.Song(os.path.join(REPO, "tests/fixtures/test_tone.wav"), "default")
-        assert song.open()
-        song.start(time.time())
-        song._thread.join(5)
-        assert "no card" in caplog.text
-
-    def test_stop_while_waiting(self, monkeypatch):
-        written = []
-        self.device(monkeypatch, written)
-        song = new_year_show.Song(os.path.join(REPO, "tests/fixtures/test_tone.wav"), "default")
-        assert song.open()
-        song.start(time.time() + 60)
-        song.stop()
-        assert not song._thread.is_alive() and written == []
+        monkeypatch.setattr(new_year_show, "open_track", FakeTrack)
+        cm = FakeCm()
+        player = new_year_show.Player(cm, time.time() + 60, [("A", "a")])
+        player.start()
+        assert wait_for(lambda: cm.log)
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: "no card" in caplog.text)
+        assert player._thread.is_alive()
+        player.stop()
+        assert not player._thread.is_alive()
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")

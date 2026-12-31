@@ -3,7 +3,8 @@
 # Stop the running show, then play the New Year's Eve countdown and fireworks
 # (py/new_year_show.py). It ends by itself, with all lights off.
 #
-# Usage: start_new_year_show [ --audio song.mp3 ] [ --minutes 5 ] [ --rehearse 75 ]
+# Usage: start_new_year_show [ --audio song.mp3 ] [ --playlist file ] [ --minutes 5 ]
+#                            [ --rehearse 75 ]
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 

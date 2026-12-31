@@ -14,6 +14,9 @@ from typing import Any, Callable, Iterable, List, Optional, Sequence
 log = logging.getLogger(__name__)
 
 SHOW_SCRIPT = "synchronized_lights.py"
+# bin/start_new_year_show: a show too, so buttons and Start never launch
+# another one next to it
+NEW_YEAR_SCRIPT = "new_year_show.py"
 BUTTON_SCRIPT = "buttonmanager.py"
 # bin/start_music_and_lights (cron) writes its playlist loop's PID here
 LOOP_PID_FILE = os.path.join("logs", "show_loop.pid")

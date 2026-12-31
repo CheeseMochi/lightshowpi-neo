@@ -88,7 +88,7 @@ class NewYearShow(object):
     :param seed: same seed, same fireworks
     """
 
-    def __init__(self, midnight, year, length=300.0, seed=2027):
+    def __init__(self, midnight, year, length=300.0, seed=1):
         self.midnight = float(midnight)
         self.year = str(year)
         self.length = float(length)

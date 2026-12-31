@@ -30,8 +30,8 @@ from show_lock import EXIT_SHOW_RUNNING
 from api.core.config import APIConfig
 from api.models.schemas import LightshowState
 from api.services.button_manager import REPEAT_STATE_KEY
-from api.services.show_processes import (default_runner, find_show_pids, show_loop_pid,
-                                         stop_requested_since)
+from api.services.show_processes import (NEW_YEAR_SCRIPT, default_runner, find_show_pids,
+                                         show_loop_pid, stop_requested_since)
 
 log = logging.getLogger(__name__)
 
@@ -603,6 +603,7 @@ class LightshowManager:
         own = self.process.pid if self.process else None
         pids = find_show_pids(self._runner, exclude=[p for p in (me, own) if p],
                               exclude_children_of=me)
+        pids = pids or find_show_pids(self._runner, script=NEW_YEAR_SCRIPT)
         loop = show_loop_pid(self.home, self._proc_dir)
         found = {"pids": pids, "loop_pid": loop} if (pids or loop) else None
         self._adopted_at, self._adopted = now, found
