@@ -7,8 +7,9 @@
 
 Start it any time on December 31: the lights follow the Pi's clock, so zero is
 midnight however long starting took. ``new_year.py`` has the drawings. The
-audio file starts at zero, and the fireworks run for ``--minutes`` or until
-the song ends, whichever is later. Then all lights go off and it exits.
+audio file starts at zero (or ``--audio-lead`` seconds before), and the
+fireworks run for ``--minutes`` or until the song ends, whichever is later.
+Then all lights go off and it exits.
 
 Pressing a button plays the ``--playlist``; skip goes to its next song and
 never ends the show (:class:`Player`).
@@ -34,10 +35,9 @@ FPS = 20
 MAX_AHEAD_S = 24 * 3600
 #: Audio is written in pieces this long (frames), as the show does
 CHUNK_FRAMES = 2048
-#: With a midnight song, button music stops this long before zero: silence
-#: for the last ten seconds
+#: With a midnight song, button music stops this long before it starts
 QUIET_S = 10.0
-#: Seconds before zero the speakers' relay is switched on for that song
+#: Seconds before that song the speakers' relay is switched on
 RELAY_LEAD_S = 5.0
 #: How often the buttons are checked while nothing plays
 POLL_S = 0.1
@@ -124,7 +124,7 @@ def read_songs(playlist, home):
 class Player(object):
     """All the show's sound, on its own thread (one owner of the sound card).
 
-    Until ``QUIET_S`` before midnight and again after the midnight song, the
+    Until ``QUIET_S`` before the midnight song and again after the midnight song, the
     buttons play the playlist. They (and the web UI) work through two keys of
     the shared state file, as in a normal show:
 
@@ -133,17 +133,18 @@ class Player(object):
     * ``play_now`` is a skip press: start the music, or go to the next song.
       It never ends the show, and it skips the midnight song too.
 
-    The midnight song starts at zero without a press. Without one, the button
+    The midnight song starts ``lead`` seconds before zero, without a press. Without one, the button
     music just carries on through midnight. The last song wraps to the first.
 
     :param cm: the show's Configuration (state file, sound card)
     :param songs: [(name, path)] for the buttons
     :param song: the midnight Track, already open, or None
+    :param lead: seconds before midnight that song starts
     """
 
-    def __init__(self, cm, midnight, songs=(), song=None, clock=time.time):
+    def __init__(self, cm, midnight, songs=(), song=None, clock=time.time, lead=0.0):
         self.cm = cm
-        self.midnight = midnight
+        self.song_at = midnight - lead
         self.songs = list(songs)
         self.song = song
         self.clock = clock
@@ -178,7 +179,7 @@ class Player(object):
         return True
 
     def _quiet_due(self):
-        return self.song is not None and self.clock() >= self.midnight - QUIET_S
+        return self.song is not None and self.clock() >= self.song_at - QUIET_S
 
     # --- the thread ----------------------------------------------------------
 
@@ -202,7 +203,7 @@ class Player(object):
                 self._stop.wait(1.0)
 
     def _music(self):
-        """Song after song until the speakers go off or midnight is near."""
+        """Song after song until the speakers go off or the midnight song is near."""
         if not self.songs:
             log.warning("Button pressed, but there is no playlist to play")
             self.cm.update_state('audio_on', "0")
@@ -232,18 +233,18 @@ class Player(object):
                 return
 
     def _midnight_song(self):
-        """Silence, speakers on, then the song exactly at zero."""
+        """Silence, speakers on, then the song exactly on time."""
         track, self.song = self.song, None
         try:
             # Off first: the button manager starts its auto-shutoff timer only
             # when the relay goes on, so speakers switched on at 23:56 would
             # otherwise go quiet at 00:01
             self.cm.update_state('audio_on', "0")
-            if self._stop.wait(max(0.0, self.midnight - RELAY_LEAD_S - self.clock())):
+            if self._stop.wait(max(0.0, self.song_at - RELAY_LEAD_S - self.clock())):
                 return
             self.cm.update_states({'audio_on': "1", 'play_now': "0"})
-            log.info("Playing %s at midnight", track.path)
-            skipped = self._play(track, lambda: not self._wanted(), at=self.midnight) == "skip"
+            log.info("Playing the midnight song %s", track.path)
+            skipped = self._play(track, lambda: not self._wanted(), at=self.song_at) == "skip"
         finally:
             track.close()
         if skipped:
@@ -304,6 +305,8 @@ def run(hc, show, clock=time.time, sleep=time.sleep, fps=FPS):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument('--audio', help='audio file to start at midnight')
+    p.add_argument('--audio-lead', type=float, default=0.0, metavar='SECONDS',
+                   help='start the audio file this long before midnight (default 0)')
     p.add_argument('--playlist', help='playlist file the buttons play from')
     p.add_argument('--minutes', type=float, default=5.0,
                    help='minutes of fireworks (longer when the song is; default 5)')
@@ -315,6 +318,8 @@ def parse_args(argv=None):
         p.error("--minutes must be more than 0")
     if args.rehearse is not None and args.rehearse < 0:
         p.error("--rehearse must be 0 or more")
+    if args.audio_lead < 0:
+        p.error("--audio-lead must be 0 or more")
     return args
 
 
@@ -357,11 +362,12 @@ def main(argv=None):
         hc.initialize()
         song = open_track(args.audio) if args.audio else None
         if song:
-            length = max(length, song.duration)
+            length = max(length, song.duration - args.audio_lead)
         show = new_year.NewYearShow(midnight, coming_year(midnight), length)
         # "Playing" for the web UI, and so repeat mode doesn't queue a song
         hc.cm.update_states(dict(IDLE_STATES, now_playing="1", song_title=TITLE))
-        player = Player(hc.cm, midnight, read_songs(args.playlist, home), song)
+        player = Player(hc.cm, midnight, read_songs(args.playlist, home), song,
+                        lead=args.audio_lead)
         player.start()
         log.info("Midnight in %.0f s, then %.0f s of fireworks", midnight - time.time(), length)
         run(hc, show)

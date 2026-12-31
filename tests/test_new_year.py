@@ -294,10 +294,11 @@ class TestPlayer:
         monkeypatch.setattr(new_year_show, "RELAY_LEAD_S", 0.15)
         players = []
 
-        def start(seconds=60, songs=("a", "b"), song=None, **state):
+        def start(seconds=60, songs=("a", "b"), song=None, lead=0.0, **state):
             cm = FakeCm(**state)
             player = new_year_show.Player(cm, time.time() + seconds,
-                                          [(s.upper(), s) for s in songs], song)
+                                          [(s.upper(), s) for s in songs], song,
+                                          lead=lead)
             players.append(player)
             player.start()
             assert wait_for(lambda: cm.log)
@@ -379,11 +380,23 @@ class TestPlayer:
         assert wait_for(lambda: self.playing(rig) == "song")
         first = next(t for t, path in rig.written if path == "song")
         last = max(t for t, path in rig.written if path == "a")
-        assert last < player.midnight - 0.2
-        assert player.midnight <= first < player.midnight + 0.2
+        assert last < player.song_at - 0.2
+        assert player.song_at <= first < player.song_at + 0.2
         # The relay goes off and on, which restarts its auto-shutoff timer
         relay = [v["audio_on"] for t, v in cm.log if "audio_on" in v and t > last]
         assert relay[0] == "0" and "1" in relay
+
+    def test_the_song_can_start_before_midnight(self, rig):
+        midnight = time.time() + 1.2
+        cm, _ = rig.start(1.2, song=FakeTrack("song"), lead=0.5)
+        cm.update_state("audio_on", "1")
+        assert wait_for(lambda: self.playing(rig) == "song")
+        first = next(t for t, path in rig.written if path == "song")
+        last = max(t for t, path in rig.written if path == "a")
+        assert midnight - 0.5 <= first < midnight - 0.3
+        assert last < first - 0.2                       # still quiet before it
+        relay_on = max(t for t, v in cm.log if v.get("audio_on") == "1" and t < first - 0.05)
+        assert relay_on > last
 
     def test_a_press_in_the_last_seconds_does_not_cost_the_song(self, rig):
         cm, player = rig.start(0.4, song=FakeTrack("song"))
@@ -408,7 +421,7 @@ class TestPlayer:
     def test_without_a_midnight_song_the_music_carries_on(self, rig):
         cm, player = rig.start(0.3)
         cm.update_state("audio_on", "1")
-        assert wait_for(lambda: rig.written and rig.written[-1][0] > player.midnight + 0.1)
+        assert wait_for(lambda: rig.written and rig.written[-1][0] > player.song_at + 0.1)
         assert cm.state["audio_on"] == "1"
 
 

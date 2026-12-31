@@ -21,6 +21,7 @@ Midnight is 75 seconds away. It stops the running show, so start that again afte
 ## Options
 
 - `--audio FILE`: starts the file at zero, on `[lightshow] audio_out_card`. Relative paths start at the repo. The speakers' relay is switched on 5 seconds before. `[buttons] audio_auto_shutoff` still applies, so a song longer than that stops early. If the file or sound card fails, the lights carry on in silence.
+- `--audio-lead SECONDS`: starts that file earlier, for a song with its own countdown. With `10`, it starts as the lights show 10. Everything timed to the song (speakers on, button music off) moves with it.
 - `--playlist FILE`: songs for the buttons, see below.
 - `--minutes N`: minutes of fireworks (default 5). A longer song extends them.
 
@@ -34,7 +35,7 @@ With `--playlist` (the usual [playlist format](songs-and-sequences.md)), visitor
 - **Skip** while a song plays goes to the next one. It never ends the show.
 - **Audio** while a song plays turns the music off, as in a normal show. So does `audio_auto_shutoff`; the next press starts the next song.
 
-With `--audio`, the music stops 10 seconds before midnight for the countdown, and that song starts at zero whatever was pressed. Afterwards the buttons play the playlist again. Without `--audio`, the music carries on through midnight. The songs don't change the lights.
+With `--audio`, the music stops 10 seconds before that song starts, and the song starts on time whatever was pressed. Afterwards the buttons play the playlist again. Without `--audio`, the music carries on through midnight. The songs don't change the lights.
 
 ## Schedule it
 
