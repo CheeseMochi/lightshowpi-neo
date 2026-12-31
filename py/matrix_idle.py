@@ -9,7 +9,9 @@ LED config rotates through these screens instead of following the relays
   ``idle_countdown_date`` (MM-DD, local time), from ``COUNTDOWN_DAYS`` days
   before. Pages "XMAS / IN", "1D / 14H", "AND / 30M"; on the last day
   "XMAS / IN", "14H / 30M". On the day it says MERRY + the label; once the
-  day has passed the screen drops out of the rotation.
+  day has passed the screen drops out of the rotation. A 01-01 date counts
+  down to New Year: the label defaults to the new year's number ("2027 / IN")
+  and the day itself says HAPPY 2027.
 * ``next``: "UP / NEXT", then the next song's name sliding under NEXT. It
   stays until the whole name has been seen, longer than ``idle_dwell`` if
   need be. Left out while the next song isn't known (:meth:`IdleShow.set_next_song`).
@@ -207,7 +209,7 @@ class CountdownScreen(object):
     :param month: target month, 1-12
     :param day: target day of the month
     :param label: short name for the day, e.g. XMAS (up to about 5 letters
-        fit without sliding)
+        fit without sliding); None = the year the target day falls in
     """
 
     name = "countdown"
@@ -217,10 +219,18 @@ class CountdownScreen(object):
         self.day = day
         self.label = label
 
+    @property
+    def _new_year(self):
+        return (self.month, self.day) == (1, 1)
+
     def _target(self, now):
-        """Midnight at the start of this year's target day, local time."""
-        year = time.localtime(now).tm_year
-        return datetime.datetime(year, self.month, self.day)
+        """Midnight at the start of the target day, local time: this year's
+        until that day is over, then next year's."""
+        here = datetime.datetime.fromtimestamp(now)
+        target = datetime.datetime(here.year, self.month, self.day)
+        if here >= target + datetime.timedelta(days=1):
+            target = target.replace(year=here.year + 1)
+        return target
 
     def active(self, now):
         """True from COUNTDOWN_DAYS before the date until the day is over."""
@@ -232,15 +242,16 @@ class CountdownScreen(object):
     def pages(self, now):
         here = datetime.datetime.fromtimestamp(now)
         target = self._target(now)
+        label = self.label or str(target.year)
         if here >= target:
-            return [["MERRY", self.label]]
+            return [["HAPPY" if self._new_year else "MERRY", label]]
         left = int((target - here).total_seconds())
         days, rest = divmod(left, 86400)
         hours, rest = divmod(rest, 3600)
         minutes = rest // 60
         # The label leads and the minutes come after AND: "30 MINS / TO XMAS"
         # would read as half an hour to go
-        lead = [self.label, "IN"]
+        lead = [label, "IN"]
         if days:
             return [lead, ["%dD" % days, "%dH" % hours], ["AND", "%dM" % minutes]]
         if hours:
@@ -400,6 +411,8 @@ def from_config(led_config, width, height):
             month, day = _countdown_date(getattr(led_config, "idle_countdown_date", ""))
             label = (str(getattr(led_config, "idle_countdown_label", "") or "").strip().upper()
                      or DEFAULT_COUNTDOWN_LABEL)
+            if (month, day) == (1, 1) and label == DEFAULT_COUNTDOWN_LABEL:
+                label = None    # the date changed but the Christmas label stayed
             screens.append(CountdownScreen(month, day, label))
         elif name == "next":
             screens.append(UpNextScreen())

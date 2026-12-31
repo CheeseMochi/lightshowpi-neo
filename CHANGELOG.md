@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   steps: `docs/nanoleaf.md`.
 
 ### Added
+- **New Year's show.** `bin/start_new_year_show` stops the running show and plays a wall-clock
+  countdown on every light: minutes and seconds, a ball drop and big digits on LED grids, a
+  filling gold bar on strips and Nanoleaf, then fireworks shared by the grid, strips and relays.
+  `--audio` starts a song at midnight, `--playlist` is what the buttons play during the show
+  (skip changes the song, never ends the show), `--rehearse 75` tries it out. See
+  `docs/howto/new-year-show.md`.
+- **New Year countdown between songs.** `idle_countdown_date = 01-01` now counts down to the
+  coming January 1 ("2027 / IN", "5H / 30M"), then says HAPPY 2027. It used this year's
+  January 1 before, so it never showed.
 - **Pattern lab: your FFT settings, overrides and light names (research).** `/api/layout`
   now reports the show's FFT settings (`fft`: `custom_channel_mapping`, min/max frequency,
   `custom_channel_frequencies`, chunk size, `SD_low`/`SD_high`) and `always_on` channels.

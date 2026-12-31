@@ -64,6 +64,11 @@ class LedOutput(Output):
         if self.wants_idle:
             self.led.write_idle(now)
 
+    def write_scene(self, scene, now):
+        write_scene = getattr(self.led, "write_scene", None)
+        if callable(write_scene):
+            write_scene(scene, now)
+
     def set_next_song(self, title):
         if self.wants_idle:
             self.led.set_next_song(title)

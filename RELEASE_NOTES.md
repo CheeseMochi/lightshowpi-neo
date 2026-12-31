@@ -6,6 +6,9 @@ Draft. See the [Unreleased] section of [CHANGELOG.md](CHANGELOG.md).
 
 ### ✨ Highlights
 
+- **Ring in the New Year**: a countdown between songs (`idle_countdown_date = 01-01`) and a
+  midnight show with a ball drop and fireworks on the grid, Nanoleaf and relays, with a song
+  at zero if you like. See [New Year's show](docs/howto/new-year-show.md).
 - **The pattern lab splits the music like your show does**: it reads the Pi's own FFT settings
   (your `custom_channel_mapping`), computes the FFT exactly as the show does (check a song with
   `research/fft_bench.py` and its `.sync` from the Pi), applies always on/off and invert

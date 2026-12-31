@@ -25,6 +25,7 @@ _OFF = "off"
 _RELEASE = "release"
 _FRAME_NOW = "frame_now"
 _IDLE = "idle"
+_SCENE = "scene"
 
 
 class ThreadedOutput(Output):
@@ -90,6 +91,9 @@ class ThreadedOutput(Output):
 
     def write_idle(self, now):
         self._post((_IDLE, now))
+
+    def write_scene(self, scene, now):
+        self._post((_SCENE, (scene, now)))
 
     def set_next_song(self, title):
         # Not a command (newest wins would drop it): it only sets a name that
@@ -220,6 +224,8 @@ class ThreadedOutput(Output):
                 self.inner.write_frame_now(levels)
             elif kind == _IDLE:
                 self.inner.write_idle(levels)       # levels holds the time here
+            elif kind == _SCENE:
+                self.inner.write_scene(*levels)     # levels holds (scene, now)
             elif kind == _RELEASE:
                 self.inner.release()
             else:

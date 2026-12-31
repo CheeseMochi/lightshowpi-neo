@@ -270,6 +270,24 @@ class Hardware(object):
             else:
                 output.write_frame(levels)
 
+    def write_scene(self, scene, now):
+        """Show a wall-clock scene (new_year.NewYearShow) on every light.
+
+        Relays and network clients get ``scene.levels`` with the always
+        on/off overrides; LED outputs draw the scene's own pictures instead
+        of following those levels.
+        """
+        levels = np.asarray(scene.levels(cm.hardware.gpio_len, now), dtype='float32')
+        if self.server:
+            self.broadcast(networking.BcastArray(array=levels, use_overrides=True))
+        for pin in range(min(len(levels), cm.hardware.physical_gpio_len)):
+            self.channels[pin].set_action(True, levels[pin])
+        for output in getattr(self, 'outputs', ()):
+            try:
+                output.write_scene(scene, now)
+            except Exception as err:    # one bad output must not stop the rest
+                logging.warning("scene failed on %s: %s", output, err)
+
     @property
     def wants_position(self):
         """True when an output plays matrix shows, so the show should load them."""
